@@ -20,6 +20,6 @@
     "@hono/node-server": "^2.1.1",
     "@optoutos/core": "*",
     "hono": "^4.13.7",
-    "playwright": "^1.47.0"
+    "playwright": "^1.64.1"
   }
 }
