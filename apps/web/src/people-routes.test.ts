@@ -148,4 +148,88 @@ describe("household management routes", () => {
     const people = await listRes.json();
     expect(people.some((p: { firstName: string }) => p.firstName === "Persisted")).toBe(true);
   });
+
+  it("deletes a person and cascades their relationship edges via DELETE /api/people/:id", async () => {
+    await unlock();
+    const aRes = await app.request("/api/people", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ firstName: "John", lastName: "Smith" }),
+    });
+    const bRes = await app.request("/api/people", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ firstName: "Jane", lastName: "Smith" }),
+    });
+    const a = await aRes.json();
+    const b = await bRes.json();
+
+    const linkRes = await app.request("/api/relationships", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ personA: a.id, personB: b.id, type: "spouse" }),
+    });
+    expect(linkRes.status).toBe(201);
+
+    const relsBefore = await (await app.request("/api/relationships")).json();
+    expect(relsBefore).toHaveLength(1);
+
+    const delRes = await app.request(`/api/people/${a.id}`, { method: "DELETE" });
+    expect(delRes.status).toBe(200);
+
+    const peopleAfter = await (await app.request("/api/people")).json();
+    expect(peopleAfter).toHaveLength(1);
+    const relsAfter = await (await app.request("/api/relationships")).json();
+    expect(relsAfter).toEqual([]);
+  });
+
+  it("creates, lists, and removes household relationships", async () => {
+    await unlock();
+    const a = await (
+      await app.request("/api/people", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ firstName: "John", lastName: "Smith" }),
+      })
+    ).json();
+    const b = await (
+      await app.request("/api/people", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ firstName: "Jane", lastName: "Smith" }),
+      })
+    ).json();
+
+    const selfLink = await app.request("/api/relationships", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ personA: a.id, personB: a.id, type: "spouse" }),
+    });
+    expect(selfLink.status).toBe(400);
+
+    const link = await app.request("/api/relationships", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ personA: a.id, personB: b.id, type: "spouse" }),
+    });
+    expect(link.status).toBe(201);
+
+    const unlink = await app.request("/api/relationships", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ personA: a.id, personB: b.id, type: "spouse" }),
+    });
+    expect(unlink.status).toBe(200);
+    expect(await (await app.request("/api/relationships")).json()).toEqual([]);
+  });
+
+  it("returns 400 (not 500) when email fails schema validation", async () => {
+    await unlock();
+    const res = await app.request("/api/people", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ firstName: "Bad", lastName: "Email", emails: ["not-an-email"] }),
+    });
+    expect(res.status).toBe(400);
+  });
 });

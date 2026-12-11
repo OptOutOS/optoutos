@@ -92,5 +92,14 @@ export function scoreCandidateWithHousehold(
     candidate,
     score: combinedScore,
     matchedFields: [...base.matchedFields, "household-relative"],
+    signals: [
+      ...base.signals,
+      {
+        field: "household-relative",
+        weight: boostedWeight,
+        matched: true,
+        observed: candidate.observedRelatives?.slice(0, 3).join(", "),
+      },
+    ],
   };
 }

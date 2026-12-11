@@ -1,9 +1,44 @@
 import type { Page } from "playwright";
 import type { PiiProfile } from "../pii.js";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import {
+  SearchBlockedError,
+  type BrokerAdapter,
+  type RemovalResult,
+  type SearchRequestDescription,
+} from "./types.js";
 import type { SearchCandidate } from "./matching.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
+import { toUsStateCode } from "./us-states.js";
 import * as cheerio from "cheerio";
+
+function slugLower(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9-]/g, "");
+}
+
+/**
+ * Builds USPhonebook's public name-search route using name plus optional
+ * 2-letter state and city from minimalProfile.addresses[0]. Never sends
+ * street address, ZIP, DOB, email, or phone.
+ */
+export function buildUsPhonebookSearchUrl(minimalProfile: Partial<PiiProfile>): string {
+  const first = slugLower(minimalProfile.firstName ?? "");
+  const last = slugLower(minimalProfile.lastName ?? "");
+  const nameSlug = encodeURIComponent(`${first}-${last}`);
+  const addr = minimalProfile.addresses?.[0];
+  const stateCode = toUsStateCode(addr?.state)?.toLowerCase();
+  const citySlug = addr?.city ? slugLower(addr.city) : "";
+  if (stateCode && citySlug) {
+    return `https://www.usphonebook.com/${nameSlug}/${stateCode}/${encodeURIComponent(citySlug)}`;
+  }
+  if (stateCode) {
+    return `https://www.usphonebook.com/${nameSlug}/${stateCode}`;
+  }
+  return `https://www.usphonebook.com/${nameSlug}`;
+}
 
 /**
  * Parses US Phone Book's name-search result HTML directly (via cheerio).
@@ -53,22 +88,44 @@ export function parseUsPhonebookResults(html: string): SearchCandidate[] {
     const observedName = $nameSpan.text().trim() || undefined;
 
     const h3Text = $card.find("h3").first().text();
-    const ageMatch = h3Text.match(/,\s*Age\s*(\d+\+?)/i);
+    const ageMatch = h3Text.match(/,\s*Age\s*(\d+\+?)/i) ?? $card.text().match(/\bAge:\s*(\d+\+?)/i);
     const observedAgeRange = ageMatch ? ageMatch[1] : undefined;
 
     // "Lives in:" is the current-address block; its first [itemprop=address]
-    // is the reliable single city/state pair for this card.
+    // is the reliable single city/state pair for this card. Fall back to the
+    // first [itemprop=address] on the card if the wrapper markup omits "Lives in:".
     let observedCity: string | undefined;
     let observedState: string | undefined;
     const livesInBlock = $card
-      .find("div")
+      .find("div, p")
       .filter((_i, d) => $(d).text().trim().startsWith("Lives in:"))
       .first();
-    const cityStateText = livesInBlock.find("[itemprop='address']").first().text().trim();
+    const cityStateText = (
+      livesInBlock.length > 0
+        ? livesInBlock.find("[itemprop='address']").first()
+        : $card.find("[itemprop='address']").first()
+    )
+      .text()
+      .trim();
     const cityStateMatch = cityStateText.match(/^(.+?),\s*([A-Z]{2})$/);
     if (cityStateMatch) {
       observedCity = cityStateMatch[1].trim();
       observedState = cityStateMatch[2].trim();
+    }
+
+    // Prior addresses (e.g. "Prior addresses: San Antonio, TX | Newark, NJ")
+    const extra: Record<string, string> = {};
+    const priorBlock = $card
+      .find("div, p")
+      .filter((_i, d) => /Prior addresses:/i.test($(d).text()))
+      .first();
+    if (priorBlock.length > 0) {
+      const priorText = priorBlock
+        .text()
+        .replace(/.*Prior addresses:\s*/i, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (priorText) extra.priorAddresses = priorText;
     }
 
     // Relatives are marked with itemprop="relatedTo" directly on their own
@@ -83,11 +140,13 @@ export function parseUsPhonebookResults(html: string): SearchCandidate[] {
 
     candidates.push({
       candidateId,
+      profileUrl: candidateId.startsWith("http") ? candidateId : `https://www.usphonebook.com${candidateId}`,
       observedName,
       observedCity,
       observedState,
       observedAgeRange,
       observedRelatives: observedRelatives.length > 0 ? observedRelatives : undefined,
+      ...(Object.keys(extra).length > 0 ? { extra } : {}),
     });
   });
 
@@ -149,60 +208,79 @@ export class UsPhonebookAdapter implements BrokerAdapter {
   readonly searchUrl = "https://www.usphonebook.com/";
   readonly optOutUrl = "https://usphonebook.com/opt-out";
   readonly requiredFields = ["firstName", "lastName", "emails"] as const;
-  readonly searchFields = ["firstName", "lastName"] as const;
+  readonly searchFields = ["firstName", "lastName", "addresses"] as const;
+  readonly searchCapability = "working" as const;
+  readonly searchCapabilityReason = "Live Playwright name + city/state search on www.usphonebook.com.";
+  readonly optOutCapability = "manual_captcha" as const;
+  readonly optOutCapabilityReason =
+    "US Phone Book protects /opt-out with reCAPTCHA and sends an email continuation link to confirm removal.";
+
+  describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
+    const addr = minimalProfile.addresses?.[0];
+    const stateCode = toUsStateCode(addr?.state);
+    const city = addr?.city?.trim();
+    const valuesSent: Record<string, string> = {};
+    if (minimalProfile.firstName) valuesSent.firstName = minimalProfile.firstName;
+    if (minimalProfile.lastName) valuesSent.lastName = minimalProfile.lastName;
+    if (stateCode) valuesSent.state = stateCode;
+    if (stateCode && city) valuesSent.city = city;
+    return {
+      targetUrl: buildUsPhonebookSearchUrl(minimalProfile),
+      transport: "playwright",
+      fieldsSent: stateCode ? ["firstName", "lastName", "addresses"] : ["firstName", "lastName"],
+      valuesSent,
+    };
+  }
 
   /**
-   * Search US Phone Book's name-search flow via a live Playwright page (not
-   * FlareSolverr — see the class docstring's SEARCH VERIFICATION note for
-   * why this route needs genuine client-side interaction rather than a
-   * passive-challenge solve). Fails closed to [] if any step of the
-   * verified navigation sequence doesn't behave as expected — never
-   * guesses at unverified selectors or a substitute route.
+   * Search US Phone Book's public name-search route scoped to city/state when
+   * available (falling back to state-only if city yields 0 records).
    */
   async search(page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
     const firstName = minimalProfile.firstName?.trim();
     const lastName = minimalProfile.lastName?.trim();
     if (!firstName || !lastName) return [];
 
-    try {
-      // networkidle (not domcontentloaded) is required here — verified live:
-      // the name-search autocomplete/submit JS isn't fully attached yet at
-      // domcontentloaded, causing Enter to fall through to a dead
-      // /search route instead of the real /{first}-{last} results page.
-      await page.goto(this.searchUrl, { waitUntil: "networkidle", timeout: 30000 });
+    const primaryUrl = buildUsPhonebookSearchUrl(minimalProfile);
+    const addr = minimalProfile.addresses?.[0];
+    const stateCode = toUsStateCode(addr?.state);
+    const fallbackUrl =
+      stateCode && addr?.city?.trim()
+        ? buildUsPhonebookSearchUrl({
+            firstName,
+            lastName,
+            addresses: [{ street: "", city: "", state: stateCode, zip: "", country: "US" }],
+          })
+        : undefined;
 
-      // Real, verified layout quirk: the Name tab button renders outside the
-      // headless viewport, so a genuine Playwright .click() times out even
-      // though the control works. Dispatch the click via evaluate() instead
-      // — this is the verified working path, not a bypass of anything.
-      const tabClicked = await page.evaluate(() => {
-        const btn = document.querySelector<HTMLButtonElement>(
-          '.pf-search-tabs button[data-search-type="name"]',
-        );
-        if (!btn) return false;
-        btn.click();
-        return true;
-      });
-      if (!tabClicked) return [];
-      // Small settle delay after the tab toggle, mirroring the verified
-      // live sequence — the city field's disabled->enabled DOM update and
-      // the tab's own JS state need a moment before the input is reliably
-      // interactive.
-      await page.waitForTimeout(500);
-
-      const nameInput = page.locator("#pfHeaderInput");
-      if ((await nameInput.count()) === 0) return [];
-
-      await nameInput.fill(`${firstName} ${lastName}`);
-      await nameInput.press("Enter");
-      await page.waitForTimeout(3000);
-
+    const tryUrl = async (url: string): Promise<SearchCandidate[]> => {
+      const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25000 });
+      await page.waitForTimeout(1000);
+      const status = res?.status() ?? 0;
       const html = await page.content();
-      return parseUsPhonebookResults(html);
-    } catch {
-      // Any navigation/timeout failure fails closed — never guess or retry
-      // indefinitely.
-      return [];
+      const parsed = parseUsPhonebookResults(html);
+      if (parsed.length > 0) return parsed;
+      if (status === 403 || status === 429 || (await hasAntiBotMarkerOnPage(page))) {
+        throw new SearchBlockedError(
+          "ANTIBOT_BLOCKED",
+          `US Phone Book returned HTTP ${status || "challenge"} / anti-bot challenge on search.`,
+          { transport: "playwright", targetUrl: url },
+        );
+      }
+      return parsed;
+    };
+
+    try {
+      const firstPass = await tryUrl(primaryUrl);
+      if (firstPass.length > 0 || !fallbackUrl) return firstPass;
+      return await tryUrl(fallbackUrl);
+    } catch (err) {
+      if (err instanceof SearchBlockedError) throw err;
+      throw new SearchBlockedError(
+        "SEARCH_FAILED",
+        `US Phone Book search navigation failed: ${err instanceof Error ? err.message : String(err)}`,
+        { transport: "playwright", targetUrl: primaryUrl },
+      );
     }
   }
 

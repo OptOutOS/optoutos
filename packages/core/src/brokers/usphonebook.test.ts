@@ -47,4 +47,20 @@ describe("parseUsPhonebookResults", () => {
     const html = `<div class="success-wrapper-block" itemid="/x/y"><h3><span itemprop="name">Weird Name</span></h3></div>`;
     expect(() => parseUsPhonebookResults(html)).not.toThrow();
   });
+
+  it("populates profileUrl and extracts prior addresses when present", () => {
+    const html = `
+      <div class="success-wrapper-block" itemtype="https://schema.org/Person" itemid="https://www.usphonebook.com/jane-doe/U123">
+        <h3><span itemprop="name">Jane Doe</span></h3>
+        <p>Age: 34</p>
+        <p><span itemprop="address">Austin, TX</span></p>
+        <p><strong>Prior addresses:</strong> <span>Dallas, TX</span> | <span>Denver, CO</span></p>
+      </div>
+    `;
+    const candidates = parseUsPhonebookResults(html);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].profileUrl).toBe("https://www.usphonebook.com/jane-doe/U123");
+    expect(candidates[0].extra?.priorAddresses).toContain("Dallas, TX");
+    expect(candidates[0].extra?.priorAddresses).toContain("Denver, CO");
+  });
 });

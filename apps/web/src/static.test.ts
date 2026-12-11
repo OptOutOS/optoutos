@@ -21,11 +21,24 @@ describe("static asset serving", () => {
     expect(await res.text()).toContain("OptOutOS");
   });
 
-  it("serves app.js with a JS content type", async () => {
+  it("serves app.js with a JS content type and without raw innerHTML injection", async () => {
     const app = buildServer();
     const res = await app.request("/app.js");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/javascript/);
+    const js = await res.text();
+    expect(js).not.toContain(".innerHTML");
+  });
+
+  it("serves app.css with a CSS content type and index.html loads zero external CDN assets", async () => {
+    const app = buildServer();
+    const cssRes = await app.request("/app.css");
+    expect(cssRes.status).toBe(200);
+    expect(cssRes.headers.get("content-type")).toContain("text/css");
+    expect(await cssRes.text()).toContain("[hidden]");
+
+    const html = await (await app.request("/")).text();
+    expect(html).not.toMatch(/<(script|link)[^>]+https?:\/\//i);
   });
 
   it("does not allow path traversal outside the public directory", async () => {

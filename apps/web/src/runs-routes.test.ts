@@ -1,0 +1,366 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { rm, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Hono } from "hono";
+import type { BrokerAdapter, RemovalResult } from "@optoutos/core";
+import type { Page } from "playwright";
+import { buildServer } from "./server.js";
+
+/**
+ * TDD for Web GUI run control (GitHub issue #15) + audit logs + system status.
+ *
+ * CRITICAL INVARIANT (issue #15): search-only (dryRun: true) is the mandatory,
+ * undismissable default. Submitting a real removal (mode: "execute") MUST
+ * require both mode:"execute" AND confirmExecute:true, and even then STILL
+ * flows exclusively through packages/core's runRemoval() privacy-minimization
+ * gate.
+ */
+describe("run control routes (issue #15)", () => {
+  let storeDir: string;
+  let storePath: string;
+  const originalToken = process.env.BWS_ACCESS_TOKEN;
+  const originalSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
+  const originalStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+
+  function makeMockAdapter(
+    brokerId: string,
+    matched: boolean,
+    delayMs = 0,
+  ): BrokerAdapter & { optOutSpy: ReturnType<typeof vi.fn> } {
+    const optOutSpy = vi.fn(async (): Promise<RemovalResult> => ({
+      broker: brokerId,
+      status: "submitted",
+      timestamp: new Date().toISOString(),
+      evidence: { submitted: true },
+    }));
+    return {
+      brokerId,
+      brokerName: `Mock ${brokerId}`,
+      method: "form",
+      searchUrl: `https://${brokerId}.example/`,
+      optOutUrl: `https://${brokerId}.example/optout`,
+      requiredFields: ["firstName", "lastName", "emails"],
+      searchFields: ["firstName", "lastName"],
+      search: vi.fn(async () => {
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+        return matched
+          ? [
+              {
+                candidateId: `/${brokerId}/john-smith`,
+                observedName: "John Smith",
+                observedCity: "Seattle",
+                observedState: "WA",
+              },
+            ]
+          : [];
+      }),
+      optOut: optOutSpy,
+      optOutSpy,
+    };
+  }
+
+  async function waitForJob(app: Hono, jobId: string) {
+    for (let i = 0; i < 40; i++) {
+      const res = await app.request(`/api/runs/${jobId}`);
+      const job = await res.json();
+      if (job.status !== "running") return job;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`Timed out waiting for job ${jobId}`);
+  }
+
+  beforeEach(async () => {
+    delete process.env.BWS_ACCESS_TOKEN;
+    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    storeDir = await mkdtemp(join(tmpdir(), "optoutos-web-runs-test-"));
+    storePath = join(storeDir, "household.enc.json");
+    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+  });
+
+  afterEach(async () => {
+    await rm(storeDir, { recursive: true, force: true });
+    if (originalToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
+    else process.env.BWS_ACCESS_TOKEN = originalToken;
+    if (originalSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    else process.env.OPTOUTOS_BWS_SECRET_ID = originalSecret;
+    if (originalStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
+    else process.env.OPTOUTOS_WEB_STORE_PATH = originalStorePath;
+  });
+
+  async function unlockAndAddPerson(app: Hono) {
+    await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase: "test-pass", confirmPassphrase: "test-pass" }),
+    });
+    const res = await app.request("/api/people", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        firstName: "John",
+        lastName: "Smith",
+        emails: ["john@example.com"],
+        addresses: [{ street: "123 Main St", city: "Seattle", state: "WA", zip: "98101" }],
+      }),
+    });
+    return (await res.json()).id as string;
+  }
+
+  it("rejects POST /api/people/:id/runs with 423 when locked", async () => {
+    const app = buildServer();
+    const res = await app.request("/api/people/some-id/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(423);
+  });
+
+  it("defaults to search-only (dryRun:true) when mode is omitted and NEVER calls optOut()", async () => {
+    const adapter = makeMockAdapter("usphonebook", true);
+    const app = buildServer({
+      withBrowserPage: async (fn) => fn({} as Page),
+      getAdapter: (id) => (id === "usphonebook" ? adapter : undefined),
+    });
+    const personId = await unlockAndAddPerson(app);
+
+    const startRes = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["usphonebook"] }),
+    });
+    expect(startRes.status).toBe(202);
+    const started = await startRes.json();
+    expect(started.mode).toBe("search-only");
+    expect(started.dryRun).toBe(true);
+
+    const finished = await waitForJob(app, started.jobId);
+    expect(finished.status).toBe("completed");
+    expect(finished.results).toHaveLength(1);
+    expect(finished.results[0].status).toBe("dry_run_match_found");
+    expect(adapter.optOutSpy).not.toHaveBeenCalled();
+
+    // Dashboard and non-PII audit log should both reflect the run.
+    const dashRes = await app.request(`/api/people/${personId}/dashboard`);
+    const rows = await dashRes.json();
+    const row = rows.find((r: { brokerId: string }) => r.brokerId === "usphonebook");
+    expect(row.lastStatus).toBe("dry_run_match_found");
+
+    const logsRes = await app.request(`/api/people/${personId}/logs`);
+    expect(logsRes.status).toBe(200);
+    const logs = await logsRes.json();
+    expect(logs).toHaveLength(1);
+    expect(logs[0].broker).toBe("usphonebook");
+    expect(logs[0].status).toBe("dry_run_match_found");
+    expect(JSON.stringify(logs)).not.toContain("john@example.com");
+  });
+
+  it("rejects mode:'execute' without explicit confirmExecute:true (400)", async () => {
+    const adapter = makeMockAdapter("usphonebook", true);
+    const app = buildServer({
+      withBrowserPage: async (fn) => fn({} as Page),
+      getAdapter: (id) => (id === "usphonebook" ? adapter : undefined),
+    });
+    const personId = await unlockAndAddPerson(app);
+
+    const res = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["usphonebook"], mode: "execute" }),
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/confirmExecute/i);
+    expect(adapter.optOutSpy).not.toHaveBeenCalled();
+  });
+
+  it("executes optOut() ONLY when mode:'execute' AND confirmExecute:true AND local match confirms", async () => {
+    const adapter = makeMockAdapter("usphonebook", true);
+    const app = buildServer({
+      withBrowserPage: async (fn) => fn({} as Page),
+      getAdapter: (id) => (id === "usphonebook" ? adapter : undefined),
+    });
+    const personId = await unlockAndAddPerson(app);
+
+    const startRes = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        brokerIds: ["usphonebook"],
+        mode: "execute",
+        confirmExecute: true,
+      }),
+    });
+    expect(startRes.status).toBe(202);
+    const started = await startRes.json();
+    const finished = await waitForJob(app, started.jobId);
+
+    expect(finished.status).toBe("completed");
+    expect(finished.dryRun).toBe(false);
+    expect(adapter.optOutSpy).toHaveBeenCalledTimes(1);
+    expect(finished.results[0].status).toBe("submitted");
+  });
+
+  it("rejects unknown broker ids with 400 and nonexistent person with 404", async () => {
+    const app = buildServer({ withBrowserPage: async (fn) => fn({} as Page) });
+    const personId = await unlockAndAddPerson(app);
+
+    const badBroker = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["does-not-exist"] }),
+    });
+    expect(badBroker.status).toBe(400);
+
+    const badPerson = await app.request(`/api/people/00000000-0000-4000-8000-000000000000/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["usphonebook"] }),
+    });
+    expect(badPerson.status).toBe(404);
+  });
+
+  it("rejects concurrent runs with 409 Conflict to protect store integrity", async () => {
+    const slowAdapter = makeMockAdapter("usphonebook", false, 80);
+    const app = buildServer({
+      withBrowserPage: async (fn) => fn({} as Page),
+      getAdapter: (id) => (id === "usphonebook" ? slowAdapter : undefined),
+    });
+    const personId = await unlockAndAddPerson(app);
+
+    const first = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["usphonebook"] }),
+    });
+    expect(first.status).toBe(202);
+    const firstJob = await first.json();
+
+    const second = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["usphonebook"] }),
+    });
+    expect(second.status).toBe(409);
+
+    await waitForJob(app, firstJob.jobId);
+  });
+
+  it("clears in-memory run job results when POST /api/lock is called", async () => {
+    const adapter = makeMockAdapter("usphonebook", true);
+    const app = buildServer({
+      withBrowserPage: async (fn) => fn({} as Page),
+      getAdapter: (id) => (id === "usphonebook" ? adapter : undefined),
+    });
+    const personId = await unlockAndAddPerson(app);
+
+    const startRes = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["usphonebook"] }),
+    });
+    const started = await startRes.json();
+    await waitForJob(app, started.jobId);
+
+    await app.request("/api/lock", { method: "POST" });
+    await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase: "test-pass" }),
+    });
+
+    const jobAfterRelock = await app.request(`/api/runs/${started.jobId}`);
+    expect(jobAfterRelock.status).toBe(404);
+  });
+
+  it("exposes non-PII system status via GET /api/system/status", async () => {
+    const app = buildServer();
+    const res = await app.request("/api/system/status");
+    expect(res.status).toBe(200);
+    const status = await res.json();
+    expect(typeof status.flaresolverrConfigured).toBe("boolean");
+    expect(typeof status.turnstileSolverConfigured).toBe("boolean");
+    expect(typeof status.paywallBypassEnabled).toBe("boolean");
+    expect(status.registeredBrokersCount).toBeGreaterThan(0);
+    expect(status.activeRunId).toBeNull();
+  });
+
+  it("exposes scoredCandidates and requestDisclosure in run jobs, supports candidateId targeting, and keeps logs PII-free", async () => {
+    const optOutSpy = vi.fn(async (_page, _profile, candidate): Promise<RemovalResult> => ({
+      broker: "usphonebook",
+      status: "submitted",
+      timestamp: new Date().toISOString(),
+      evidence: { submittedCandidateId: candidate?.candidateId ?? "none" },
+    }));
+    const multiAdapter: BrokerAdapter = {
+      brokerId: "usphonebook",
+      brokerName: "US Phone Book",
+      method: "form",
+      searchUrl: "https://www.usphonebook.com/",
+      optOutUrl: "https://usphonebook.com/opt-out",
+      requiredFields: ["firstName", "lastName", "emails"],
+      searchFields: ["firstName", "lastName"],
+      search: vi.fn(async () => [
+        { candidateId: "/cand-a", observedName: "John Smith", observedCity: "Seattle", observedState: "WA" },
+        { candidateId: "/cand-b", observedName: "John Smith", observedCity: "Seattle", observedState: "WA" },
+      ]),
+      optOut: optOutSpy,
+    };
+
+    const app = buildServer({
+      withBrowserPage: async (fn) => fn({} as Page),
+      getAdapter: (id) => (id === "usphonebook" || id === "spokeo" ? multiAdapter : undefined),
+    });
+    const personId = await unlockAndAddPerson(app);
+
+    // Reject candidateId when targeting multiple brokers
+    const multiReject = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        brokerIds: ["usphonebook", "spokeo"],
+        mode: "execute",
+        confirmExecute: true,
+        candidateId: "/cand-b",
+      }),
+    });
+    expect(multiReject.status).toBe(400);
+
+    // Dry-run returns scoredCandidates + requestDisclosure
+    const dryRes = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["usphonebook"] }),
+    });
+    const dryJob = await waitForJob(app, (await dryRes.json()).jobId);
+    expect(dryJob.results[0].scoredCandidates).toHaveLength(2);
+    expect(dryJob.results[0].requestDisclosure.fieldsSent).toEqual(["firstName", "lastName"]);
+    expect(dryJob.results[0].requestDisclosure.valuesSent).toMatchObject({ firstName: "John", lastName: "Smith" });
+    expect(dryJob.results[0].requestDisclosure.fieldsWithheld).toContain("emails");
+    expect(dryJob.results[0].requestDisclosure.optOutPreview.valuesWouldSend.emails).toBe("john@example.com");
+
+    // Execute targeting specific user-verified candidateId "/cand-b"
+    const execRes = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        brokerIds: ["usphonebook"],
+        mode: "execute",
+        confirmExecute: true,
+        candidateId: "/cand-b",
+      }),
+    });
+    expect(execRes.status).toBe(202);
+    const execJob = await waitForJob(app, (await execRes.json()).jobId);
+    expect(execJob.results[0].status).toBe("submitted");
+    expect(optOutSpy).toHaveBeenCalledTimes(1);
+    expect(optOutSpy.mock.calls[0][2]?.candidateId).toBe("/cand-b");
+
+    // Persisted audit log still contains ZERO PII or requestDisclosure values
+    const logs = await (await app.request(`/api/people/${personId}/logs`)).json();
+    const rawLogs = JSON.stringify(logs);
+    expect(rawLogs).not.toContain("john@example.com");
+    expect(rawLogs).not.toContain("requestDisclosure");
+    expect(rawLogs).not.toContain("scoredCandidates");
+  });
+});

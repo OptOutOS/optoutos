@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { runRemoval, readAllowPaywallBypassFromEnv } from "./index.js";
+import { runRemoval, readAllowPaywallBypassFromEnv, SearchBlockedError } from "./index.js";
 import type { BrokerAdapter, RemovalResult } from "./brokers/types.js";
 import type { PiiProfile } from "./pii.js";
 import type { SearchCandidate } from "./brokers/matching.js";
@@ -317,6 +317,94 @@ describe("runRemoval", () => {
 
       expect(adapter.optOut).not.toHaveBeenCalled();
       expect(result.status).toBe("no_match_found");
+    });
+  });
+
+  describe("reviewability, request transparency, and blocked-search honesty", () => {
+    it("returns ALL scored candidates sorted descending by score so the user can review every record", async () => {
+      const weak: SearchCandidate = {
+        candidateId: "c-weak",
+        observedName: "Robert Smith",
+        observedCity: "Miami",
+        observedState: "FL",
+      };
+      const strong: SearchCandidate = {
+        candidateId: "c-strong",
+        observedName: "John Smith",
+        observedCity: "Seattle",
+        observedState: "WA",
+      };
+      const adapter = makeAdapter({
+        search: vi.fn(async () => [weak, strong]),
+      });
+
+      const result = await runRemoval(adapter, fakePage, fullProfile, { dryRun: true });
+      expect(result.scoredCandidates).toHaveLength(2);
+      expect(result.scoredCandidates?.[0].candidate.candidateId).toBe("c-strong");
+      expect(result.scoredCandidates?.[1].candidate.candidateId).toBe("c-weak");
+    });
+
+    it("attaches requestDisclosure detailing exactly what was sent and what was withheld", async () => {
+      const adapter = makeAdapter({
+        searchFields: ["firstName", "lastName"],
+        requiredFields: ["firstName", "lastName", "emails"],
+        search: vi.fn(async () => []),
+      });
+
+      const result = await runRemoval(adapter, fakePage, fullProfile, { dryRun: true });
+      expect(result.requestDisclosure).toBeDefined();
+      expect(result.requestDisclosure?.fieldsSent).toEqual(["firstName", "lastName"]);
+      expect(result.requestDisclosure?.valuesSent).toMatchObject({ firstName: "John", lastName: "Smith" });
+      expect(result.requestDisclosure?.fieldsWithheld).toEqual(
+        expect.arrayContaining(["emails", "phones", "addresses"]),
+      );
+      expect(result.requestDisclosure?.optOutPreview.requiredFields).toEqual([
+        "firstName",
+        "lastName",
+        "emails",
+      ]);
+      expect(result.requestDisclosure?.optOutPreview.optOutUrl).toBe("https://example.com/optout");
+    });
+
+    it("surfaces SearchBlockedError as requires_manual_verification instead of falsely claiming no_match_found", async () => {
+      const adapter = makeAdapter({
+        search: vi.fn(async () => {
+          throw new SearchBlockedError("FLARESOLVERR_NOT_CONFIGURED", "Requires FlareSolverr to clear Cloudflare.");
+        }),
+      });
+
+      const result = await runRemoval(adapter, fakePage, fullProfile, { dryRun: true });
+      expect(result.status).toBe("requires_manual_verification");
+      expect(result.evidence.blockedCode).toBe("FLARESOLVERR_NOT_CONFIGURED");
+      expect(result.evidence.reason).toContain("FlareSolverr");
+      expect(adapter.optOut).not.toHaveBeenCalled();
+    });
+
+    it("targets an explicitly user-approved candidateId when executing optOut()", async () => {
+      const first: SearchCandidate = {
+        candidateId: "c-1",
+        observedName: "John Smith",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedZip: "98101",
+      };
+      const second: SearchCandidate = {
+        candidateId: "c-2",
+        observedName: "John Smith",
+        observedCity: "Seattle",
+        observedState: "WA",
+      };
+      const adapter = makeAdapter({
+        search: vi.fn(async () => [first, second]),
+      });
+
+      const result = await runRemoval(adapter, fakePage, fullProfile, {
+        dryRun: false,
+        candidateId: "c-2",
+      });
+
+      expect(result.status).toBe("submitted");
+      expect(adapter.optOut).toHaveBeenCalledWith(fakePage, expect.any(Object), second);
     });
   });
 });

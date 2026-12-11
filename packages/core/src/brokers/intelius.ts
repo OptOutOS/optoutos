@@ -1,41 +1,188 @@
 import type { Page } from "playwright";
 import type { PiiProfile } from "../pii.js";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import {
+  SearchBlockedError,
+  type BrokerAdapter,
+  type RemovalResult,
+  type SearchRequestDescription,
+} from "./types.js";
+import type { SearchCandidate } from "./matching.js";
+import { hasAntiBotMarkerOnPage } from "./detection.js";
+import { toUsStateCode } from "./us-states.js";
+import * as cheerio from "cheerio";
+
+function slugPart(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9-]/g, "");
+}
+
+/**
+ * Builds Intelius's public people-search directory URL using name plus optional
+ * 2-letter state code. Never transmits street address, city, ZIP, DOB, email,
+ * or phone during search.
+ */
+export function buildInteliusSearchUrl(minimalProfile: Partial<PiiProfile>): string {
+  const first = slugPart(minimalProfile.firstName ?? "");
+  const last = slugPart(minimalProfile.lastName ?? "");
+  const nameSlug = `${first}-${last}`;
+  const stateCode = toUsStateCode(minimalProfile.addresses?.[0]?.state);
+  if (stateCode) {
+    return `https://www.intelius.com/people-search/${encodeURIComponent(nameSlug)}/${stateCode.toLowerCase()}/`;
+  }
+  return `https://www.intelius.com/people-search/${encodeURIComponent(nameSlug)}/`;
+}
+
+/**
+ * Parses Intelius's public people-search HTML (`li.card.result-person` cards)
+ * verified live 2026-12-11 against https://www.intelius.com/people-search/john-smith/wa/
+ * (saved at src/brokers/__fixtures__/intelius-john-smith-wa.html).
+ */
+export function parseInteliusResults(html: string): SearchCandidate[] {
+  const $ = cheerio.load(html);
+  const candidates: SearchCandidate[] = [];
+
+  $("li.card.result-person").each((idx, el) => {
+    const $card = $(el);
+    const reportId = $card.attr("data-report-id")?.trim();
+    const viewHref = $card.find("a.view[href], a[href*='/search/']").first().attr("href")?.trim();
+    const candidateId = reportId || viewHref || $card.attr("id")?.trim() || `intelius-${idx}`;
+
+    const observedName =
+      $card.attr("data-name")?.trim() ||
+      $card
+        .find("h3")
+        .first()
+        .clone()
+        .children()
+        .remove()
+        .end()
+        .text()
+        .replace(/,\s*\d+\+?\s*$/, "")
+        .trim() ||
+      undefined;
+
+    const observedAgeRange = $card.attr("data-age")?.trim() || undefined;
+    const observedCity =
+      $card.attr("data-city")?.trim() || $card.find(".city-name").first().text().trim() || undefined;
+    const observedState = $card.attr("data-state")?.trim()?.toUpperCase() || undefined;
+
+    const observedRelatives: string[] = [];
+    $card.find(".result-facts").each((_i, factEl) => {
+      const txt = $(factEl).text().replace(/\s+/g, " ").trim();
+      const relMatch = /Possible relatives:\s*(.+)$/i.exec(txt);
+      if (relMatch) {
+        for (const piece of relMatch[1].split(",")) {
+          const cleaned = piece.trim();
+          if (cleaned && cleaned !== observedName && !observedRelatives.includes(cleaned)) {
+            observedRelatives.push(cleaned);
+          }
+        }
+      }
+    });
+
+    const extra: Record<string, string> = {};
+    $card.find(".result-facts.muted span").each((_i, spanEl) => {
+      const txt = $(spanEl).text().replace(/\s+/g, " ").trim();
+      const phoneM = /^Phone numbers:\s*(\d+)/i.exec(txt);
+      const addrM = /^Addresses:\s*(\d+)/i.exec(txt);
+      const emailM = /^Emails:\s*(\d+)/i.exec(txt);
+      if (phoneM) extra.phoneCount = phoneM[1];
+      if (addrM) extra.addressCount = addrM[1];
+      if (emailM) extra.emailCount = emailM[1];
+    });
+
+    const profileUrl = viewHref
+      ? viewHref.startsWith("http")
+        ? viewHref
+        : `https://www.intelius.com${viewHref}`
+      : "https://www.intelius.com/people-search/";
+
+    candidates.push({
+      candidateId,
+      profileUrl,
+      observedName,
+      observedAgeRange,
+      observedCity,
+      observedState,
+      observedRelatives: observedRelatives.length > 0 ? observedRelatives : undefined,
+      ...(Object.keys(extra).length > 0 ? { extra } : {}),
+    });
+  });
+
+  return candidates;
+}
 
 /**
  * Intelius / PeopleConnect opt-out adapter.
  *
- * Verification performed 2026-09-09:
- * - DNS resolution succeeded for both intelius.com and
- *   suppression.peopleconnect.us (A and AAAA records were returned).
- * - A direct request to https://intelius.com/ returned Cloudflare's
- *   "Just a moment..." challenge page. The response contained the
- *   challenges.cloudflare.com challenge resources; no public search form
- *   selectors were asserted from that response.
- * - https://suppression.peopleconnect.us/login returned the PeopleConnect
- *   Suppression Center single-page application shell (title:
- *   "PeopleConnect - Suppression Center"). Its loaded application bundle
- *   defines a /login route and redirects protected routes to /login unless
- *   sessionStorage contains accessToken and refreshToken. The bundle also
- *   exposes a separate /registration-token route, but this is not an
- *   anonymously usable opt-out form and the adapter must not create an
- *   account or invent credentials.
- * - The suppression shell includes a Cloudflare client-side challenge
- *   script. No CAPTCHA solver or anti-bot bypass is attempted.
- *
- * Consequently this adapter is intentionally manual-only. There was no
- * verified anonymous opt-out form or public API to automate. A user with a
- * real PeopleConnect account must complete the suppression flow manually.
- * requiredFields is empty because this adapter does not submit PII or log in;
- * it only reports the verified account/login gate.
+ * SEARCH (verified live 2026-12-11): `https://www.intelius.com/people-search/{first}-{last}/{st}/`
+ * returns public `li.card.result-person` directory listings directly in Playwright.
+ * OPT-OUT (verified 2026-09-09): PeopleConnect Suppression Center is login-gated;
+ * account creation and login are intentionally not automated.
  */
 export class InteliusAdapter implements BrokerAdapter {
   readonly brokerId = "intelius";
   readonly brokerName = "Intelius";
   readonly method = "form" as const;
-  readonly searchUrl = "https://intelius.com/";
+  readonly searchUrl = "https://www.intelius.com/people-search/";
   readonly optOutUrl = "https://suppression.peopleconnect.us/login";
   readonly requiredFields = [] as const;
+  readonly searchFields = ["firstName", "lastName", "addresses"] as const;
+  readonly searchCapability = "working" as const;
+  readonly searchCapabilityReason = "Live Playwright people-search directory (name + state).";
+  readonly optOutCapability = "manual_account" as const;
+  readonly optOutCapabilityReason =
+    "PeopleConnect Suppression Center requires signing in with your own account at suppression.peopleconnect.us/login.";
+
+  describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
+    const stateCode = toUsStateCode(minimalProfile.addresses?.[0]?.state);
+    const valuesSent: Record<string, string> = {};
+    if (minimalProfile.firstName) valuesSent.firstName = minimalProfile.firstName;
+    if (minimalProfile.lastName) valuesSent.lastName = minimalProfile.lastName;
+    if (stateCode) valuesSent.state = stateCode;
+    return {
+      targetUrl: buildInteliusSearchUrl(minimalProfile),
+      transport: "playwright",
+      fieldsSent: stateCode ? ["firstName", "lastName", "addresses"] : ["firstName", "lastName"],
+      valuesSent,
+    };
+  }
+
+  async search(page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
+    const firstName = minimalProfile.firstName?.trim();
+    const lastName = minimalProfile.lastName?.trim();
+    if (!firstName || !lastName) return [];
+
+    const targetUrl = buildInteliusSearchUrl(minimalProfile);
+    try {
+      const res = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
+      await page.waitForTimeout(1200);
+      const status = res?.status() ?? 0;
+      const html = await page.content();
+      const parsed = parseInteliusResults(html);
+      if (parsed.length > 0) {
+        return parsed;
+      }
+      if (status === 403 || status === 429 || (await hasAntiBotMarkerOnPage(page))) {
+        throw new SearchBlockedError(
+          "ANTIBOT_BLOCKED",
+          `Intelius returned HTTP ${status || "challenge"} / anti-bot check on search.`,
+          { transport: "playwright", targetUrl },
+        );
+      }
+      return parsed;
+    } catch (err) {
+      if (err instanceof SearchBlockedError) throw err;
+      throw new SearchBlockedError(
+        "SEARCH_FAILED",
+        `Intelius search navigation failed: ${err instanceof Error ? err.message : String(err)}`,
+        { transport: "playwright", targetUrl },
+      );
+    }
+  }
 
   async optOut(_page: Page, _profile: Partial<PiiProfile>): Promise<RemovalResult> {
     const timestamp = new Date().toISOString();

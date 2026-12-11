@@ -115,4 +115,26 @@ describe("GET /api/people/:id/dashboard", () => {
     expect(thatsthemRow.lastRunAt).toBe("2026-09-01T00:00:00.000Z");
     expect(thatsthemRow.lastStatus).toBe("requires_manual_verification");
   });
+
+  it("exposes honest searchCapability and optOutCapability metadata per broker", async () => {
+    const id = await unlockAndCreatePerson();
+    const res = await app.request(`/api/people/${id}/dashboard`);
+    const rows = await res.json();
+
+    const byId = new Map(rows.map((r: { brokerId: string }) => [r.brokerId, r]));
+    expect((byId.get("spokeo") as { searchCapability: string }).searchCapability).toBe("working");
+    expect((byId.get("intelius") as { searchCapability: string }).searchCapability).toBe("working");
+    expect((byId.get("usphonebook") as { searchCapability: string }).searchCapability).toBe("working");
+    expect((byId.get("advancedbackgroundchecks") as { searchCapability: string }).searchCapability).toBe(
+      "requires_flaresolverr",
+    );
+    expect((byId.get("whitepages") as { searchCapability: string }).searchCapability).toBe("blocked_manual");
+
+    for (const row of rows) {
+      expect(["working", "requires_flaresolverr", "blocked_manual"]).toContain(row.searchCapability);
+      expect(typeof row.searchCapabilityReason).toBe("string");
+      expect(typeof row.optOutCapability).toBe("string");
+      expect(typeof row.optOutCapabilityReason).toBe("string");
+    }
+  });
 });

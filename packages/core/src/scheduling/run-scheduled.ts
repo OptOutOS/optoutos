@@ -1,24 +1,10 @@
 import type { Page } from "playwright";
 import type { PeopleStore } from "../people/store.js";
-import type { PersonRecord } from "../people/types.js";
+import { personToPiiProfile } from "../people/person-commands.js";
 import type { BrokerAdapter } from "../brokers/types.js";
 import { runRemoval } from "../brokers/engine.js";
 import { isDue } from "./scheduler.js";
 import { JsonlRunLogger } from "../logging/run-logger.js";
-
-/** Household-matching.ts uses the same shape; kept in sync deliberately. */
-function personToPiiProfile(person: PersonRecord) {
-  return {
-    firstName: person.firstName,
-    lastName: person.lastName,
-    middleName: person.middleName,
-    dateOfBirth: person.dateOfBirth,
-    emails: person.emails,
-    phones: person.phones,
-    addresses: person.addresses,
-    relatives: [],
-  };
-}
 
 export interface RunScheduledChecksOptions {
   store: PeopleStore;
@@ -92,7 +78,7 @@ export async function runScheduledChecks(
       }
 
       ranCount++;
-      const profile = personToPiiProfile(person);
+      const profile = personToPiiProfile(person, household);
 
       try {
         const result = await runRemoval(adapter, page, profile, { dryRun, allowPaywallBypass });

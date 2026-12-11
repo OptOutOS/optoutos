@@ -24,6 +24,11 @@ export class PublicDataUsaAdapter implements BrokerAdapter {
   readonly searchUrl = "https://publicdatausa.com/";
   readonly optOutUrl = "https://publicdatausa.com/remove.php";
   readonly requiredFields = [] as const;
+  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapabilityReason =
+    "Domain unreachable (DNS resolution fails with ERR_NAME_NOT_RESOLVED / SERVFAIL).";
+  readonly optOutCapability = "unavailable" as const;
+  readonly optOutCapabilityReason = "Domain currently unreachable via DNS.";
 
   async optOut(_page: Page, _profile: Partial<PiiProfile>): Promise<RemovalResult> {
     const timestamp = new Date().toISOString();

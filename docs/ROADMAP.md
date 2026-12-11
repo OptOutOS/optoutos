@@ -123,22 +123,25 @@ outcomes a user would judge this tool on don't exist yet for most brokers.
    fail-closed/verification-discipline rules every adapter must follow.
    Written from 7+ real adapters, not speculatively in advance of having
    any.
-9. **Web GUI** — 🔶 in progress (2026-09-10). The project's original priority
-   order ("Privacy, Security, Intuitive UI," stated before any code
-   existed) had its third leg unaddressed for the entire backend-build
-   phase — flagged directly by the user, not caught proactively. Shipped:
-   `apps/web` (Hono local-only server, switched from an initial Fastify
-   pick after a real framework comparison the user asked for — see
-   DESIGN.md decision 12) with unlock/lock session endpoints (BWS-primary/
-   passphrase-fallback policy), full household CRUD (issue #13 — done),
-   a read-only broker-status dashboard per person (issue #14 — done), and
-   a minimal vanilla-JS frontend. Household-mutation logic
-   (add/edit/list/link person) moved from `apps/cli` into
-   `packages/core/src/people/person-commands.ts`, and the broker registry
-   (`listBrokerIds`/`getBrokerAdapter`) moved from `apps/cli` into
-   `packages/core/src/brokers/registry.ts`, so the CLI and web GUI share
-   one implementation of each. **Not yet built:** run control with a
-   mandatory search-only default (issue #15).
+9. **Web GUI** — ✅ functional local Web UI shipped (2026-12-11).
+   `apps/web` (Hono local-only server at `127.0.0.1:4173`, launched via
+   `npm run web`) now delivers: BWS and passphrase-prompt unlock, full
+   household and relationship CRUD (issue #13 — done), per-person broker
+   dashboard with honest search/opt-out capability badges, due status, and
+   manual opt-out links (issue #14 — done), **run control with a mandatory
+   search-only default, targeted `candidateId` takedown, and explicit live
+   confirmation gate** (issue #15 — done), a **Review & Request
+   Transparency modal** (all returned candidate records, per-field match
+   signals, listing links, exact sent vs. withheld fields, and opt-out
+   preview — kept in local RAM only and stripped from audit logs), live job
+   progress polling, system/solver readiness pills, and a non-PII JSONL
+   audit log viewer. Direct headless-Chromium live search works on Spokeo,
+   Intelius, and US Phone Book (plus Advanced Background Checks with local
+   FlareSolverr). Shared household commands (`person-commands.ts`), broker
+   run orchestration (`run-for-person.ts`), run-log path resolution
+   (`runLogPathFor`), and broker registry (`registry.ts`) all live in
+   `packages/core`, shared by both CLI and Web UI. (290 unit tests passing
+   across core, CLI, and web as of 2026-12-11.)
 
 ## Scope policy: no broker is dropped for its shape (2026-09-10)
 

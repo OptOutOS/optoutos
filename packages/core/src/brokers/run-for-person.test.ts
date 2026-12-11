@@ -1,0 +1,217 @@
+import { describe, it, expect, vi } from "vitest";
+import { runBrokersForPerson } from "./run-for-person.js";
+import type { PersonRecord, Household } from "../people/types.js";
+import type { PeopleStore } from "../people/store.js";
+import type { BrokerAdapter, RemovalResult } from "./types.js";
+import type { SearchCandidate } from "./matching.js";
+import type { Page } from "playwright";
+
+function makePerson(overrides: Partial<PersonRecord> = {}): PersonRecord {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    firstName: "John",
+    lastName: "Smith",
+    emails: ["john@example.com"],
+    phones: ["206-555-0100"],
+    addresses: [{ street: "123 Main St", city: "Seattle", state: "WA", zip: "98101", country: "US" }],
+    brokerRunHistory: {},
+    ...overrides,
+  };
+}
+
+function makeFakeStore(initial: Household): PeopleStore & { current: Household; saveCount: number } {
+  const wrapper = {
+    name: "fake",
+    current: initial,
+    saveCount: 0,
+    load: vi.fn(async () => wrapper.current),
+    save: vi.fn(async (h: Household) => {
+      wrapper.current = h;
+      wrapper.saveCount++;
+    }),
+  };
+  return wrapper;
+}
+
+function makeAdapter(
+  brokerId: string,
+  candidates: SearchCandidate[],
+  optOutResult?: Partial<RemovalResult>,
+): BrokerAdapter {
+  return {
+    brokerId,
+    brokerName: `Broker ${brokerId}`,
+    method: "form",
+    searchUrl: `https://${brokerId}.example/search`,
+    optOutUrl: `https://${brokerId}.example/optout`,
+    requiredFields: ["firstName", "lastName", "emails"],
+    searchFields: ["firstName", "lastName"],
+    search: vi.fn(async () => candidates),
+    optOut: vi.fn(async (): Promise<RemovalResult> => ({
+      broker: brokerId,
+      status: "submitted",
+      timestamp: "2026-09-10T12:00:00.000Z",
+      evidence: { submitted: true },
+      ...optOutResult,
+    })),
+  };
+}
+
+const fakePage = {} as Page;
+
+describe("runBrokersForPerson", () => {
+  it("defaults to dryRun:true and never calls optOut() even on a confirmed local match", async () => {
+    const person = makePerson();
+    const store = makeFakeStore({ people: [person], relationships: [] });
+    const adapter = makeAdapter("usphonebook", [
+      {
+        candidateId: "/john-smith/1",
+        observedName: "John Smith",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedZip: "98101",
+      },
+    ]);
+
+    const summary = await runBrokersForPerson({
+      store,
+      personId: person.id,
+      adapters: [adapter],
+      page: fakePage,
+    });
+
+    expect(summary.dryRun).toBe(true);
+    expect(summary.ranCount).toBe(1);
+    expect(summary.results).toHaveLength(1);
+    expect(summary.results[0].status).toBe("dry_run_match_found");
+    expect(summary.results[0].matchDetails?.score).toBeGreaterThanOrEqual(0.6);
+    expect(adapter.optOut).not.toHaveBeenCalled();
+    expect(store.saveCount).toBe(1);
+    expect(store.current.people[0].brokerRunHistory.usphonebook.lastStatus).toBe("dry_run_match_found");
+  });
+
+  it("calls optOut() when dryRun:false and a local match clears the threshold", async () => {
+    const person = makePerson();
+    const store = makeFakeStore({ people: [person], relationships: [] });
+    const adapter = makeAdapter("usphonebook", [
+      {
+        candidateId: "/john-smith/1",
+        observedName: "John Smith",
+        observedCity: "Seattle",
+        observedState: "WA",
+      },
+    ]);
+
+    const summary = await runBrokersForPerson({
+      store,
+      personId: person.id,
+      adapters: [adapter],
+      page: fakePage,
+      dryRun: false,
+    });
+
+    expect(summary.dryRun).toBe(false);
+    expect(adapter.optOut).toHaveBeenCalledTimes(1);
+    expect(summary.results[0].status).toBe("submitted");
+    expect(store.current.people[0].brokerRunHistory.usphonebook.lastStatus).toBe("submitted");
+  });
+
+  it("uses linked household relatives to strengthen local match scoring", async () => {
+    const person = makePerson({ addresses: [] });
+    const spouse = makePerson({
+      id: "22222222-2222-4222-8222-222222222222",
+      firstName: "Jane",
+      lastName: "Smith",
+    });
+    const store = makeFakeStore({
+      people: [person, spouse],
+      relationships: [{ personA: person.id, personB: spouse.id, type: "spouse" }],
+    });
+    const adapter = makeAdapter("spokeo", [
+      {
+        candidateId: "/john-smith/wa/seattle/1",
+        observedName: "John Smith",
+        observedRelatives: ["Jane Smith"],
+      },
+    ]);
+
+    const summary = await runBrokersForPerson({
+      store,
+      personId: person.id,
+      adapters: [adapter],
+      page: fakePage,
+      dryRun: true,
+    });
+
+    expect(summary.results[0].matchDetails?.matchedFields).toContain("relatives");
+  });
+
+  it("skips brokers not yet due when dueOnly:true and does not rewrite store if none ran", async () => {
+    const person = makePerson({
+      brokerRunHistory: {
+        spokeo: { lastRunAt: "2026-09-09T00:00:00.000Z", lastStatus: "no_match_found" },
+      },
+    });
+    const store = makeFakeStore({ people: [person], relationships: [] });
+    const adapter = makeAdapter("spokeo", []);
+
+    const summary = await runBrokersForPerson({
+      store,
+      personId: person.id,
+      adapters: [adapter],
+      page: fakePage,
+      dueOnly: true,
+      now: new Date("2026-09-10T00:00:00.000Z"),
+    });
+
+    expect(summary.ranCount).toBe(0);
+    expect(summary.skippedCount).toBe(1);
+    expect(summary.skippedBrokers).toEqual(["spokeo"]);
+    expect(adapter.search).not.toHaveBeenCalled();
+    expect(store.saveCount).toBe(0);
+  });
+
+  it("emits onProgress events per broker and continues when one adapter fails", async () => {
+    const person = makePerson();
+    const store = makeFakeStore({ people: [person], relationships: [] });
+    const brokenAdapter: BrokerAdapter = {
+      ...makeAdapter("broken", []),
+      search: vi.fn(async () => {
+        throw new Error("timeout");
+      }),
+    };
+    const okAdapter = makeAdapter("usphonebook", []);
+    const events: Array<{ brokerId: string; phase: string }> = [];
+
+    const summary = await runBrokersForPerson({
+      store,
+      personId: person.id,
+      adapters: [brokenAdapter, okAdapter],
+      page: fakePage,
+      onProgress: (ev) => events.push({ brokerId: ev.brokerId, phase: ev.phase }),
+    });
+
+    expect(summary.ranCount).toBe(2);
+    expect(summary.errorCount).toBe(1);
+    expect(events).toEqual([
+      { brokerId: "broken", phase: "starting" },
+      { brokerId: "broken", phase: "completed" },
+      { brokerId: "usphonebook", phase: "starting" },
+      { brokerId: "usphonebook", phase: "completed" },
+    ]);
+  });
+
+  it("throws when personId does not exist in the store", async () => {
+    const store = makeFakeStore({ people: [], relationships: [] });
+    const adapter = makeAdapter("usphonebook", []);
+
+    await expect(
+      runBrokersForPerson({
+        store,
+        personId: "00000000-0000-4000-8000-000000000000",
+        adapters: [adapter],
+        page: fakePage,
+      }),
+    ).rejects.toThrow(/not found/i);
+  });
+});

@@ -1,6 +1,6 @@
 import type { Page } from "playwright";
 import type { PiiProfile } from "../pii.js";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import { SearchBlockedError, type BrokerAdapter, type RemovalResult } from "./types.js";
 import type { SearchCandidate } from "./matching.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
 
@@ -91,64 +91,26 @@ export class CheckPeopleAdapter implements BrokerAdapter {
   readonly optOutUrl = "https://checkpeople.com/opt-out";
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
   readonly requiredFields = ["emails", "firstName", "lastName", "addresses"] as const;
+  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapabilityReason =
+    "Free-tier results page is a paywall teaser identical for real and fake names (no free match signal).";
+  readonly optOutCapability = "manual_captcha" as const;
+  readonly optOutCapabilityReason =
+    "CheckPeople opt-out requires completing anti-bot checks directly at checkpeople.com/opt-out.";
 
   async search(_page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
     const firstName = minimalProfile.firstName?.trim();
     const lastName = minimalProfile.lastName?.trim();
     if (!firstName || !lastName) return [];
 
-    const city = minimalProfile.addresses?.[0]?.city;
-
-    try {
-      // Step 1: GET homepage for a fresh per-session CSRF token + cookies.
-      const homeRes = await fetch(this.searchUrl, {
-        headers: { "User-Agent": USER_AGENT },
-      });
-      if (!homeRes.ok) return [];
-      const cookies = extractSetCookies(homeRes);
-      const homeHtml = await homeRes.text();
-      const token = extractCsrfToken(homeHtml);
-      if (!token || !cookies) return [];
-
-      // Step 2: POST the synthetic-minimal search. Only name (+ city, if
-      // known) is sent — never more of the profile than the broker's own
-      // search form requires.
-      const body = new URLSearchParams({
-        _token: token,
-        aid: "11",
-        firstName,
-        lastName,
-        ...(city ? { city } : {}),
-      });
-      const landingRes = await fetch("https://checkpeople.com/landing", {
-        method: "POST",
-        redirect: "manual",
-        headers: {
-          "User-Agent": USER_AGENT,
-          "Content-Type": "application/x-www-form-urlencoded",
-          Referer: this.searchUrl,
-          Cookie: cookies,
-        },
-        body: body.toString(),
-      });
-      const location = landingRes.headers.get("location");
-      if (!location) return [];
-
-      // Step 3: the Location header's searchId is valid for the results
-      // page directly — skip the transient "searching" redirect hop
-      // (verified live: it 302s again with no content of its own).
-      const resultsUrl = location.replace("/searching", "/results");
-      await fetch(resultsUrl, {
-        headers: { "User-Agent": USER_AGENT, Cookie: cookies },
-      });
-      // The navigation succeeding (or not) only confirms reachability;
-      // the response body carries no reliable match/no-match signal (see
-      // class docstring and checkPeopleHasNoMatch) — fail closed either
-      // way rather than guessing at candidate rows.
-      return [];
-    } catch {
-      return [];
-    }
+    // Verified live: CheckPeople's free /results page is a paywall teaser with
+    // zero match/no-match signal. Refuse to claim "no_match_found" or leak PII
+    // to a dead-end funnel.
+    throw new SearchBlockedError(
+      "PAYWALL_TEASER",
+      "CheckPeople free-tier results page is a paywall teaser with no match signal — did not send PII.",
+      { transport: "none", targetUrl: this.searchUrl },
+    );
   }
 
   async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
@@ -184,24 +146,4 @@ export class CheckPeopleAdapter implements BrokerAdapter {
       error,
     };
   }
-}
-
-const USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
-
-function extractCsrfToken(html: string): string | undefined {
-  const match = html.match(/name=_token value="([^"]+)"/);
-  return match?.[1];
-}
-
-function extractSetCookies(res: Response): string | undefined {
-  const raw = res.headers.get("set-cookie");
-  if (!raw) return undefined;
-  // Only the name=value pairs are needed for the next request; drop
-  // attributes (Expires, Path, HttpOnly, etc).
-  return raw
-    .split(/,(?=[^;]+?=)/)
-    .map((c) => c.split(";")[0].trim())
-    .filter(Boolean)
-    .join("; ");
 }

@@ -1,27 +1,305 @@
-// OptOutOS web GUI — vanilla JS, no framework/build step (matches this
-// project's minimal-dependency-footprint philosophy for a PII tool — see
-// docs/DESIGN.md decision 12). Talks only to same-origin /api/* routes.
+// OptOutOS Local Privacy Command Center — vanilla JS, zero external network dependencies.
+// Talks strictly to same-origin /api/* routes on 127.0.0.1.
+// SECURITY: Zero raw HTML injection — all dynamic strings use textContent / replaceChildren(),
+// and all icons use safe SVG DOM creation via createElementNS().
 
-const unlockScreen = document.getElementById("unlock-screen");
-const householdScreen = document.getElementById("household-screen");
-const unlockSourceNote = document.getElementById("unlock-source-note");
-const unlockForm = document.getElementById("unlock-form");
-const unlockError = document.getElementById("unlock-error");
-const passphraseInput = document.getElementById("passphrase-input");
-const passphraseLabel = document.getElementById("passphrase-label");
-const confirmPassphraseField = document.getElementById("confirm-passphrase-field");
-const confirmPassphraseInput = document.getElementById("confirm-passphrase-input");
-const firstTimeWarning = document.getElementById("first-time-warning");
-const unlockHeading = document.getElementById("unlock-heading");
-const lockButton = document.getElementById("lock-button");
-const peopleTbody = document.getElementById("people-tbody");
-const addPersonForm = document.getElementById("add-person-form");
-const peopleError = document.getElementById("people-error");
-const dashboardScreen = document.getElementById("dashboard-screen");
-const dashboardHeading = document.getElementById("dashboard-heading");
-const dashboardTbody = document.getElementById("dashboard-tbody");
-const dashboardBackButton = document.getElementById("dashboard-back-button");
+const el = (id) => document.getElementById(id);
 
+// ==================== SAFE INLINE SVG ICONS ====================
+const SVG_NS = "http://www.w3.org/2000/svg";
+const ICON_PATHS = {
+  users: [
+    ["path", { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" }],
+    ["circle", { cx: "9", cy: "7", r: "4" }],
+    ["path", { d: "M22 21v-2a4 4 0 0 0-3-3.87" }],
+    ["path", { d: "M16 3.13a4 4 0 0 1 0 7.75" }],
+  ],
+  radar: [
+    ["circle", { cx: "12", cy: "12", r: "10" }],
+    ["circle", { cx: "12", cy: "12", r: "6" }],
+    ["circle", { cx: "12", cy: "12", r: "2" }],
+    ["path", { d: "M12 2v4" }],
+  ],
+  link: [
+    ["path", { d: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" }],
+    ["path", { d: "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" }],
+  ],
+  file: [
+    ["path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }],
+    ["polyline", { points: "14 2 14 8 20 8" }],
+    ["line", { x1: "16", y1: "13", x2: "8", y2: "13" }],
+    ["line", { x1: "16", y1: "17", x2: "8", y2: "17" }],
+  ],
+  lock: [
+    ["rect", { x: "3", y: "11", width: "18", height: "11", rx: "2", ry: "2" }],
+    ["path", { d: "M7 11V7a5 5 0 0 1 10 0v4" }],
+  ],
+  plus: [
+    ["line", { x1: "12", y1: "5", x2: "12", y2: "19" }],
+    ["line", { x1: "5", y1: "12", x2: "19", y2: "12" }],
+  ],
+  edit: [
+    ["path", { d: "M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" }],
+    ["path", { d: "M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" }],
+  ],
+  play: [["polygon", { points: "6 3 20 12 6 21 6 3" }]],
+  search: [
+    ["circle", { cx: "11", cy: "11", r: "8" }],
+    ["line", { x1: "21", y1: "21", x2: "16.65", y2: "16.65" }],
+  ],
+  refresh: [
+    ["polyline", { points: "23 4 23 10 17 10" }],
+    ["path", { d: "M20.49 15a9 9 0 1 1-2.12-9.36L23 10" }],
+  ],
+  shield: [
+    ["path", { d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" }],
+    ["path", { d: "m9 12 2 2 4-4" }],
+  ],
+  check: [
+    ["path", { d: "M22 11.08V12a10 10 0 1 1-5.93-9.14" }],
+    ["polyline", { points: "22 4 12 14.01 9 11.01" }],
+  ],
+  sun: [
+    ["circle", { cx: "12", cy: "12", r: "5" }],
+    ["line", { x1: "12", y1: "1", x2: "12", y2: "3" }],
+    ["line", { x1: "12", y1: "21", x2: "12", y2: "23" }],
+    ["line", { x1: "4.22", y1: "4.22", x2: "5.64", y2: "5.64" }],
+    ["line", { x1: "18.36", y1: "18.36", x2: "19.78", y2: "19.78" }],
+    ["line", { x1: "1", y1: "12", x2: "3", y2: "12" }],
+    ["line", { x1: "21", y1: "12", x2: "23", y2: "12" }],
+    ["line", { x1: "4.22", y1: "19.78", x2: "5.64", y2: "18.36" }],
+    ["line", { x1: "18.36", y1: "5.64", x2: "19.78", y2: "4.22" }],
+  ],
+  moon: [["path", { d: "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" }]],
+};
+
+function createSvgIcon(name) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attrs] of ICON_PATHS[name] || []) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.appendChild(node);
+  }
+  return svg;
+}
+
+function hydrateIcons() {
+  for (const host of document.querySelectorAll("[data-icon]")) {
+    host.replaceChildren(createSvgIcon(host.dataset.icon));
+  }
+}
+
+// ==================== THEME TOGGLE (NON-PII UI PREFERENCE) ====================
+const unlockThemeToggle = el("unlock-theme-toggle");
+const appThemeToggle = el("app-theme-toggle");
+
+function getTheme() {
+  try {
+    return localStorage.getItem("optoutos-theme") === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem("optoutos-theme", theme);
+  } catch {
+    // ignore storage restriction
+  }
+  const nextIcon = theme === "dark" ? "sun" : "moon";
+  const nextLabel = theme === "dark" ? "Light" : "Dark";
+  unlockThemeToggle.replaceChildren(createSvgIcon(nextIcon));
+  appThemeToggle.replaceChildren(createSvgIcon(nextIcon), document.createTextNode(nextLabel));
+}
+
+function toggleTheme() {
+  applyTheme(getTheme() === "dark" ? "light" : "dark");
+}
+unlockThemeToggle.addEventListener("click", toggleTheme);
+appThemeToggle.addEventListener("click", toggleTheme);
+
+// ==================== TOASTS ====================
+const toastContainer = el("toast-container");
+function showToast(message, tone = "emerald") {
+  const toast = document.createElement("div");
+  toast.className = `toast${tone === "danger" ? " toast-danger" : tone === "info" ? " toast-info" : ""}`;
+  toast.textContent = message;
+  toastContainer.appendChild(toast);
+  setTimeout(() => toast.remove(), 3600);
+}
+
+// ==================== DOM REFS ====================
+const unlockScreen = el("unlock-screen");
+const unlockModeBadge = el("unlock-mode-badge");
+const unlockHeading = el("unlock-heading");
+const unlockSourceNote = el("unlock-source-note");
+const unlockStoreChip = el("unlock-store-chip");
+const unlockStoreKind = el("unlock-store-kind");
+const unlockStoreLabel = el("unlock-store-label");
+const firstTimeCallout = el("first-time-callout");
+const bwsUnlockBox = el("bws-unlock-box");
+const bwsUnlockButton = el("bws-unlock-button");
+const storeUnconfiguredWarning = el("store-unconfigured-warning");
+const unlockForm = el("unlock-form");
+const passphraseLabel = el("passphrase-label");
+const passphraseInput = el("passphrase-input");
+const togglePassphraseBtn = el("toggle-passphrase-btn");
+const strengthMeter = el("strength-meter");
+const strengthLabel = el("strength-label");
+const confirmPassphraseRow = el("confirm-passphrase-row");
+const confirmPassphraseInput = el("confirm-passphrase-input");
+const passphraseMatchHint = el("passphrase-match-hint");
+const firstTimeWarning = el("first-time-warning");
+const unlockSubmitButton = el("unlock-submit-button");
+const unlockError = el("unlock-error");
+const unlockBrokerCount = el("unlock-broker-count");
+
+const appShell = el("app-shell");
+const lockButton = el("lock-button");
+const sidebarVaultLabel = el("sidebar-vault-label");
+const navCountPeople = el("nav-count-people");
+const navCountBrokers = el("nav-count-brokers");
+const navCountRels = el("nav-count-rels");
+const navCountLogs = el("nav-count-logs");
+const statusFlaresolverr = el("status-flaresolverr");
+const statusTurnstile = el("status-turnstile");
+const statusPaywall = el("status-paywall");
+const statusBrokers = el("status-brokers");
+
+const householdScreen = el("household-screen");
+const kpiMembers = el("kpi-members");
+const kpiMembersSub = el("kpi-members-sub");
+const kpiAdapters = el("kpi-adapters");
+const kpiAdaptersSub = el("kpi-adapters-sub");
+const kpiChecks = el("kpi-checks");
+const kpiChecksSub = el("kpi-checks-sub");
+const peopleError = el("people-error");
+const peopleEmpty = el("people-empty");
+const peopleGrid = el("people-grid");
+const openAddPersonButton = el("open-add-person-button");
+const emptyAddPersonButton = el("empty-add-person-button");
+
+const dashboardScreen = el("dashboard-screen");
+const dashboardBackButton = el("dashboard-back-button");
+const dashboardHeading = el("dashboard-heading");
+const dashboardPersonSelect = el("dashboard-person-select");
+const dashboardPersonChips = el("dashboard-person-chips");
+const dashboardEditPersonButton = el("dashboard-edit-person-button");
+const dashboardNoPeople = el("dashboard-no-people");
+const dashboardAddPersonButton = el("dashboard-add-person-button");
+const dashboardContent = el("dashboard-content");
+const runModePill = el("run-mode-pill");
+const modeCardSearch = el("mode-card-search");
+const modeCardExecute = el("mode-card-execute");
+const modeSearchOnly = el("mode-search-only");
+const modeExecute = el("mode-execute");
+const executeGuardrail = el("execute-guardrail");
+const confirmExecuteCheckbox = el("confirm-execute-checkbox");
+const runAllButton = el("run-all-button");
+const runDueButton = el("run-due-button");
+const runAll11Button = el("run-all-11-button");
+const runModeHint = el("run-mode-hint");
+const runProgressBox = el("run-progress-box");
+const runProgressText = el("run-progress-text");
+const runProgressCount = el("run-progress-count");
+const runProgressBar = el("run-progress-bar");
+const runSummaryBox = el("run-summary-box");
+const runError = el("run-error");
+const brokerCoverageTitle = el("broker-coverage-title");
+const brokerCoverageBody = el("broker-coverage-body");
+const brokerSearchInput = el("broker-search-input");
+const brokersList = el("brokers-list");
+const countFilterAll = el("count-filter-all");
+const countFilterWorking = el("count-filter-working");
+const countFilterSolver = el("count-filter-solver");
+const countFilterManual = el("count-filter-manual");
+const countFilterMatches = el("count-filter-matches");
+const countFilterDue = el("count-filter-due");
+
+const relationshipsScreen = el("relationships-screen");
+const relationshipsError = el("relationships-error");
+const relEmptyHero = el("rel-empty-hero");
+const relAddMemberButton = el("rel-add-member-button");
+const relBuilderPanel = el("rel-builder-panel");
+const relActivePanel = el("rel-active-panel");
+const relationshipForm = el("relationship-form");
+const relPersonA = el("rel-person-a");
+const relType = el("rel-type");
+const relPersonB = el("rel-person-b");
+const relationshipsCountBadge = el("relationships-count-badge");
+const relationshipsList = el("relationships-list");
+
+const logsScreen = el("logs-screen");
+const logsPersonSelect = el("logs-person-select");
+const refreshLogsButton = el("refresh-logs-button");
+const logsEmpty = el("logs-empty");
+const logsList = el("logs-list");
+
+const personModalBackdrop = el("person-modal-backdrop");
+const personEditorHeading = el("person-editor-heading");
+const closePersonEditorButton = el("close-person-editor-button");
+const personForm = el("person-form");
+const personIdInput = el("person-id-input");
+const firstNameInput = el("first-name-input");
+const middleNameInput = el("middle-name-input");
+const lastNameInput = el("last-name-input");
+const dobInput = el("dob-input");
+const emailsInput = el("emails-input");
+const phonesInput = el("phones-input");
+const addressesContainer = el("addresses-container");
+const addAddressRowButton = el("add-address-row-button");
+const notesInput = el("notes-input");
+const personFormError = el("person-form-error");
+const personCancelButton = el("person-cancel-button");
+
+const confirmModalBackdrop = el("confirm-modal-backdrop");
+const confirmModalMessage = el("confirm-modal-message");
+const confirmModalClose = el("confirm-modal-close");
+const confirmModalCancel = el("confirm-modal-cancel");
+const confirmModalAccept = el("confirm-modal-accept");
+
+const reviewModalBackdrop = el("review-modal-backdrop");
+const reviewModalTitle = el("review-modal-title");
+const reviewStatusBadge = el("review-status-badge");
+const reviewModalSubtitle = el("review-modal-subtitle");
+const reviewOptoutLink = el("review-optout-link");
+const reviewModalClose = el("review-modal-close");
+const reviewModalDone = el("review-modal-done");
+const reviewModalBody = el("review-modal-body");
+
+// ==================== STATE ====================
+let activeView = "household";
+let cachedPeople = [];
+let cachedRelationships = [];
+let currentPersonId = null;
+let currentDashboardRows = [];
+let brokerFilter = "all";
+let brokerSearchQuery = "";
+let latestResultsByBroker = new Map();
+let activePollTimer = null;
+let activeJobRunning = false;
+let isFirstTimeSetup = false;
+let pendingConfirmAction = null;
+let systemStatus = {
+  flaresolverrConfigured: false,
+  flaresolverrReachable: null,
+  turnstileSolverConfigured: false,
+  paywallBypassEnabled: false,
+  registeredBrokersCount: 11,
+};
+let activeReviewBrokerId = null;
+let selectedReviewCandidateId = null;
+
+// ==================== API HELPER ====================
 async function api(path, options) {
   const res = await fetch(path, {
     ...options,
@@ -36,147 +314,2033 @@ async function api(path, options) {
   return body;
 }
 
+// ==================== SYSTEM STATUS ====================
+function setStatusRow(row, dotClass, valText) {
+  const dot = row.querySelector(".status-dot");
+  const val = row.querySelector(".status-val");
+  if (dot) dot.className = `status-dot ${dotClass}`;
+  if (val) val.textContent = valText;
+}
+
+async function refreshSystemStatus() {
+  try {
+    const s = await api("/api/system/status?probe=1");
+    systemStatus = s;
+    if (!s.flaresolverrConfigured) {
+      setStatusRow(statusFlaresolverr, "dot-muted", "Not set");
+    } else if (s.flaresolverrReachable === true) {
+      setStatusRow(statusFlaresolverr, "dot-emerald", "Online");
+    } else {
+      setStatusRow(statusFlaresolverr, "dot-danger", "Offline");
+    }
+
+    setStatusRow(
+      statusTurnstile,
+      s.turnstileSolverConfigured ? "dot-emerald" : "dot-muted",
+      s.turnstileSolverConfigured ? "Configured" : "Off",
+    );
+    setStatusRow(
+      statusPaywall,
+      s.paywallBypassEnabled ? "dot-amber" : "dot-muted",
+      s.paywallBypassEnabled ? "Opted in" : "Off",
+    );
+    setStatusRow(statusBrokers, "dot-sky", `${s.registeredBrokersCount} total`);
+    navCountBrokers.textContent = String(s.registeredBrokersCount);
+    kpiAdapters.textContent = String(s.registeredBrokersCount);
+    unlockBrokerCount.textContent = `${s.registeredBrokersCount} brokers registered`;
+    if (currentDashboardRows.length > 0) {
+      renderBrokers(currentDashboardRows);
+      updateRunModeUI();
+    }
+  } catch {
+    setStatusRow(statusFlaresolverr, "dot-amber", "Unknown");
+  }
+}
+
+// ==================== NAVIGATION ====================
+function setActiveView(viewName) {
+  activeView = viewName;
+  householdScreen.hidden = viewName !== "household";
+  dashboardScreen.hidden = viewName !== "brokers";
+  relationshipsScreen.hidden = viewName !== "relationships";
+  logsScreen.hidden = viewName !== "logs";
+
+  for (const btn of document.querySelectorAll("[data-nav]")) {
+    btn.classList.toggle("active", btn.dataset.nav === viewName);
+  }
+}
+
+for (const btn of document.querySelectorAll("[data-nav]")) {
+  btn.addEventListener("click", async () => {
+    const target = btn.dataset.nav;
+    if (target === "household") {
+      setActiveView("household");
+      await refreshHousehold();
+    } else if (target === "brokers") {
+      if (!currentPersonId && cachedPeople.length > 0) {
+        currentPersonId = cachedPeople[0].id;
+      }
+      setActiveView("brokers");
+      await refreshDashboard();
+    } else if (target === "relationships") {
+      setActiveView("relationships");
+      await refreshHousehold();
+    } else if (target === "logs") {
+      if (!currentPersonId && cachedPeople.length > 0) {
+        currentPersonId = cachedPeople[0].id;
+      }
+      setActiveView("logs");
+      syncPersonSelectors();
+      await refreshLogs();
+    }
+  });
+}
+
+// ==================== UNLOCK / LOCK FLOW ====================
+function stopPolling() {
+  if (activePollTimer !== null) {
+    clearTimeout(activePollTimer);
+    activePollTimer = null;
+  }
+  activeJobRunning = false;
+}
+
+function updatePassphraseFeedback() {
+  if (!isFirstTimeSetup) return;
+  const val = passphraseInput.value;
+  let score = 0;
+  if (val.length >= 8) score++;
+  if (val.length >= 14) score++;
+  if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score++;
+  if (/\d/.test(val) || /[^A-Za-z0-9]/.test(val)) score++;
+
+  const bars = strengthMeter.querySelectorAll(".strength-bar");
+  bars.forEach((b, idx) => {
+    b.className = "strength-bar" + (idx < score ? ` lvl-${score}` : "");
+  });
+  const labels = ["Enter at least 12 characters", "Weak passphrase", "Fair passphrase", "Good passphrase", "Strong passphrase"];
+  strengthLabel.textContent = val.length === 0 ? labels[0] : labels[score];
+
+  const confirm = confirmPassphraseInput.value;
+  if (confirm.length > 0) {
+    passphraseMatchHint.hidden = false;
+    if (confirm === val) {
+      passphraseMatchHint.textContent = "Passphrases match.";
+      passphraseMatchHint.style.color = "var(--emerald-bright)";
+    } else {
+      passphraseMatchHint.textContent = "Passphrases do not match yet.";
+      passphraseMatchHint.style.color = "var(--danger)";
+    }
+  } else {
+    passphraseMatchHint.hidden = true;
+  }
+}
+
+passphraseInput.addEventListener("input", updatePassphraseFeedback);
+confirmPassphraseInput.addEventListener("input", updatePassphraseFeedback);
+
+togglePassphraseBtn.addEventListener("click", () => {
+  const showing = passphraseInput.type === "text";
+  passphraseInput.type = showing ? "password" : "text";
+  confirmPassphraseInput.type = showing ? "password" : "text";
+  togglePassphraseBtn.textContent = showing ? "Show" : "Hide";
+});
+
 async function refreshUnlockStatus() {
+  stopPolling();
   const status = await api("/api/unlock/status");
+
   if (status.locked) {
     unlockScreen.hidden = false;
-    householdScreen.hidden = true;
-    unlockSourceNote.textContent =
-      status.source === "bws"
-        ? "Unlock source: Bitwarden Secrets Manager (configured via environment)."
-        : "Unlock source: passphrase (held only in server memory for this session).";
-    // BWS mode never needs a passphrase submitted from the browser — hide
-    // the form entirely so there's nothing confusing to fill in.
-    unlockForm.hidden = status.source === "bws";
+    appShell.hidden = true;
+    lockButton.hidden = true;
+    unlockError.hidden = true;
 
-    // First-time setup (no store file exists yet) vs. returning unlock:
-    // require and show a confirmation field only when this passphrase is
-    // about to become the permanent one for a brand-new store.
-    const firstTime = status.source === "passphrase-prompt" && !status.storeExists;
-    confirmPassphraseField.hidden = !firstTime;
-    confirmPassphraseInput.hidden = !firstTime;
-    confirmPassphraseInput.required = firstTime;
-    firstTimeWarning.hidden = !firstTime;
-    unlockHeading.textContent = firstTime ? "Create household store" : "Unlock household store";
-    passphraseLabel.textContent = firstTime ? "Choose a passphrase" : "Passphrase";
+    const isBws = status.source === "bws";
+    isFirstTimeSetup = !isBws && status.storeConfigured && !status.storeExists;
+
+    unlockModeBadge.className = `badge ${isBws ? "badge-emerald" : isFirstTimeSetup ? "badge-sky" : "badge-emerald"}`;
+    unlockModeBadge.textContent = isBws
+      ? "BITWARDEN SECRETS MANAGER"
+      : isFirstTimeSetup
+        ? "FIRST-TIME SETUP · NEW VAULT"
+        : "AES-256-GCM LOCAL VAULT";
+
+    unlockHeading.textContent = isBws
+      ? "Unlock Household Vault"
+      : isFirstTimeSetup
+        ? "Create Your Encrypted Vault"
+        : "Unlock Household Vault";
+
+    unlockSourceNote.textContent = isBws
+      ? "One-click unlock using your configured Bitwarden secret."
+      : isFirstTimeSetup
+        ? "Create a new passphrase to encrypt your local household store. Auto-locks after 15 min idle."
+        : "Enter the passphrase you created for this local household store. Auto-locks after 15 min idle.";
+
+    if (status.storeLabel) {
+      unlockStoreKind.textContent = isBws ? "Secret ID" : "Local File";
+      const displayLabel = isBws
+        ? status.storeLabel.replace(/^Bitwarden Secrets Manager\s*\((.+)\)$/i, "$1")
+        : status.storeLabel;
+      unlockStoreLabel.textContent = displayLabel;
+      unlockStoreLabel.title = status.storeLabel;
+      unlockStoreChip.hidden = false;
+    } else {
+      unlockStoreChip.hidden = true;
+    }
+
+    bwsUnlockBox.hidden = !isBws;
+    firstTimeCallout.hidden = !isFirstTimeSetup;
+    storeUnconfiguredWarning.hidden = isBws || status.storeConfigured;
+    unlockForm.hidden = isBws || !status.storeConfigured;
+    strengthMeter.hidden = !isFirstTimeSetup;
+    confirmPassphraseRow.hidden = !isFirstTimeSetup;
+    confirmPassphraseInput.required = isFirstTimeSetup;
+    firstTimeWarning.hidden = !isFirstTimeSetup;
+    passphraseLabel.textContent = isFirstTimeSetup ? "Choose a new passphrase" : "Passphrase";
+    passphraseInput.placeholder = isFirstTimeSetup ? "Create a strong passphrase…" : "Enter your passphrase…";
+    unlockSubmitButton.textContent = isFirstTimeSetup ? "Create & Unlock Vault" : "Unlock Vault";
+    updatePassphraseFeedback();
   } else {
     unlockScreen.hidden = true;
-    householdScreen.hidden = false;
-    await refreshPeople();
+    appShell.hidden = false;
+    lockButton.hidden = false;
+    sidebarVaultLabel.textContent =
+      status.source === "bws" ? "Bitwarden Vault" : "Local AES-256-GCM";
+
+    await refreshHousehold();
+    if (activeView === "brokers") {
+      await refreshDashboard();
+    } else if (activeView === "logs") {
+      await refreshLogs();
+    } else {
+      setActiveView(activeView);
+    }
   }
 }
 
 unlockForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   unlockError.hidden = true;
+  unlockSubmitButton.disabled = true;
   try {
     await api("/api/unlock", {
       method: "POST",
       body: JSON.stringify({
         passphrase: passphraseInput.value,
-        ...(confirmPassphraseInput.hidden ? {} : { confirmPassphrase: confirmPassphraseInput.value }),
+        ...(confirmPassphraseRow.hidden ? {} : { confirmPassphrase: confirmPassphraseInput.value }),
       }),
     });
     passphraseInput.value = "";
     confirmPassphraseInput.value = "";
+    passphraseInput.type = "password";
+    confirmPassphraseInput.type = "password";
+    togglePassphraseBtn.textContent = "Show";
+    showToast(isFirstTimeSetup ? "Encrypted vault created and unlocked." : "Vault unlocked.");
     await refreshUnlockStatus();
   } catch (err) {
     unlockError.textContent = err.message;
     unlockError.hidden = false;
+  } finally {
+    unlockSubmitButton.disabled = false;
+  }
+});
+
+bwsUnlockButton.addEventListener("click", async () => {
+  unlockError.hidden = true;
+  bwsUnlockButton.disabled = true;
+  try {
+    await api("/api/unlock", { method: "POST", body: JSON.stringify({}) });
+    showToast("Bitwarden vault unlocked.");
+    await refreshUnlockStatus();
+  } catch (err) {
+    unlockError.textContent = err.message;
+    unlockError.hidden = false;
+  } finally {
+    bwsUnlockButton.disabled = false;
   }
 });
 
 lockButton.addEventListener("click", async () => {
+  stopPolling();
+  currentPersonId = null;
+  latestResultsByBroker.clear();
+  activeView = "household";
   await api("/api/lock", { method: "POST" });
+  showToast("Vault locked and memory cleared.", "info");
   await refreshUnlockStatus();
 });
 
-function renderPeople(people) {
-  peopleTbody.innerHTML = "";
-  for (const person of people) {
-    const tr = document.createElement("tr");
-    const name = document.createElement("td");
-    name.textContent = `${person.firstName} ${person.lastName}`;
-    const email = document.createElement("td");
-    email.textContent = (person.emails && person.emails[0]) || "";
-    const phone = document.createElement("td");
-    phone.textContent = (person.phones && person.phones[0]) || "";
-    const notes = document.createElement("td");
-    notes.textContent = person.notes || "";
-    const actions = document.createElement("td");
-    const statusButton = document.createElement("button");
-    statusButton.type = "button";
-    statusButton.textContent = "View status";
-    statusButton.addEventListener("click", () => showDashboard(person));
-    actions.appendChild(statusButton);
-    tr.append(name, email, phone, notes, actions);
-    peopleTbody.appendChild(tr);
+// ==================== HELPERS ====================
+function fullName(person) {
+  return [person.firstName, person.middleName, person.lastName].filter(Boolean).join(" ");
+}
+
+function initialsOf(person) {
+  const f = (person.firstName || "?")[0] || "?";
+  const l = (person.lastName || "")[0] || "";
+  return (f + l).toUpperCase();
+}
+
+function avatarVariantClass(id) {
+  let sum = 0;
+  for (let i = 0; i < (id || "").length; i++) sum += id.charCodeAt(i);
+  const mod = sum % 4;
+  return mod === 0 ? "" : ` avatar-alt-${mod}`;
+}
+
+function statusTone(status) {
+  switch (status) {
+    case "submitted":
+    case "confirmed":
+      return "emerald";
+    case "dry_run_match_found":
+      return "sky";
+    case "requires_manual_verification":
+    case "pending":
+      return "amber";
+    case "failed":
+      return "danger";
+    case "no_match_found":
+    default:
+      return "muted";
   }
 }
 
-async function refreshPeople() {
-  peopleError.hidden = true;
-  try {
-    const people = await api("/api/people");
-    renderPeople(people);
-  } catch (err) {
-    peopleError.textContent = err.message;
-    peopleError.hidden = false;
+function formatStatusLabel(status) {
+  if (!status) return "Never checked";
+  return status
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function syncPersonSelectors() {
+  for (const select of [dashboardPersonSelect, logsPersonSelect]) {
+    select.replaceChildren();
+    for (const p of cachedPeople) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = fullName(p);
+      select.appendChild(opt);
+    }
+    if (currentPersonId && cachedPeople.some((p) => p.id === currentPersonId)) {
+      select.value = currentPersonId;
+    } else if (cachedPeople.length > 0) {
+      currentPersonId = cachedPeople[0].id;
+      select.value = currentPersonId;
+    }
   }
 }
 
-addPersonForm.addEventListener("submit", async (e) => {
+// ==================== CONFIRM DELETE MODAL ====================
+function openConfirmModal(message, onAccept) {
+  confirmModalMessage.textContent = message;
+  pendingConfirmAction = onAccept;
+  confirmModalBackdrop.hidden = false;
+  confirmModalAccept.focus();
+}
+
+function closeConfirmModal() {
+  confirmModalBackdrop.hidden = true;
+  pendingConfirmAction = null;
+}
+
+confirmModalClose.addEventListener("click", closeConfirmModal);
+confirmModalCancel.addEventListener("click", closeConfirmModal);
+confirmModalBackdrop.addEventListener("click", (e) => {
+  if (e.target === confirmModalBackdrop) closeConfirmModal();
+});
+confirmModalAccept.addEventListener("click", async () => {
+  const fn = pendingConfirmAction;
+  closeConfirmModal();
+  if (fn) await fn();
+});
+
+// ==================== PERSON EDITOR MODAL ====================
+function addAddressRow(addr = {}) {
+  const row = document.createElement("div");
+  row.className = "address-row";
+
+  const street = document.createElement("input");
+  street.placeholder = "Street (e.g. 123 Main St)";
+  street.value = addr.street || "";
+  street.dataset.field = "street";
+
+  const city = document.createElement("input");
+  city.placeholder = "City";
+  city.value = addr.city || "";
+  city.dataset.field = "city";
+
+  const state = document.createElement("input");
+  state.placeholder = "ST";
+  state.maxLength = 2;
+  state.value = addr.state || "";
+  state.dataset.field = "state";
+
+  const zip = document.createElement("input");
+  zip.placeholder = "ZIP";
+  zip.value = addr.zip || "";
+  zip.dataset.field = "zip";
+
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "btn btn-ghost btn-sm";
+  removeBtn.textContent = "✕";
+  removeBtn.title = "Remove address row";
+  removeBtn.addEventListener("click", () => row.remove());
+
+  row.append(street, city, state, zip, removeBtn);
+  addressesContainer.appendChild(row);
+}
+
+function openPersonEditor(person = null) {
+  personFormError.hidden = true;
+  addressesContainer.replaceChildren();
+  if (person) {
+    personEditorHeading.textContent = `Edit ${fullName(person)}`;
+    personIdInput.value = person.id;
+    firstNameInput.value = person.firstName || "";
+    middleNameInput.value = person.middleName || "";
+    lastNameInput.value = person.lastName || "";
+    dobInput.value = person.dateOfBirth || "";
+    emailsInput.value = (person.emails || []).join("\n");
+    phonesInput.value = (person.phones || []).join("\n");
+    notesInput.value = person.notes || "";
+    if (person.addresses && person.addresses.length > 0) {
+      for (const a of person.addresses) addAddressRow(a);
+    } else {
+      addAddressRow();
+    }
+  } else {
+    personEditorHeading.textContent = "Add Household Member";
+    personForm.reset();
+    personIdInput.value = "";
+    addAddressRow();
+  }
+  personModalBackdrop.hidden = false;
+  firstNameInput.focus();
+}
+
+function closePersonEditor() {
+  personModalBackdrop.hidden = true;
+  personFormError.hidden = true;
+}
+
+openAddPersonButton.addEventListener("click", () => openPersonEditor(null));
+emptyAddPersonButton.addEventListener("click", () => openPersonEditor(null));
+dashboardAddPersonButton.addEventListener("click", () => openPersonEditor(null));
+relAddMemberButton.addEventListener("click", () => openPersonEditor(null));
+closePersonEditorButton.addEventListener("click", closePersonEditor);
+personCancelButton.addEventListener("click", closePersonEditor);
+addAddressRowButton.addEventListener("click", () => addAddressRow());
+personModalBackdrop.addEventListener("click", (e) => {
+  if (e.target === personModalBackdrop) closePersonEditor();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!reviewModalBackdrop.hidden) closeReviewModal();
+    if (!personModalBackdrop.hidden) closePersonEditor();
+    if (!confirmModalBackdrop.hidden) closeConfirmModal();
+  }
+});
+
+function parseLines(raw) {
+  return raw
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+personForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  peopleError.hidden = true;
-  const firstName = document.getElementById("first-name-input").value.trim();
-  const lastName = document.getElementById("last-name-input").value.trim();
-  const email = document.getElementById("email-input").value.trim();
-  const phone = document.getElementById("phone-input").value.trim();
+  personFormError.hidden = true;
 
+  const addresses = [];
+  for (const row of addressesContainer.querySelectorAll(".address-row")) {
+    const street = row.querySelector('[data-field="street"]').value.trim();
+    const city = row.querySelector('[data-field="city"]').value.trim();
+    const state = row.querySelector('[data-field="state"]').value.trim().toUpperCase();
+    const zip = row.querySelector('[data-field="zip"]').value.trim();
+    if (!street && !city && !state && !zip) continue;
+    if (!street || !city || state.length !== 2 || !zip) {
+      personFormError.textContent =
+        "Each address needs street, city, a 2-letter state code, and ZIP (or clear the row).";
+      personFormError.hidden = false;
+      return;
+    }
+    addresses.push({ street, city, state, zip });
+  }
+
+  const payload = {
+    firstName: firstNameInput.value.trim(),
+    lastName: lastNameInput.value.trim(),
+    middleName: middleNameInput.value.trim() || null,
+    dateOfBirth: dobInput.value.trim() || null,
+    emails: parseLines(emailsInput.value),
+    phones: parseLines(phonesInput.value),
+    addresses,
+    notes: notesInput.value.trim() || null,
+  };
+
+  const editingId = personIdInput.value;
   try {
-    await api("/api/people", {
+    if (editingId) {
+      await api(`/api/people/${editingId}`, { method: "PATCH", body: JSON.stringify(payload) });
+      showToast(`Updated ${payload.firstName} ${payload.lastName}.`);
+    } else {
+      const created = await api("/api/people", { method: "POST", body: JSON.stringify(payload) });
+      if (!currentPersonId) currentPersonId = created.id;
+      showToast(`Added ${payload.firstName} ${payload.lastName} to vault.`);
+    }
+    closePersonEditor();
+    await refreshHousehold();
+    if (activeView === "brokers" && currentPersonId) {
+      await refreshDashboard();
+    }
+  } catch (err) {
+    personFormError.textContent = err.message;
+    personFormError.hidden = false;
+  }
+});
+
+// ==================== HOUSEHOLD VIEW RENDERING ====================
+function renderHousehold(people, relationships) {
+  navCountPeople.textContent = String(people.length);
+  navCountRels.textContent = String(relationships.length);
+
+  kpiMembers.textContent = String(people.length);
+  kpiMembersSub.textContent =
+    people.length === 0
+      ? "Add yourself or family members"
+      : `${relationships.length} linked relationship${relationships.length === 1 ? "" : "s"}`;
+
+  let totalChecks = 0;
+  let totalMatches = 0;
+  for (const p of people) {
+    const entries = Object.values(p.brokerRunHistory || {});
+    totalChecks += entries.length;
+    totalMatches += entries.filter((e) => e.lastStatus === "dry_run_match_found").length;
+  }
+  kpiChecks.textContent = String(totalChecks);
+  kpiChecksSub.textContent =
+    totalMatches > 0
+      ? `${totalMatches} dry-run match${totalMatches === 1 ? "" : "es"} awaiting review`
+      : "Across all tracked people";
+
+  peopleGrid.replaceChildren();
+  peopleEmpty.hidden = people.length > 0;
+  peopleGrid.hidden = people.length === 0;
+
+  for (const person of people) {
+    const card = document.createElement("article");
+    card.className = "member-card";
+    card.dataset.personId = person.id;
+
+    const head = document.createElement("div");
+    head.className = "member-card-head";
+
+    const avatar = document.createElement("div");
+    avatar.className = `avatar${avatarVariantClass(person.id)}`;
+    avatar.textContent = initialsOf(person);
+
+    const titleWrap = document.createElement("div");
+    const nameEl = document.createElement("h3");
+    nameEl.className = "member-name";
+    nameEl.textContent = fullName(person);
+    const subEl = document.createElement("div");
+    subEl.className = "member-sub";
+    const relCount = relationships.filter((r) => r.personA === person.id || r.personB === person.id).length;
+    subEl.textContent = [
+      person.dateOfBirth ? `DOB ${person.dateOfBirth}` : "DOB not set",
+      relCount > 0 ? `${relCount} linked relative${relCount === 1 ? "" : "s"}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    titleWrap.append(nameEl, subEl);
+    head.append(avatar, titleWrap);
+
+    const meta = document.createElement("div");
+    meta.className = "member-meta-list";
+
+    const addMetaRow = (label, valueNodeOrText) => {
+      const row = document.createElement("div");
+      row.className = "member-meta-row";
+      const lbl = document.createElement("span");
+      lbl.className = "member-meta-label";
+      lbl.textContent = label;
+      const val = document.createElement("span");
+      if (typeof valueNodeOrText === "string") {
+        val.textContent = valueNodeOrText;
+      } else {
+        val.appendChild(valueNodeOrText);
+      }
+      row.append(lbl, val);
+      meta.appendChild(row);
+    };
+
+    const primaryEmail = (person.emails && person.emails[0]) || "—";
+    const extraEmails = person.emails && person.emails.length > 1 ? ` (+${person.emails.length - 1})` : "";
+    addMetaRow("Email", primaryEmail + extraEmails);
+
+    const primaryPhone = (person.phones && person.phones[0]) || "—";
+    const extraPhones = person.phones && person.phones.length > 1 ? ` (+${person.phones.length - 1})` : "";
+    addMetaRow("Phone", primaryPhone + extraPhones);
+
+    if (person.addresses && person.addresses.length > 0) {
+      const a = person.addresses[0];
+      const extraAddr = person.addresses.length > 1 ? ` (+${person.addresses.length - 1})` : "";
+      addMetaRow("Location", `${a.city}, ${a.state} ${a.zip}${extraAddr}`);
+    } else {
+      const warn = document.createElement("span");
+      warn.className = "badge badge-amber";
+      warn.textContent = "No address (boosts matching)";
+      addMetaRow("Location", warn);
+    }
+
+    card.append(head, meta);
+
+    if (person.notes) {
+      const noteEl = document.createElement("div");
+      noteEl.className = "member-note";
+      noteEl.textContent = person.notes;
+      card.appendChild(noteEl);
+    }
+
+    const historyEntries = Object.values(person.brokerRunHistory || {});
+    const checkedCount = historyEntries.length;
+    const matchCount = historyEntries.filter((h) => h.lastStatus === "dry_run_match_found").length;
+    const totalBrokers = Number(kpiAdapters.textContent) || 11;
+    const pct = Math.min(100, Math.round((checkedCount / totalBrokers) * 100));
+
+    const cov = document.createElement("div");
+    cov.className = "coverage-block";
+    const covHead = document.createElement("div");
+    covHead.className = "coverage-head";
+    const covLeft = document.createElement("span");
+    covLeft.textContent = `${checkedCount} / ${totalBrokers} brokers checked`;
+    const covRight = document.createElement("span");
+    covRight.textContent = matchCount > 0 ? `${matchCount} match found` : `${pct}%`;
+    covHead.append(covLeft, covRight);
+
+    const barTrack = document.createElement("div");
+    barTrack.className = "mini-bar-track";
+    const barFill = document.createElement("div");
+    barFill.className = "mini-bar-fill";
+    barFill.style.width = `${pct}%`;
+    barTrack.appendChild(barFill);
+    cov.append(covHead, barTrack);
+    card.appendChild(cov);
+
+    const foot = document.createElement("div");
+    foot.className = "member-card-foot";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn btn-soft-emerald btn-sm";
+    openBtn.textContent = "Brokers & Runs →";
+    openBtn.addEventListener("click", () => showDashboard(person.id));
+
+    const secGroup = document.createElement("div");
+    secGroup.className = "member-card-secondary";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn btn-secondary btn-sm";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", () => openPersonEditor(person));
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-outline-danger btn-sm";
+    delBtn.textContent = "Delete";
+    delBtn.addEventListener("click", () => {
+      openConfirmModal(
+        `Remove ${fullName(person)} from this encrypted vault? Any linked household relationships referencing them will also be removed.`,
+        async () => {
+          try {
+            await api(`/api/people/${person.id}`, { method: "DELETE" });
+            if (currentPersonId === person.id) currentPersonId = null;
+            showToast(`Removed ${fullName(person)}.`, "info");
+            await refreshHousehold();
+          } catch (err) {
+            peopleError.textContent = err.message;
+            peopleError.hidden = false;
+          }
+        },
+      );
+    });
+
+    secGroup.append(editBtn, delBtn);
+    foot.append(openBtn, secGroup);
+    card.appendChild(foot);
+    peopleGrid.appendChild(card);
+  }
+}
+
+// ==================== RELATIONSHIPS VIEW ====================
+function renderRelationships(people, relationships) {
+  relationshipsCountBadge.textContent = `${relationships.length} link${relationships.length === 1 ? "" : "s"}`;
+  relationshipsList.replaceChildren();
+  const byId = new Map(people.map((p) => [p.id, p]));
+
+  if (relationships.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-inline";
+    empty.textContent =
+      people.length < 2
+        ? "Add at least two household members to start linking relationships."
+        : "No relationships linked yet. Use the form above to connect household members.";
+    relationshipsList.appendChild(empty);
+  } else {
+    for (const edge of relationships) {
+      const pA = byId.get(edge.personA);
+      const pB = byId.get(edge.personB);
+      const card = document.createElement("div");
+      card.className = "rel-card";
+
+      const nodes = document.createElement("div");
+      nodes.className = "rel-nodes";
+
+      const makePersonNode = (p, fallbackId) => {
+        const wrap = document.createElement("span");
+        wrap.className = "rel-person";
+        const av = document.createElement("span");
+        av.className = `avatar avatar-sm${avatarVariantClass(fallbackId)}`;
+        av.textContent = p ? initialsOf(p) : "?";
+        const nm = document.createElement("span");
+        nm.textContent = p ? fullName(p) : fallbackId;
+        wrap.append(av, nm);
+        return wrap;
+      };
+
+      const connector = document.createElement("span");
+      connector.className = "rel-connector";
+      const typeBadge = document.createElement("span");
+      typeBadge.className = "badge badge-sky";
+      typeBadge.textContent = edge.type;
+      connector.append(document.createTextNode("──"), typeBadge, document.createTextNode("──"));
+
+      nodes.append(makePersonNode(pA, edge.personA), connector, makePersonNode(pB, edge.personB));
+
+      const unlinkBtn = document.createElement("button");
+      unlinkBtn.type = "button";
+      unlinkBtn.className = "btn btn-outline-danger btn-sm";
+      unlinkBtn.textContent = "Unlink";
+      unlinkBtn.addEventListener("click", async () => {
+        relationshipsError.hidden = true;
+        try {
+          await api("/api/relationships", {
+            method: "DELETE",
+            body: JSON.stringify(edge),
+          });
+          showToast("Relationship unlinked.", "info");
+          await refreshHousehold();
+        } catch (err) {
+          relationshipsError.textContent = err.message;
+          relationshipsError.hidden = false;
+        }
+      });
+
+      card.append(nodes, unlinkBtn);
+      relationshipsList.appendChild(card);
+    }
+  }
+
+  const canLink = people.length >= 2;
+  relEmptyHero.hidden = canLink;
+  relBuilderPanel.hidden = !canLink;
+  relActivePanel.hidden = !canLink;
+
+  if (canLink) {
+    for (const select of [relPersonA, relPersonB]) {
+      const prev = select.value;
+      select.replaceChildren();
+      for (const p of people) {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = fullName(p);
+        select.appendChild(opt);
+      }
+      if (prev && people.some((p) => p.id === prev)) select.value = prev;
+    }
+    if (relPersonA.value === relPersonB.value && people.length > 1) {
+      relPersonB.value = people[1].id;
+    }
+  }
+}
+
+relationshipForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  relationshipsError.hidden = true;
+  try {
+    await api("/api/relationships", {
       method: "POST",
       body: JSON.stringify({
-        firstName,
-        lastName,
-        ...(email ? { emails: [email] } : {}),
-        ...(phone ? { phones: [phone] } : {}),
+        personA: relPersonA.value,
+        personB: relPersonB.value,
+        type: relType.value,
       }),
     });
-    addPersonForm.reset();
-    await refreshPeople();
+    showToast("Relationship linked.");
+    await refreshHousehold();
   } catch (err) {
+    relationshipsError.textContent = err.message;
+    relationshipsError.hidden = false;
+  }
+});
+
+async function refreshHousehold() {
+  peopleError.hidden = true;
+  relationshipsError.hidden = true;
+  try {
+    const [people, relationships] = await Promise.all([
+      api("/api/people"),
+      api("/api/relationships"),
+    ]);
+    cachedPeople = people;
+    cachedRelationships = relationships;
+    renderHousehold(people, relationships);
+    renderRelationships(people, relationships);
+    syncPersonSelectors();
+  } catch (err) {
+    if (err.status === 423) {
+      await refreshUnlockStatus();
+      return;
+    }
     peopleError.textContent = err.message;
     peopleError.hidden = false;
   }
-});
+}
 
-function renderDashboard(rows) {
-  dashboardTbody.innerHTML = "";
-  for (const row of rows) {
-    const tr = document.createElement("tr");
-    const broker = document.createElement("td");
-    broker.textContent = row.brokerName;
-    const lastRunAt = document.createElement("td");
-    lastRunAt.textContent = row.lastRunAt ? new Date(row.lastRunAt).toLocaleDateString() : "Never checked";
-    const lastStatus = document.createElement("td");
-    lastStatus.textContent = row.lastStatus || "—";
-    tr.append(broker, lastRunAt, lastStatus);
-    dashboardTbody.appendChild(tr);
+// ==================== CAPABILITY HELPERS & REVIEW MODAL ====================
+function isRowLiveSearchable(row) {
+  if (row.searchCapability === "working") return true;
+  if (row.searchCapability === "requires_flaresolverr" && systemStatus.flaresolverrReachable === true) {
+    return true;
+  }
+  return false;
+}
+
+function capabilityBadgeInfo(row) {
+  if (row.searchCapability === "working") {
+    return { label: "Live Search", cls: "badge-emerald" };
+  }
+  if (row.searchCapability === "requires_flaresolverr") {
+    if (systemStatus.flaresolverrReachable === true) {
+      return { label: "FlareSolverr Live", cls: "badge-emerald" };
+    }
+    return { label: "Needs FlareSolverr", cls: "badge-amber" };
+  }
+  return { label: "Manual Only", cls: "badge-muted" };
+}
+
+function formatOptOutCapability(cap) {
+  switch (cap) {
+    case "automated":
+      return { label: "Automated Opt-Out", cls: "badge-emerald" };
+    case "manual_email":
+      return { label: "Manual Email Confirmation", cls: "badge-amber" };
+    case "manual_captcha":
+      return { label: "Manual CAPTCHA Required", cls: "badge-amber" };
+    case "manual_account":
+      return { label: "Manual Account Login", cls: "badge-amber" };
+    case "unavailable":
+    default:
+      return { label: "Manual Opt-Out Only", cls: "badge-muted" };
   }
 }
 
-async function showDashboard(person) {
-  householdScreen.hidden = true;
-  dashboardScreen.hidden = false;
-  dashboardHeading.textContent = `Broker status — ${person.firstName} ${person.lastName}`;
-  const rows = await api(`/api/people/${person.id}/dashboard`);
-  renderDashboard(rows);
+function formatTransportLabel(transport) {
+  switch (transport) {
+    case "playwright":
+      return "Playwright (Headless Chromium)";
+    case "flaresolverr":
+      return "Local FlareSolverr";
+    case "http":
+      return "Direct HTTP";
+    case "none":
+    default:
+      return "None (blocked before network send)";
+  }
 }
 
-dashboardBackButton.addEventListener("click", () => {
-  dashboardScreen.hidden = true;
-  householdScreen.hidden = false;
+function copyTextWithToast(text, label = "Copied to clipboard.") {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(
+      () => showToast(label, "info"),
+      () => showToast("Clipboard blocked by browser.", "danger"),
+    );
+  } else {
+    showToast("Clipboard API unavailable.", "danger");
+  }
+}
+
+function closeReviewModal() {
+  reviewModalBackdrop.hidden = true;
+  activeReviewBrokerId = null;
+  selectedReviewCandidateId = null;
+}
+
+reviewModalClose.addEventListener("click", closeReviewModal);
+reviewModalDone.addEventListener("click", closeReviewModal);
+reviewModalBackdrop.addEventListener("click", (e) => {
+  if (e.target === reviewModalBackdrop) closeReviewModal();
 });
 
+function buildKeyValueList(record, emptyText) {
+  const entries = Object.entries(record || {});
+  if (entries.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "badge badge-emerald";
+    empty.textContent = emptyText;
+    return empty;
+  }
+  const list = document.createElement("div");
+  list.className = "kv-list";
+  for (const [k, v] of entries) {
+    const row = document.createElement("div");
+    row.className = "kv-row";
+    const key = document.createElement("span");
+    key.className = "kv-key";
+    key.textContent = k;
+    const val = document.createElement("span");
+    val.className = "kv-val";
+    val.textContent = String(v);
+    row.append(key, val);
+    list.appendChild(row);
+  }
+  return list;
+}
+
+function renderReviewModal() {
+  if (!activeReviewBrokerId) return;
+  const row = currentDashboardRows.find((r) => r.brokerId === activeReviewBrokerId);
+  const result = latestResultsByBroker.get(activeReviewBrokerId);
+  const person = cachedPeople.find((p) => p.id === currentPersonId);
+  const personName = person ? fullName(person) : "selected person";
+
+  reviewModalTitle.textContent = row ? row.brokerName : activeReviewBrokerId;
+  const statusVal = result ? result.status : row ? row.lastStatus : null;
+  reviewStatusBadge.className = `badge badge-${statusTone(statusVal)}`;
+  reviewStatusBadge.textContent = formatStatusLabel(statusVal);
+
+  const runTime = result && result.timestamp
+    ? `Checked ${new Date(result.timestamp).toLocaleString()}`
+    : row && row.lastRunAt
+      ? `Last checked ${new Date(row.lastRunAt).toLocaleString()}`
+      : "No session run yet";
+  reviewModalSubtitle.textContent = `${personName} · ${runTime}`;
+
+  const optOutUrl = (result && result.requestDisclosure && result.requestDisclosure.optOutPreview && result.requestDisclosure.optOutPreview.url)
+    || (row && row.optOutUrl)
+    || null;
+  if (optOutUrl) {
+    reviewOptoutLink.href = optOutUrl;
+    reviewOptoutLink.hidden = false;
+  } else {
+    reviewOptoutLink.hidden = true;
+  }
+
+  reviewModalBody.replaceChildren();
+
+  if (!result) {
+    const notice = document.createElement("div");
+    notice.className = "callout callout-info";
+    const t = document.createElement("div");
+    t.className = "callout-title";
+    t.textContent = "Run a search first to inspect candidate records & request disclosure";
+    const p = document.createElement("p");
+    p.className = "callout-body";
+    p.textContent =
+      "Detailed candidate records and exact outbound request fields are kept in local memory only during this session and are never persisted to audit logs.";
+    notice.append(t, p);
+    reviewModalBody.appendChild(notice);
+    return;
+  }
+
+  const disclosure = result.requestDisclosure || null;
+
+  // ---- SECTION 1: WHAT INFO WAS SENT (REQUEST TRANSPARENCY) ----
+  const reqSec = document.createElement("section");
+  reqSec.className = "review-section";
+
+  const reqHead = document.createElement("div");
+  reqHead.className = "review-section-head";
+  const reqTitle = document.createElement("h3");
+  reqTitle.className = "review-section-title";
+  reqTitle.textContent = "1. What Info Was Sent in This Request";
+  const reqBadges = document.createElement("div");
+  reqBadges.className = "chip-wrap";
+  if (disclosure) {
+    const phaseBadge = document.createElement("span");
+    phaseBadge.className = `badge ${disclosure.phase === "optOut" ? "badge-danger" : "badge-sky"}`;
+    phaseBadge.textContent = disclosure.phase === "optOut" ? "LIVE OPT-OUT" : "SEARCH (READ-ONLY)";
+    const transBadge = document.createElement("span");
+    transBadge.className = "badge badge-muted";
+    transBadge.textContent = formatTransportLabel(disclosure.transport);
+    reqBadges.append(phaseBadge, transBadge);
+  }
+  reqHead.append(reqTitle, reqBadges);
+  reqSec.appendChild(reqHead);
+
+  if (disclosure && disclosure.targetUrl) {
+    const urlBar = document.createElement("div");
+    urlBar.className = "disclosure-url-bar";
+    const urlCode = document.createElement("code");
+    urlCode.className = "disclosure-url-code";
+    urlCode.textContent = disclosure.targetUrl;
+    urlCode.title = disclosure.targetUrl;
+    const copyUrlBtn = document.createElement("button");
+    copyUrlBtn.type = "button";
+    copyUrlBtn.className = "btn btn-secondary btn-sm";
+    copyUrlBtn.textContent = "Copy URL";
+    copyUrlBtn.addEventListener("click", () => copyTextWithToast(disclosure.targetUrl, "Request URL copied."));
+    urlBar.append(urlCode, copyUrlBtn);
+    reqSec.appendChild(urlBar);
+  }
+
+  if (disclosure) {
+    const grid = document.createElement("div");
+    grid.className = "disclosure-grid";
+
+    const sentCard = document.createElement("div");
+    sentCard.className = "disclosure-card";
+    const sentTitle = document.createElement("div");
+    sentTitle.className = "disclosure-card-title";
+    sentTitle.textContent = "Transmitted to Broker";
+    sentCard.append(
+      sentTitle,
+      buildKeyValueList(disclosure.valuesSent, "0 PII fields sent — nothing transmitted"),
+    );
+
+    const withheldCard = document.createElement("div");
+    withheldCard.className = "disclosure-card";
+    const withheldTitle = document.createElement("div");
+    withheldTitle.className = "disclosure-card-title";
+    withheldTitle.textContent = "Kept On-Device (Never Sent)";
+    const withheldWrap = document.createElement("div");
+    withheldWrap.className = "chip-wrap";
+    const withheldList = disclosure.fieldsWithheld || [];
+    if (withheldList.length === 0) {
+      const noneEl = document.createElement("span");
+      noneEl.className = "broker-sub-detail";
+      noneEl.textContent = "No additional populated vault fields were withheld.";
+      withheldWrap.appendChild(noneEl);
+    } else {
+      for (const field of withheldList) {
+        const chip = document.createElement("span");
+        chip.className = "badge badge-emerald";
+        chip.textContent = `✓ ${field}`;
+        withheldWrap.appendChild(chip);
+      }
+    }
+    withheldCard.append(withheldTitle, withheldWrap);
+    grid.append(sentCard, withheldCard);
+    reqSec.appendChild(grid);
+  }
+  reviewModalBody.appendChild(reqSec);
+
+  // ---- SECTION 2: CANDIDATE RECORDS & MATCH SCORING ----
+  const candSec = document.createElement("section");
+  candSec.className = "review-section";
+
+  const scored = Array.isArray(result.scoredCandidates) && result.scoredCandidates.length > 0
+    ? result.scoredCandidates
+    : result.matchDetails
+      ? [result.matchDetails]
+      : [];
+
+  const candHead = document.createElement("div");
+  candHead.className = "review-section-head";
+  const candTitle = document.createElement("h3");
+  candTitle.className = "review-section-title";
+  candTitle.textContent = `2. Candidate Records Returned (${scored.length})`;
+  const gateBadge = document.createElement("span");
+  gateBadge.className = "badge badge-sky";
+  gateBadge.textContent = "Takedown privacy gate: ≥ 60% local match";
+  candHead.append(candTitle, gateBadge);
+  candSec.appendChild(candHead);
+
+  if (result.status === "requires_manual_verification" && scored.length === 0) {
+    const blockedBox = document.createElement("div");
+    blockedBox.className = "callout callout-warn";
+    const bt = document.createElement("div");
+    bt.className = "callout-title";
+    const code = result.evidence && result.evidence.blockedCode ? ` (${result.evidence.blockedCode})` : "";
+    bt.textContent = `Automated search could not run${code}`;
+    const bp = document.createElement("p");
+    bp.className = "callout-body";
+    bp.textContent =
+      (result.evidence && result.evidence.reason) ||
+      (row && row.searchCapabilityReason) ||
+      "This broker requires manual verification in your browser.";
+    blockedBox.append(bt, bp);
+    candSec.appendChild(blockedBox);
+  } else if (scored.length === 0) {
+    const emptyBox = document.createElement("div");
+    emptyBox.className = "callout callout-info";
+    const et = document.createElement("div");
+    et.className = "callout-title";
+    et.textContent = "0 listings returned for this search";
+    const ep = document.createElement("p");
+    ep.className = "callout-body";
+    ep.textContent =
+      "The broker search completed cleanly and returned no candidate profiles matching the query above.";
+    emptyBox.append(et, ep);
+    candSec.appendChild(emptyBox);
+  } else {
+    const desc = document.createElement("p");
+    desc.className = "review-section-desc";
+    desc.textContent =
+      "Compare observed name, age, cities, prior addresses, and relatives against your vault profile. Open the broker listing to double-check before approving a takedown.";
+    candSec.appendChild(desc);
+
+    const stack = document.createElement("div");
+    stack.className = "candidates-stack";
+
+    for (const match of scored) {
+      const c = match.candidate || {};
+      const pct = Math.round((match.score || 0) * 100);
+      const eligible = (match.score || 0) >= 0.6;
+      const isSelected = selectedReviewCandidateId === c.candidateId;
+
+      const card = document.createElement("article");
+      card.className = `candidate-card${eligible ? " eligible" : ""}`;
+
+      const head = document.createElement("div");
+      head.className = "candidate-head";
+
+      const identity = document.createElement("div");
+      identity.className = "candidate-identity";
+      const nm = document.createElement("div");
+      nm.className = "candidate-name";
+      const agePart = c.observedAge != null
+        ? ` · Age ${c.observedAge}`
+        : c.observedAgeRange
+          ? ` · Age ${c.observedAgeRange}`
+          : "";
+      nm.textContent = `${c.observedName || "Unnamed Listing"}${agePart}`;
+
+      const loc = document.createElement("div");
+      loc.className = "candidate-loc";
+      const locParts = [c.observedStreet, c.observedCity, c.observedState, c.observedZip].filter(Boolean);
+      loc.textContent = locParts.length > 0 ? locParts.join(", ") : "Location not shown on card";
+      identity.append(nm, loc);
+
+      const scoreWrap = document.createElement("div");
+      scoreWrap.className = "candidate-score-wrap";
+      const track = document.createElement("div");
+      track.className = "score-bar-track";
+      const fill = document.createElement("div");
+      fill.className = `score-bar-fill${eligible ? "" : " low"}`;
+      fill.style.width = `${Math.min(100, pct)}%`;
+      track.appendChild(fill);
+      const pill = document.createElement("span");
+      pill.className = `badge ${eligible ? "badge-emerald" : "badge-muted"}`;
+      pill.textContent = eligible ? `${pct}% · Eligible` : `${pct}% · Below 60%`;
+      scoreWrap.append(track, pill);
+
+      head.append(identity, scoreWrap);
+      card.appendChild(head);
+
+      // Extra observed facts (prior addresses, relatives, counts)
+      const facts = document.createElement("div");
+      facts.className = "candidate-facts";
+      if (c.extra && Array.isArray(c.extra.priorAddresses) && c.extra.priorAddresses.length > 0) {
+        const prior = document.createElement("div");
+        prior.textContent = `Prior locations: ${c.extra.priorAddresses.slice(0, 6).join(" · ")}`;
+        facts.appendChild(prior);
+      }
+      if (Array.isArray(c.observedRelatives) && c.observedRelatives.length > 0) {
+        const rels = document.createElement("div");
+        rels.textContent = `Relatives listed: ${c.observedRelatives.slice(0, 8).join(", ")}`;
+        facts.appendChild(rels);
+      }
+      if (c.extra && (c.extra.phoneCount || c.extra.addressCount || c.extra.emailCount)) {
+        const counts = [
+          c.extra.phoneCount ? `${c.extra.phoneCount} phones` : null,
+          c.extra.addressCount ? `${c.extra.addressCount} addresses` : null,
+          c.extra.emailCount ? `${c.extra.emailCount} emails` : null,
+        ].filter(Boolean);
+        if (counts.length > 0) {
+          const cnt = document.createElement("div");
+          cnt.textContent = `Broker claims to hold: ${counts.join(" · ")}`;
+          facts.appendChild(cnt);
+        }
+      }
+      if (facts.childNodes.length > 0) card.appendChild(facts);
+
+      // Per-field match breakdown signals
+      const signals = Array.isArray(match.signals) ? match.signals : [];
+      if (signals.length > 0) {
+        const sigWrap = document.createElement("div");
+        sigWrap.className = "signal-chips";
+        for (const sig of signals) {
+          const chip = document.createElement("span");
+          chip.className = `signal-chip ${sig.matched ? "hit" : "miss"}`;
+          const wPct = Math.round((sig.weight || 0) * 100);
+          chip.textContent = sig.matched
+            ? `✓ ${sig.field} (+${wPct}%)`
+            : `✗ ${sig.field} (0/${wPct}%)`;
+          if (sig.observed) chip.title = `Observed on broker card: ${sig.observed}`;
+          sigWrap.appendChild(chip);
+        }
+        card.appendChild(sigWrap);
+      }
+
+      // Action bar for this candidate
+      const actions = document.createElement("div");
+      actions.className = "candidate-actions";
+      const leftActs = document.createElement("div");
+      leftActs.className = "candidate-actions-left";
+      const rightActs = document.createElement("div");
+      rightActs.className = "candidate-actions-right";
+
+      if (c.profileUrl) {
+        const openLink = document.createElement("a");
+        openLink.href = c.profileUrl;
+        openLink.target = "_blank";
+        openLink.rel = "noopener noreferrer";
+        openLink.className = "btn btn-secondary btn-sm";
+        openLink.textContent = "Open Listing ↗";
+        leftActs.appendChild(openLink);
+
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn btn-ghost btn-sm";
+        copyBtn.textContent = "Copy Listing URL";
+        copyBtn.addEventListener("click", () =>
+          copyTextWithToast(c.profileUrl, "Listing URL copied — ready to paste in broker opt-out form."),
+        );
+        leftActs.appendChild(copyBtn);
+      }
+
+      if (eligible) {
+        const tdBtn = document.createElement("button");
+        tdBtn.type = "button";
+        tdBtn.className = isSelected ? "btn btn-secondary btn-sm" : "btn btn-outline-danger btn-sm";
+        tdBtn.textContent = isSelected ? "Selected for Takedown ↓" : "Submit Takedown for This Record →";
+        tdBtn.disabled = activeJobRunning;
+        tdBtn.addEventListener("click", () => {
+          selectedReviewCandidateId = isSelected ? null : c.candidateId;
+          renderReviewModal();
+          if (!isSelected) {
+            const box = reviewModalBody.querySelector(".takedown-confirm-box");
+            if (box) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        });
+        rightActs.appendChild(tdBtn);
+      } else {
+        const below = document.createElement("span");
+        below.className = "broker-sub-detail";
+        below.textContent = "Blocked by 60% privacy gate (use manual opt-out if this is you)";
+        rightActs.appendChild(below);
+      }
+
+      actions.append(leftActs, rightActs);
+      card.appendChild(actions);
+
+      // Inline takedown confirmation box when this exact candidate is selected
+      if (isSelected && eligible) {
+        const confirmBox = document.createElement("div");
+        confirmBox.className = "takedown-confirm-box";
+
+        const ct = document.createElement("div");
+        ct.className = "callout-title";
+        ct.textContent = `Confirm Takedown Target: ${c.observedName || c.candidateId}`;
+
+        const preview = disclosure && disclosure.optOutPreview ? disclosure.optOutPreview : null;
+        const cp = document.createElement("p");
+        cp.className = "callout-body";
+        cp.textContent = preview && preview.reason
+          ? preview.reason
+          : "OptOutOS will run this broker's opt-out step targeting only this record.";
+
+        const previewTitle = document.createElement("div");
+        previewTitle.className = "disclosure-card-title";
+        previewTitle.textContent = "Fields OptOutOS would transmit during opt-out:";
+
+        const previewKv = buildKeyValueList(
+          preview ? preview.valuesWouldSend : {},
+          "No vault fields auto-submitted (manual flow on broker site)",
+        );
+
+        const checkLabel = document.createElement("label");
+        checkLabel.className = "confirm-check";
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        const checkSpan = document.createElement("span");
+        checkSpan.textContent = `I verified "${c.observedName || c.candidateId}" belongs to ${personName} and approve running live takedown.`;
+        checkLabel.append(check, checkSpan);
+
+        const actRow = document.createElement("div");
+        actRow.className = "takedown-confirm-actions";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-secondary btn-sm";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", () => {
+          selectedReviewCandidateId = null;
+          renderReviewModal();
+        });
+
+        const submitBtn = document.createElement("button");
+        submitBtn.type = "button";
+        submitBtn.className = "btn btn-danger btn-sm";
+        submitBtn.textContent = "Run Live Takedown";
+        submitBtn.disabled = true;
+        check.addEventListener("change", () => {
+          submitBtn.disabled = !check.checked || activeJobRunning;
+        });
+        submitBtn.addEventListener("click", async () => {
+          if (!check.checked) return;
+          selectedReviewCandidateId = null;
+          await startTargetedTakedown(activeReviewBrokerId, c.candidateId);
+        });
+
+        actRow.append(cancelBtn, submitBtn);
+        confirmBox.append(ct, cp, previewTitle, previewKv, checkLabel, actRow);
+        card.appendChild(confirmBox);
+      }
+
+      stack.appendChild(card);
+    }
+
+    candSec.appendChild(stack);
+  }
+  reviewModalBody.appendChild(candSec);
+
+  // ---- SECTION 3: HOW TO SUBMIT TAKEDOWN & WHAT IT WOULD SEND ----
+  const preview = disclosure && disclosure.optOutPreview ? disclosure.optOutPreview : null;
+  const optSec = document.createElement("section");
+  optSec.className = "review-section";
+
+  const optHead = document.createElement("div");
+  optHead.className = "review-section-head";
+  const optTitle = document.createElement("h3");
+  optTitle.className = "review-section-title";
+  optTitle.textContent = "3. How Takedown Works for This Broker";
+  const capMeta = formatOptOutCapability(
+    (preview && preview.capability) || (row && row.optOutCapability) || "manual_captcha",
+  );
+  const optCapBadge = document.createElement("span");
+  optCapBadge.className = `badge ${capMeta.cls}`;
+  optCapBadge.textContent = capMeta.label;
+  optHead.append(optTitle, optCapBadge);
+  optSec.appendChild(optHead);
+
+  const optDesc = document.createElement("p");
+  optDesc.className = "review-section-desc";
+  optDesc.textContent =
+    (preview && preview.reason) ||
+    (row && row.optOutCapabilityReason) ||
+    "Review the listing above, then open the broker opt-out page or click Submit Takedown on an eligible record.";
+  optSec.appendChild(optDesc);
+
+  if (preview) {
+    const pvCard = document.createElement("div");
+    pvCard.className = "disclosure-card";
+    const pvTitle = document.createElement("div");
+    pvTitle.className = "disclosure-card-title";
+    pvTitle.textContent = "Data Opt-Out Step Would Transmit";
+    pvCard.append(
+      pvTitle,
+      buildKeyValueList(
+        preview.valuesWouldSend,
+        "0 vault fields transmitted automatically — broker requires manual submission on their opt-out URL",
+      ),
+    );
+    optSec.appendChild(pvCard);
+  }
+  reviewModalBody.appendChild(optSec);
+}
+
+function openReviewModal(brokerId) {
+  activeReviewBrokerId = brokerId;
+  selectedReviewCandidateId = null;
+  renderReviewModal();
+  reviewModalBackdrop.hidden = false;
+  reviewModalClose.focus();
+}
+
+// ==================== DASHBOARD & ISSUE #15 RUN CONTROL ====================
+function resetRunModeToSafeDefault() {
+  modeSearchOnly.checked = true;
+  modeExecute.checked = false;
+  confirmExecuteCheckbox.checked = false;
+  updateRunModeUI();
+}
+
+function getSelectedRunMode() {
+  return modeExecute.checked ? "execute" : "search-only";
+}
+
+function isRunAllowed() {
+  if (activeJobRunning) return false;
+  if (getSelectedRunMode() === "execute" && !confirmExecuteCheckbox.checked) return false;
+  return true;
+}
+
+function updateRunModeUI() {
+  const isExec = getSelectedRunMode() === "execute";
+  modeCardSearch.classList.toggle("selected", !isExec);
+  modeCardExecute.classList.toggle("selected", isExec);
+  executeGuardrail.hidden = !isExec;
+
+  runModePill.className = `badge ${isExec ? "badge-danger" : "badge-sky"}`;
+  runModePill.textContent = isExec
+    ? confirmExecuteCheckbox.checked
+      ? "LIVE REMOVAL ARMED"
+      : "CONFIRMATION REQUIRED"
+    : "SEARCH-ONLY DEFAULT";
+
+  const allowed = isRunAllowed();
+  runAllButton.disabled = !allowed;
+  runDueButton.disabled = !allowed;
+  runAll11Button.disabled = !allowed;
+
+  const liveCount = currentDashboardRows.filter((r) => isRowLiveSearchable(r)).length || 3;
+  runAllButton.className = isExec ? "btn btn-danger" : "btn btn-primary";
+  runAllButton.replaceChildren(
+    createSvgIcon("play"),
+    document.createTextNode(
+      isExec ? `Execute Live (${liveCount} Live Brokers)` : `Search Live Brokers (${liveCount})`,
+    ),
+  );
+  runDueButton.textContent = isExec ? "Execute Due Only" : "Search Due Only";
+  runAll11Button.textContent = isExec ? "Execute All 11" : "Check All 11";
+  runModeHint.textContent = isExec
+    ? "Live mode: submits real opt-out requests only when local score ≥ 60%. Prefer Review → per-record takedown."
+    : "Safe default active — searches only, zero submissions. Click Review on any broker to inspect records & request data.";
+
+  for (const btn of brokersList.querySelectorAll("button[data-broker-run]")) {
+    const cap = btn.dataset.searchCap || "blocked_manual";
+    if (cap === "blocked_manual") {
+      btn.disabled = true;
+      continue;
+    }
+    btn.disabled = !allowed;
+    btn.textContent = isExec
+      ? "Execute"
+      : cap === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true
+        ? "Try Search"
+        : "Search";
+    btn.className = isExec ? "btn btn-outline-danger btn-sm" : "btn btn-soft-emerald btn-sm";
+  }
+}
+
+modeSearchOnly.addEventListener("change", updateRunModeUI);
+modeExecute.addEventListener("change", updateRunModeUI);
+confirmExecuteCheckbox.addEventListener("change", updateRunModeUI);
+
+for (const pill of document.querySelectorAll("[data-broker-filter]")) {
+  pill.addEventListener("click", () => {
+    brokerFilter = pill.dataset.brokerFilter;
+    for (const p of document.querySelectorAll("[data-broker-filter]")) {
+      p.classList.toggle("active", p === pill);
+    }
+    renderBrokers(currentDashboardRows);
+  });
+}
+
+brokerSearchInput.addEventListener("input", () => {
+  brokerSearchQuery = brokerSearchInput.value.trim().toLowerCase();
+  renderBrokers(currentDashboardRows);
+});
+
+function renderBrokerDetails(col, result, row) {
+  col.replaceChildren();
+  if (!result) {
+    const hint = document.createElement("span");
+    hint.className = "broker-sub-detail";
+    hint.textContent = (row && row.searchCapabilityReason) || "No recent run output yet";
+    col.appendChild(hint);
+    return;
+  }
+
+  const scoredCount = Array.isArray(result.scoredCandidates) ? result.scoredCandidates.length : 0;
+
+  if (result.matchDetails) {
+    const pct = Math.round(result.matchDetails.score * 100);
+    const fields = (result.matchDetails.matchedFields || []).join(", ") || "none";
+    const line = document.createElement("div");
+    line.className = "score-line";
+
+    const track = document.createElement("div");
+    track.className = "score-bar-track";
+    const fill = document.createElement("div");
+    fill.className = `score-bar-fill${pct < 60 ? " low" : ""}`;
+    fill.style.width = `${Math.min(100, pct)}%`;
+    track.appendChild(fill);
+
+    const txt = document.createElement("span");
+    const countPart = scoredCount > 0 ? `${scoredCount} records · ` : "";
+    txt.textContent = `${countPart}top ${pct}% (${fields})`;
+    line.append(track, txt);
+    col.appendChild(line);
+
+    const c = result.matchDetails.candidate;
+    if (c) {
+      const cand = document.createElement("div");
+      cand.className = "broker-candidate";
+      const loc = [c.observedCity, c.observedState].filter(Boolean).join(", ");
+      cand.textContent = `${c.observedName || "Candidate"}${loc ? ` · ${loc}` : ""}`;
+      col.appendChild(cand);
+    }
+  } else if (result.status === "requires_manual_verification" && result.evidence && result.evidence.reason) {
+    const reasonEl = document.createElement("div");
+    reasonEl.className = "broker-sub-detail";
+    reasonEl.textContent = String(result.evidence.reason);
+    col.appendChild(reasonEl);
+  } else if (result.evidence && Object.keys(result.evidence).length > 0) {
+    const ev = document.createElement("div");
+    ev.className = "broker-sub-detail";
+    ev.textContent = Object.entries(result.evidence)
+      .slice(0, 4)
+      .map(([k, v]) => `${k}: ${String(v)}`)
+      .join(" · ");
+    col.appendChild(ev);
+  }
+
+  if (result.requestDisclosure) {
+    const sentKeys = Object.keys(result.requestDisclosure.valuesSent || {});
+    const reqLine = document.createElement("div");
+    reqLine.className = "broker-sub-detail";
+    reqLine.textContent =
+      sentKeys.length > 0
+        ? `Sent: ${sentKeys.join(", ")} · Withheld: ${(result.requestDisclosure.fieldsWithheld || []).join(", ") || "none"}`
+        : "Sent: nothing (0 PII transmitted)";
+    col.appendChild(reqLine);
+  }
+
+  if (result.error) {
+    const errEl = document.createElement("div");
+    errEl.className = "log-error-text";
+    errEl.textContent = result.error;
+    col.appendChild(errEl);
+  }
+}
+
+function renderBrokers(rows) {
+  const workingRows = rows.filter((r) => isRowLiveSearchable(r));
+  const solverRows = rows.filter(
+    (r) => r.searchCapability === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true,
+  );
+  const manualRows = rows.filter((r) => r.searchCapability === "blocked_manual");
+  const matchRows = rows.filter((r) => r.lastStatus === "dry_run_match_found");
+  const dueRows = rows.filter((r) => r.isDue);
+
+  countFilterAll.textContent = String(rows.length);
+  countFilterWorking.textContent = String(workingRows.length);
+  countFilterSolver.textContent = String(solverRows.length);
+  countFilterManual.textContent = String(manualRows.length);
+  countFilterMatches.textContent = String(matchRows.length);
+  countFilterDue.textContent = String(dueRows.length);
+
+  if (kpiAdaptersSub) {
+    kpiAdaptersSub.textContent = `${workingRows.length} live search · ${solverRows.length} FlareSolverr · ${manualRows.length} manual`;
+  }
+
+  if (brokerCoverageTitle && brokerCoverageBody) {
+    const liveNames = workingRows.map((r) => r.brokerName).join(", ");
+    const solverNames = solverRows.map((r) => r.brokerName).join(", ");
+    brokerCoverageTitle.textContent = `${workingRows.length} of ${rows.length} brokers support live automated search right now`;
+    brokerCoverageBody.textContent =
+      `Live now: ${liveNames}. ` +
+      (solverRows.length > 0
+        ? `Needs local FlareSolverr (FLARESOLVERR_URL): ${solverNames}. `
+        : "") +
+      `${manualRows.length} brokers enforce Cloudflare/Turnstile/paywall gates or have unreachable domains and remain Manual Only — they report Requires Manual Verification (0 PII sent) instead of a false No Match.`;
+  }
+
+  let filtered = rows;
+  if (brokerFilter === "working") filtered = workingRows;
+  else if (brokerFilter === "solver") filtered = solverRows;
+  else if (brokerFilter === "manual") filtered = manualRows;
+  else if (brokerFilter === "matches") filtered = matchRows;
+  else if (brokerFilter === "due") filtered = dueRows;
+
+  if (brokerSearchQuery) {
+    filtered = filtered.filter(
+      (r) =>
+        r.brokerName.toLowerCase().includes(brokerSearchQuery) ||
+        r.brokerId.toLowerCase().includes(brokerSearchQuery),
+    );
+  }
+
+  brokersList.replaceChildren();
+  if (filtered.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-inline";
+    empty.textContent = "No brokers match the active filter.";
+    brokersList.appendChild(empty);
+    return;
+  }
+
+  const isExec = getSelectedRunMode() === "execute";
+  const allowed = isRunAllowed();
+
+  for (const row of filtered) {
+    const result = latestResultsByBroker.get(row.brokerId);
+    const item = document.createElement("div");
+    item.className = `broker-row${row.lastStatus === "dry_run_match_found" ? " has-match" : ""}`;
+
+    const idCol = document.createElement("div");
+    idCol.className = "broker-id-col";
+    const nameRow = document.createElement("div");
+    nameRow.className = "broker-name-row";
+    const nameEl = document.createElement("span");
+    nameEl.className = "broker-name";
+    nameEl.textContent = row.brokerName;
+    nameRow.appendChild(nameEl);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "broker-meta-row";
+    const capInfo = capabilityBadgeInfo(row);
+    const capBadge = document.createElement("span");
+    capBadge.className = `badge badge-xs ${capInfo.cls}`;
+    capBadge.textContent = capInfo.label;
+    capBadge.title = row.searchCapabilityReason || "";
+    const metaEl = document.createElement("span");
+    metaEl.className = "broker-meta";
+    metaEl.textContent = `${row.brokerId} · ${row.method}`;
+    metaRow.append(capBadge, metaEl);
+    idCol.append(nameRow, metaRow);
+
+    const statusCol = document.createElement("div");
+    statusCol.className = "broker-status-col";
+    const statusBadge = document.createElement("span");
+    statusBadge.className = `badge badge-${statusTone(row.lastStatus)}`;
+    statusBadge.textContent = formatStatusLabel(row.lastStatus);
+
+    const timeEl = document.createElement("span");
+    timeEl.className = "broker-time";
+    if (!row.lastRunAt) {
+      timeEl.textContent = row.isDue ? `Due now · every ${row.recheckIntervalDays}d` : `Every ${row.recheckIntervalDays}d`;
+    } else {
+      const checkedStr = new Date(row.lastRunAt).toLocaleString();
+      timeEl.textContent = row.isDue ? `${checkedStr} · Due` : checkedStr;
+    }
+    statusCol.append(statusBadge, timeEl);
+
+    const detailCol = document.createElement("div");
+    detailCol.className = "broker-detail-col";
+    renderBrokerDetails(detailCol, result, row);
+
+    const actionsCol = document.createElement("div");
+    actionsCol.className = "broker-actions";
+
+    if (result) {
+      const candCount = Array.isArray(result.scoredCandidates) ? result.scoredCandidates.length : 0;
+      const reviewBtn = document.createElement("button");
+      reviewBtn.type = "button";
+      reviewBtn.className = candCount > 0 ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
+      reviewBtn.textContent = candCount > 0 ? `Review (${candCount})` : "Inspect";
+      reviewBtn.addEventListener("click", () => openReviewModal(row.brokerId));
+      actionsCol.appendChild(reviewBtn);
+    }
+
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.dataset.brokerRun = row.brokerId;
+    runBtn.dataset.searchCap = row.searchCapability || "blocked_manual";
+    if (row.searchCapability !== "blocked_manual") {
+      runBtn.disabled = !allowed;
+      runBtn.className = isExec ? "btn btn-outline-danger btn-sm" : "btn btn-soft-emerald btn-sm";
+      runBtn.textContent = isExec
+        ? "Execute"
+        : row.searchCapability === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true
+          ? "Try Search"
+          : "Search";
+      runBtn.title = row.searchCapabilityReason || "";
+      runBtn.addEventListener("click", () => startRun({ brokerIds: [row.brokerId], dueOnly: false }));
+    } else {
+      runBtn.disabled = true;
+      runBtn.className = "btn btn-secondary btn-sm";
+      runBtn.textContent = "Manual only";
+      runBtn.title = row.searchCapabilityReason || "Use Opt-Out ↗ to remove manually.";
+    }
+    actionsCol.appendChild(runBtn);
+
+    if (row.optOutUrl) {
+      const link = document.createElement("a");
+      link.href = row.optOutUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.className = "btn btn-secondary btn-sm";
+      link.textContent = "Opt-Out ↗";
+      actionsCol.appendChild(link);
+    }
+
+    item.append(idCol, statusCol, detailCol, actionsCol);
+    brokersList.appendChild(item);
+  }
+}
+
+async function refreshDashboard() {
+  syncPersonSelectors();
+  if (!currentPersonId || cachedPeople.length === 0) {
+    dashboardNoPeople.hidden = false;
+    dashboardContent.hidden = true;
+    dashboardPersonSelect.hidden = true;
+    dashboardEditPersonButton.hidden = true;
+    dashboardPersonChips.replaceChildren();
+    return;
+  }
+
+  dashboardNoPeople.hidden = true;
+  dashboardContent.hidden = false;
+  dashboardPersonSelect.hidden = false;
+  dashboardEditPersonButton.hidden = false;
+
+  try {
+    const [person, rows, jobs, logs] = await Promise.all([
+      api(`/api/people/${currentPersonId}`),
+      api(`/api/people/${currentPersonId}/dashboard`),
+      api(`/api/people/${currentPersonId}/runs`),
+      api(`/api/people/${currentPersonId}/logs`),
+    ]);
+
+    dashboardHeading.textContent = "Brokers & Runs";
+    const relCount = cachedRelationships.filter(
+      (r) => r.personA === person.id || r.personB === person.id,
+    ).length;
+
+    dashboardPersonChips.replaceChildren();
+    for (const label of [
+      `${person.emails.length} email${person.emails.length === 1 ? "" : "s"}`,
+      `${person.phones.length} phone${person.phones.length === 1 ? "" : "s"}`,
+      `${person.addresses.length} address${person.addresses.length === 1 ? "" : "es"}`,
+      `${relCount} linked relative${relCount === 1 ? "" : "s"}`,
+    ]) {
+      const chip = document.createElement("span");
+      chip.className = "meta-chip";
+      chip.textContent = label;
+      dashboardPersonChips.appendChild(chip);
+    }
+
+    latestResultsByBroker.clear();
+    for (const job of [...jobs].reverse()) {
+      for (const r of job.results || []) {
+        latestResultsByBroker.set(r.broker, r);
+      }
+    }
+
+    currentDashboardRows = rows;
+    renderBrokers(rows);
+    renderLogs(logs);
+    updateRunModeUI();
+
+    const runningJob = jobs.find((j) => j.status === "running");
+    if (runningJob) {
+      beginPollingJob(runningJob);
+    }
+  } catch (err) {
+    if (err.status === 423) {
+      await refreshUnlockStatus();
+      return;
+    }
+    runError.textContent = err.message;
+    runError.hidden = false;
+  }
+}
+
+async function showDashboard(personId) {
+  currentPersonId = personId;
+  latestResultsByBroker.clear();
+  runSummaryBox.hidden = true;
+  runError.hidden = true;
+  runProgressBox.hidden = true;
+  resetRunModeToSafeDefault();
+  setActiveView("brokers");
+  await refreshDashboard();
+}
+
+dashboardBackButton.addEventListener("click", async () => {
+  stopPolling();
+  setActiveView("household");
+  await refreshHousehold();
+});
+
+dashboardPersonSelect.addEventListener("change", async () => {
+  if (activeJobRunning) stopPolling();
+  currentPersonId = dashboardPersonSelect.value;
+  runSummaryBox.hidden = true;
+  runError.hidden = true;
+  runProgressBox.hidden = true;
+  resetRunModeToSafeDefault();
+  await refreshDashboard();
+});
+
+dashboardEditPersonButton.addEventListener("click", () => {
+  const person = cachedPeople.find((p) => p.id === currentPersonId);
+  if (person) openPersonEditor(person);
+});
+
+// ==================== AUDIT LOG VIEW ====================
+function renderLogs(entries) {
+  navCountLogs.textContent = String(entries.length);
+  logsList.replaceChildren();
+  logsEmpty.hidden = entries.length > 0;
+
+  for (const entry of entries.slice(0, 60)) {
+    const item = document.createElement("div");
+    item.className = "log-item";
+
+    const head = document.createElement("div");
+    head.className = "log-item-head";
+
+    const left = document.createElement("div");
+    left.className = "log-item-left";
+    const brokerEl = document.createElement("span");
+    brokerEl.className = "log-broker";
+    brokerEl.textContent = entry.broker;
+    const statusBadge = document.createElement("span");
+    statusBadge.className = `badge badge-${statusTone(entry.status)}`;
+    statusBadge.textContent = formatStatusLabel(entry.status);
+    left.append(brokerEl, statusBadge);
+
+    const timeEl = document.createElement("span");
+    timeEl.className = "log-time";
+    timeEl.textContent = new Date(entry.timestamp).toLocaleString();
+    head.append(left, timeEl);
+    item.appendChild(head);
+
+    if (entry.error) {
+      const errEl = document.createElement("div");
+      errEl.className = "log-error-text";
+      errEl.textContent = `Error: ${entry.error}`;
+      item.appendChild(errEl);
+    }
+
+    if (entry.evidence && Object.keys(entry.evidence).length > 0) {
+      const chips = document.createElement("div");
+      chips.className = "log-evidence-chips";
+      for (const [k, v] of Object.entries(entry.evidence)) {
+        const chip = document.createElement("span");
+        chip.className = "evidence-chip";
+        chip.textContent = `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`;
+        chips.appendChild(chip);
+      }
+      item.appendChild(chips);
+    }
+
+    logsList.appendChild(item);
+  }
+}
+
+async function refreshLogs() {
+  if (!currentPersonId) {
+    renderLogs([]);
+    return;
+  }
+  try {
+    const entries = await api(`/api/people/${currentPersonId}/logs`);
+    renderLogs(entries);
+  } catch (err) {
+    if (err.status === 423) await refreshUnlockStatus();
+  }
+}
+
+logsPersonSelect.addEventListener("change", async () => {
+  currentPersonId = logsPersonSelect.value;
+  await refreshLogs();
+});
+refreshLogsButton.addEventListener("click", async () => {
+  await refreshLogs();
+  showToast("Audit log refreshed.", "info");
+});
+
+// ==================== RUN EXECUTION & LIVE POLLING ====================
+async function startRun({ brokerIds, dueOnly }) {
+  if (!currentPersonId || !isRunAllowed()) return;
+  runError.hidden = true;
+  runSummaryBox.hidden = true;
+
+  const mode = getSelectedRunMode();
+  const payload = {
+    ...(brokerIds ? { brokerIds } : {}),
+    dueOnly: Boolean(dueOnly),
+    mode,
+    ...(mode === "execute" ? { confirmExecute: confirmExecuteCheckbox.checked } : {}),
+  };
+
+  try {
+    const job = await api(`/api/people/${currentPersonId}/runs`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    beginPollingJob(job);
+  } catch (err) {
+    if (err.status === 423) {
+      await refreshUnlockStatus();
+      return;
+    }
+    runError.textContent = err.message;
+    runError.hidden = false;
+  }
+}
+
+function updateProgressUI(job) {
+  runProgressBox.hidden = false;
+  const pct = job.totalBrokers > 0 ? Math.round((job.completedBrokers / job.totalBrokers) * 100) : 100;
+  runProgressBar.style.width = `${pct}%`;
+  runProgressCount.textContent = `${job.completedBrokers} / ${job.totalBrokers}`;
+  const modeTag = job.dryRun ? "Search-only" : "Live execute";
+  runProgressText.textContent = job.currentBroker
+    ? `${modeTag}: checking ${job.currentBroker.brokerName}…`
+    : `${modeTag}: preparing browser…`;
+}
+
+async function startTargetedTakedown(brokerId, candidateId) {
+  if (!currentPersonId || activeJobRunning) return;
+  runError.hidden = true;
+  try {
+    const job = await api(`/api/people/${currentPersonId}/runs`, {
+      method: "POST",
+      body: JSON.stringify({
+        brokerIds: [brokerId],
+        dueOnly: false,
+        mode: "execute",
+        confirmExecute: true,
+        candidateId,
+      }),
+    });
+    showToast(`Started targeted takedown on ${brokerId}…`, "info");
+    beginPollingJob(job);
+  } catch (err) {
+    if (err.status === 423) {
+      await refreshUnlockStatus();
+      return;
+    }
+    showToast(err.message, "danger");
+    runError.textContent = err.message;
+    runError.hidden = false;
+  }
+}
+
+function formatSummaryCountLabel(status, count) {
+  if (status === "dry_run_match_found") {
+    return count === 1 ? "1 dry-run match found" : `${count} dry-run matches found`;
+  }
+  return `${count} ${formatStatusLabel(status).toLowerCase()}`;
+}
+
+function renderRunSummary(job) {
+  const counts = {};
+  for (const r of job.results || []) {
+    counts[r.status] = (counts[r.status] || 0) + 1;
+  }
+  const summaryParts = Object.entries(counts).map(([k, v]) => formatSummaryCountLabel(k, v));
+  if (job.skippedBrokers && job.skippedBrokers.length > 0) {
+    summaryParts.push(`${job.skippedBrokers.length} skipped (not due)`);
+  }
+  const prefix = job.dryRun ? "Search-only run complete" : "Live execution complete";
+
+  runSummaryBox.replaceChildren();
+  const titleEl = document.createElement("div");
+  titleEl.className = "callout-title";
+  titleEl.textContent =
+    summaryParts.length > 0
+      ? `${prefix}: ${summaryParts.join(" · ")}.`
+      : `${prefix}: no brokers were due to run.`;
+  runSummaryBox.appendChild(titleEl);
+
+  if (job.results && job.results.length > 0) {
+    const chips = document.createElement("div");
+    chips.className = "summary-chips";
+    for (const r of job.results) {
+      const row = currentDashboardRows.find((d) => d.brokerId === r.broker);
+      const name = row ? row.brokerName : r.broker;
+      const candCount = Array.isArray(r.scoredCandidates) ? r.scoredCandidates.length : 0;
+      const topPct = r.matchDetails ? `${Math.round(r.matchDetails.score * 100)}%` : null;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `btn summary-review-btn ${candCount > 0 ? "btn-soft-emerald" : "btn-secondary"}`;
+      btn.textContent = candCount > 0
+        ? `${name}: ${candCount} records${topPct ? ` (${topPct})` : ""} — Review →`
+        : `${name}: ${formatStatusLabel(r.status)} — Inspect`;
+      btn.addEventListener("click", () => openReviewModal(r.broker));
+      chips.appendChild(btn);
+    }
+    runSummaryBox.appendChild(chips);
+  }
+
+  runSummaryBox.hidden = false;
+}
+
+function beginPollingJob(initialJob) {
+  stopPolling();
+  activeJobRunning = true;
+  updateRunModeUI();
+  updateProgressUI(initialJob);
+
+  const poll = async () => {
+    try {
+      const job = await api(`/api/runs/${initialJob.jobId}`);
+      for (const r of job.results || []) {
+        latestResultsByBroker.set(r.broker, r);
+      }
+      updateProgressUI(job);
+      if (currentDashboardRows.length > 0) {
+        renderBrokers(currentDashboardRows);
+      }
+      if (activeReviewBrokerId && !reviewModalBackdrop.hidden) {
+        renderReviewModal();
+      }
+
+      if (job.status === "running") {
+        activePollTimer = setTimeout(poll, 500);
+      } else {
+        stopPolling();
+        runProgressBox.hidden = true;
+        if (job.status === "failed" && job.error) {
+          runError.textContent = `Run failed: ${job.error}`;
+          runError.hidden = false;
+          showToast("Run failed — see details.", "danger");
+        } else {
+          renderRunSummary(job);
+          showToast(job.dryRun ? "Search-only run complete." : "Live removal run complete.");
+        }
+        // Mandatory safety reset: always return to search-only default after any run.
+        resetRunModeToSafeDefault();
+        await refreshDashboard();
+        if (activeReviewBrokerId && !reviewModalBackdrop.hidden) {
+          renderReviewModal();
+        }
+      }
+    } catch (err) {
+      stopPolling();
+      runProgressBox.hidden = true;
+      updateRunModeUI();
+      if (err.status === 423) {
+        await refreshUnlockStatus();
+        return;
+      }
+      runError.textContent = err.message;
+      runError.hidden = false;
+    }
+  };
+
+  activePollTimer = setTimeout(poll, 350);
+}
+
+runAllButton.addEventListener("click", () => {
+  const liveIds = currentDashboardRows.filter((r) => isRowLiveSearchable(r)).map((r) => r.brokerId);
+  startRun({ brokerIds: liveIds.length > 0 ? liveIds : undefined, dueOnly: false });
+});
+runDueButton.addEventListener("click", () => {
+  const liveIds = currentDashboardRows.filter((r) => isRowLiveSearchable(r)).map((r) => r.brokerId);
+  startRun({ brokerIds: liveIds.length > 0 ? liveIds : undefined, dueOnly: true });
+});
+runAll11Button.addEventListener("click", () => {
+  startRun({ brokerIds: undefined, dueOnly: false });
+});
+
+// ==================== BOOT ====================
+hydrateIcons();
+applyTheme(getTheme());
+refreshSystemStatus();
 refreshUnlockStatus();
