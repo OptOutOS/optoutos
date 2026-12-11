@@ -1,6 +1,6 @@
 import type { Page } from "playwright";
 import type { PiiProfile } from "../pii.js";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import { SearchBlockedError, type BrokerAdapter, type RemovalResult } from "./types.js";
 import type { SearchCandidate } from "./matching.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
 
@@ -37,18 +37,19 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
   readonly searchUrl = "https://beenverified.com/app/optout/search";
   readonly optOutUrl = "https://beenverified.com/app/optout/address-search";
   readonly requiredFields = ["firstName", "lastName", "addresses"] as const;
+  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapabilityReason =
+    "Cloudflare JS check + hCaptcha/Turnstile SPA blocks automated search; search manually via Opt-Out ↗.";
+  readonly optOutCapability = "manual_captcha" as const;
+  readonly optOutCapabilityReason =
+    "BeenVerified opt-out search requires solving hCaptcha/Turnstile and confirming by email.";
 
-  async search(page: Page, profile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
-    const timestamp = new Date().toISOString();
-    if (!profile.firstName || !profile.lastName || !profile.addresses?.[0]) return [];
-
-    await page.goto(this.searchUrl, { waitUntil: "domcontentloaded" });
-    if (await hasAntiBotMarkerOnPage(page)) return [];
-
-    // The live route renders a client application, but no search controls were
-    // safely verifiable. Do not guess selectors or submit identity data.
-    void timestamp;
-    return [];
+  async search(_page: Page, _profile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
+    throw new SearchBlockedError(
+      "ANTIBOT_BLOCKED",
+      "BeenVerified search is protected by Cloudflare + hCaptcha/Turnstile — did not send PII; open Opt-Out ↗ manually.",
+      { transport: "none", targetUrl: this.searchUrl },
+    );
   }
 
   async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {

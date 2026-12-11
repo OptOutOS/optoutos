@@ -1,5 +1,5 @@
 import type { Page } from "playwright";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import { SearchBlockedError, type BrokerAdapter, type RemovalResult } from "./types.js";
 import type { SearchCandidate } from "./matching.js";
 import type { PiiProfile } from "../pii.js";
 import { getTurnstileSolverClientFromEnv } from "../turnstile-solver.js";
@@ -54,35 +54,33 @@ export class ThatsThemAdapter implements BrokerAdapter {
   readonly optOutUrl = "https://thatsthem.com/optout";
   readonly requiredFields = ["firstName", "lastName", "addresses", "emails", "phones"] as const;
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
+  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapabilityReason =
+    "Interactive Cloudflare 'Confirm you're human' Turnstile challenge blocks automated search.";
+  readonly optOutCapability = "manual_captcha" as const;
+  readonly optOutCapabilityReason =
+    "That'sThem /optout requires completing Cloudflare Turnstile (or configuring TURNSTILE_SOLVER_URL).";
 
-  /**
-   * Search That'sThem before any removal request is considered.
-   *
-   * The public search page was checked on 2026-09-09 with dummy input
-   * (John Smith, Seattle WA), but the live automated request reached an error
-   * page before a result listing was rendered. We intentionally do not bypass
-   * anti-bot checks. Because no result DOM/fields were verified, this method
-   * returns no candidates rather than guessing selectors or fabricating a
-   * match. This makes runRemoval fail closed and prevents optOut() from being
-   * reached.
-   */
-  async search(page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
+  async search(_page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
     const firstName = minimalProfile.firstName?.trim();
     const lastName = minimalProfile.lastName?.trim();
     const address = minimalProfile.addresses?.[0];
-    if (!firstName || !lastName || !address?.city || !address.state) return [];
-
     const slug = (value: string) => value.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
-    const state = address.state.length === 2 ? address.state.toUpperCase() : slug(address.state);
-    const url = `${this.searchUrl}name/${slug(firstName)}-${slug(lastName)}/${slug(address.city)}-${state}`;
-    await page.goto(url, { waitUntil: "domcontentloaded" });
+    const state = address?.state
+      ? address.state.length === 2
+        ? address.state.toUpperCase()
+        : slug(address.state)
+      : undefined;
+    const url =
+      firstName && lastName && address?.city && state
+        ? `${this.searchUrl}name/${slug(firstName)}-${slug(lastName)}/${slug(address.city)}-${state}`
+        : this.searchUrl;
 
-    const turnstile = page.locator(".cf-turnstile, #cf-turnstile, [class*='cf-chl-widget'], iframe[src*='challenges.cloudflare.com']");
-    if (await turnstile.count()) return [];
-
-    // No result selectors are used until a non-challenged listing is
-    // independently re-verified on the live site. Fail closed meanwhile.
-    return [];
+    throw new SearchBlockedError(
+      "TURNSTILE_CHALLENGE",
+      "That'sThem search is gated by an interactive Cloudflare Turnstile challenge — search manually or configure TURNSTILE_SOLVER_URL.",
+      { transport: "none", targetUrl: url },
+    );
   }
 
   async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {

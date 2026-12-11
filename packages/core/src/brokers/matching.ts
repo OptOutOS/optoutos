@@ -21,6 +21,8 @@ export type MinimalSearchProfile = Partial<PiiProfile>;
 export interface SearchCandidate {
   /** Opaque per-broker identifier for this listing (URL, internal ID, etc). */
   candidateId: string;
+  /** Optional direct https:// URL to view this listing on the broker site for human verification. */
+  profileUrl?: string;
   /** Raw text fields as displayed by the broker, for local comparison only. */
   observedName?: string;
   observedCity?: string;
@@ -35,10 +37,19 @@ export interface SearchCandidate {
   extra?: Record<string, string>;
 }
 
+export interface MatchSignal {
+  field: string;
+  weight: number;
+  matched: boolean;
+  observed?: string;
+}
+
 export interface MatchScoreResult {
   candidate: SearchCandidate;
   score: number; // 0.0 - 1.0
   matchedFields: string[];
+  /** Per-field weighted breakdown for transparent human review in the UI. */
+  signals: MatchSignal[];
 }
 
 /**
@@ -58,6 +69,44 @@ function digitsOnly(s: string | undefined): string {
   return (s ?? "").replace(/\D/g, "");
 }
 
+function computeAgeFromDob(dob: string | undefined): number | undefined {
+  if (!dob) return undefined;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dob.trim());
+  if (!m) return undefined;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (!Number.isFinite(year) || year < 1900 || year > 2100) return undefined;
+  const now = new Date();
+  let age = now.getUTCFullYear() - year;
+  const monthDiff = now.getUTCMonth() + 1 - month;
+  if (monthDiff < 0 || (monthDiff === 0 && now.getUTCDate() < day)) {
+    age--;
+  }
+  return age >= 0 && age <= 130 ? age : undefined;
+}
+
+function matchesObservedAge(observedAgeRange: string | undefined, profileAge: number | undefined): boolean {
+  if (!observedAgeRange || profileAge === undefined) return false;
+  const trimmed = observedAgeRange.trim();
+  const rangeMatch = /^(\d{1,3})\s*-\s*(\d{1,3})$/.exec(trimmed);
+  if (rangeMatch) {
+    const low = Number(rangeMatch[1]);
+    const high = Number(rangeMatch[2]);
+    return profileAge >= low - 1 && profileAge <= high + 1;
+  }
+  const plusMatch = /^(\d{1,3})\+$/.exec(trimmed);
+  if (plusMatch) {
+    return profileAge >= Number(plusMatch[1]) - 1;
+  }
+  const singleMatch = /(\d{1,3})/.exec(trimmed);
+  if (singleMatch) {
+    const obs = Number(singleMatch[1]);
+    return Math.abs(obs - profileAge) <= 1;
+  }
+  return false;
+}
+
 /**
  * Score how well a broker's publicly-returned candidate record matches the
  * user's full local profile. Runs entirely locally — the full profile never
@@ -71,69 +120,116 @@ export function scoreCandidate(
   fullProfile: PiiProfile,
 ): MatchScoreResult {
   const matchedFields: string[] = [];
+  const signals: MatchSignal[] = [];
   let score = 0;
   let totalWeight = 0;
 
-  const weight = (available: boolean, w: number, matched: boolean) => {
+  const weight = (
+    field: string,
+    available: boolean,
+    w: number,
+    matched: boolean,
+    observed?: string,
+  ) => {
     if (!available) return;
     totalWeight += w;
-    if (matched) score += w;
+    signals.push({ field, weight: w, matched, ...(observed ? { observed } : {}) });
+    if (matched) {
+      score += w;
+      matchedFields.push(field);
+    }
   };
 
-  const fullName = normalize(`${fullProfile.firstName}${fullProfile.lastName}`);
+  // Name: require last name plus first name (or 3-char first-name prefix for nicknames like John/Johnathan)
   const candName = normalize(candidate.observedName);
-  weight(!!candidate.observedName, 0.3, !!fullName && candName.includes(normalize(fullProfile.lastName)));
-  if (!!candidate.observedName && candName.includes(normalize(fullProfile.lastName))) {
-    matchedFields.push("name");
+  const firstNorm = normalize(fullProfile.firstName);
+  const lastNorm = normalize(fullProfile.lastName);
+  const nameMatch =
+    !!firstNorm &&
+    !!lastNorm &&
+    candName.includes(lastNorm) &&
+    (candName.includes(firstNorm) || (firstNorm.length >= 3 && candName.includes(firstNorm.slice(0, 3))));
+  weight("name", !!candidate.observedName, 0.3, nameMatch, candidate.observedName);
+
+  // Age (only scored when BOTH broker shows an age and local profile includes dateOfBirth)
+  const profileAge = computeAgeFromDob(fullProfile.dateOfBirth);
+  weight(
+    "age",
+    !!candidate.observedAgeRange && profileAge !== undefined,
+    0.15,
+    matchesObservedAge(candidate.observedAgeRange, profileAge),
+    candidate.observedAgeRange,
+  );
+
+  // Addresses: compare against ALL stored addresses (current + prior), plus broker's priorAddresses/usedToLive text
+  const addresses = fullProfile.addresses ?? [];
+  const candCity = normalize(candidate.observedCity);
+  const candState = normalize(candidate.observedState);
+  const candZip = normalize(candidate.observedZip).slice(0, 5);
+  const candStreet = normalize(candidate.observedStreet);
+  const candPriorText = normalize(
+    [candidate.extra?.priorAddresses, candidate.extra?.usedToLive].filter(Boolean).join(" "),
+  );
+
+  const hasCity = addresses.some((a) => !!normalize(a.city));
+  if (candidate.observedCity && hasCity) {
+    const cityMatch = addresses.some((a) => {
+      const c = normalize(a.city);
+      return !!c && (candCity === c || (!!candPriorText && candPriorText.includes(c)));
+    });
+    weight("city", true, 0.2, cityMatch, candidate.observedCity);
   }
 
-  const address = fullProfile.addresses?.[0];
-  if (address) {
-    const cityMatch = normalize(candidate.observedCity) === normalize(address.city);
-    weight(!!candidate.observedCity, 0.2, cityMatch);
-    if (cityMatch) matchedFields.push("city");
-
-    const stateMatch = normalize(candidate.observedState) === normalize(address.state);
-    weight(!!candidate.observedState, 0.15, stateMatch);
-    if (stateMatch) matchedFields.push("state");
-
-    const zipMatch = normalize(candidate.observedZip) === normalize(address.zip);
-    weight(!!candidate.observedZip, 0.15, zipMatch);
-    if (zipMatch) matchedFields.push("zip");
-
-    const streetMatch =
-      !!candidate.observedStreet &&
-      normalize(candidate.observedStreet).startsWith(normalize(address.street).slice(0, 8));
-    weight(!!candidate.observedStreet, 0.2, streetMatch);
-    if (streetMatch) matchedFields.push("street");
+  const hasState = addresses.some((a) => !!normalize(a.state));
+  if (candidate.observedState && hasState) {
+    const stateMatch = addresses.some((a) => {
+      const s = normalize(a.state);
+      return !!s && candState === s;
+    });
+    weight("state", true, 0.15, stateMatch, candidate.observedState);
   }
 
-  if (candidate.observedPhone) {
+  const hasZip = addresses.some((a) => !!normalize(a.zip));
+  if (candidate.observedZip && hasZip) {
+    const zipMatch = addresses.some((a) => {
+      const z = normalize(a.zip).slice(0, 5);
+      return !!z && candZip === z;
+    });
+    weight("zip", true, 0.15, zipMatch, candidate.observedZip);
+  }
+
+  const hasStreet = addresses.some((a) => !!normalize(a.street));
+  if (candidate.observedStreet && hasStreet) {
+    const streetMatch = addresses.some((a) => {
+      const st = normalize(a.street);
+      return !!st && candStreet.startsWith(st.slice(0, 8));
+    });
+    weight("street", true, 0.2, streetMatch, candidate.observedStreet);
+  }
+
+  if (candidate.observedPhone && (fullProfile.phones ?? []).length > 0) {
     const phoneMatch = (fullProfile.phones ?? []).some(
       (p) => digitsOnly(p).slice(-10) === digitsOnly(candidate.observedPhone).slice(-10),
     );
-    weight(true, 0.25, phoneMatch);
-    if (phoneMatch) matchedFields.push("phone");
+    weight("phone", true, 0.25, phoneMatch, candidate.observedPhone);
   }
 
-  if (candidate.observedEmail) {
+  if (candidate.observedEmail && (fullProfile.emails ?? []).length > 0) {
     const emailMatch = (fullProfile.emails ?? []).some(
       (e) => normalize(e) === normalize(candidate.observedEmail),
     );
-    weight(true, 0.25, emailMatch);
-    if (emailMatch) matchedFields.push("email");
+    weight("email", true, 0.25, emailMatch, candidate.observedEmail);
   }
 
   if (candidate.observedRelatives?.length && (fullProfile.relatives ?? []).length > 0) {
     const relativeMatch = candidate.observedRelatives.some((r) =>
       (fullProfile.relatives ?? []).some((fr) => normalize(fr) === normalize(r)),
     );
-    weight(true, 0.1, relativeMatch);
-    if (relativeMatch) matchedFields.push("relatives");
+    weight("relatives", true, 0.1, relativeMatch, candidate.observedRelatives.slice(0, 3).join(", "));
   }
 
   const normalizedScore = totalWeight > 0 ? score / totalWeight : 0;
-  return { candidate, score: normalizedScore, matchedFields };
+  return { candidate, score: normalizedScore, matchedFields, signals };
 }
 
 /** Fields typically sufficient for an initial search — never the full profile. */

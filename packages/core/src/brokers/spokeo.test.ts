@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { parseSpokeoResults } from "./spokeo.js";
+import { parseSpokeoResults, buildSpokeoSearchUrl } from "./spokeo.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -64,5 +64,38 @@ describe("parseSpokeoResults", () => {
   it("does not throw on malformed/partial listitem markup", () => {
     const html = `<div id="name-search-results-list"><div role="listitem"><h3><a href="/x">Weird Name</a></h3></div></div>`;
     expect(() => parseSpokeoResults(html)).not.toThrow();
+  });
+
+  it("populates absolute profileUrl for every parsed candidate", () => {
+    const candidates = parseSpokeoResults(loadFixture());
+    expect(candidates[0].profileUrl).toMatch(/^https:\/\/www\.spokeo\.com\/John-Smith\//);
+  });
+});
+
+describe("buildSpokeoSearchUrl", () => {
+  it("targets state and city when present in minimalProfile", () => {
+    expect(
+      buildSpokeoSearchUrl({
+        firstName: "John",
+        lastName: "Smith",
+        addresses: [{ street: "123 Main", city: "Seattle", state: "WA", zip: "98101", country: "US" }],
+      }),
+    ).toBe("https://www.spokeo.com/John-Smith/Washington/Seattle");
+  });
+
+  it("targets state only when city is missing", () => {
+    expect(
+      buildSpokeoSearchUrl({
+        firstName: "Jane",
+        lastName: "Doe",
+        addresses: [{ street: "", city: "", state: "TX", zip: "", country: "US" }],
+      }),
+    ).toBe("https://www.spokeo.com/Jane-Doe/Texas");
+  });
+
+  it("falls back to nationwide name URL when no address is provided", () => {
+    expect(buildSpokeoSearchUrl({ firstName: "John", lastName: "Smith" })).toBe(
+      "https://www.spokeo.com/John-Smith",
+    );
   });
 });

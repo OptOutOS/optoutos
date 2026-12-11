@@ -37,6 +37,12 @@ export class RadarisAdapter implements BrokerAdapter {
   readonly searchUrl = "https://radaris.com/";
   readonly optOutUrl = "https://radaris.com/control-privacy";
   readonly requiredFields = ["firstName", "lastName", "addresses", "emails", "phones"] as const;
+  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapabilityReason =
+    "Protected by Cloudflare JS challenge; no automated search parser verified yet — search manually at radaris.com.";
+  readonly optOutCapability = "manual_email" as const;
+  readonly optOutCapabilityReason =
+    "Radaris requires selecting your profile at radaris.com/control-privacy and clicking an emailed confirmation code.";
 
   async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
     const timestamp = new Date().toISOString();

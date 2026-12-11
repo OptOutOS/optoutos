@@ -1,66 +1,180 @@
 import { Hono } from "hono";
 import { serve, type ServerType } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { access } from "node:fs/promises";
+import { chromium, type Page } from "playwright";
 import {
   resolveUnlockSource,
   InMemoryPassphraseSession,
   LocalEncryptedFileStore,
+  BitwardenSecretsPeopleStore,
   addPerson,
   editPerson,
+  deletePerson,
   listPeople,
+  listRelationships,
+  linkPeople,
+  unlinkPeople,
+  RELATIONSHIP_TYPES,
   listBrokerIds,
   getBrokerAdapter,
+  runBrokersForPerson,
+  readAllowPaywallBypassFromEnv,
+  JsonlRunLogger,
+  runLogPathFor,
+  isDue,
+  getRecheckIntervalDays,
+  type BrokerAdapter,
+  type BrokerRunResult,
   type PeopleStore,
   type PersonFieldsInput,
+  type RelationshipType,
 } from "@optoutos/core";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // dist/server.js -> ../public (public/ sits next to src/ at the package root).
 const PUBLIC_DIR = join(__dirname, "..", "public");
 
+const LOCALHOST_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
+
+export type RunMode = "search-only" | "execute";
+
+export interface RunJobRecord {
+  jobId: string;
+  personId: string;
+  mode: RunMode;
+  dryRun: boolean;
+  dueOnly: boolean;
+  brokerIds: string[];
+  status: "running" | "completed" | "failed";
+  startedAt: string;
+  completedAt: string | null;
+  totalBrokers: number;
+  completedBrokers: number;
+  currentBroker: { brokerId: string; brokerName: string } | null;
+  skippedBrokers: string[];
+  results: BrokerRunResult[];
+  error: string | null;
+}
+
+export interface WebServerOptions {
+  /** Override BWS store factory in tests; defaults to BitwardenSecretsPeopleStore. */
+  createBwsStore?: (secretId: string) => PeopleStore;
+  /**
+   * Override how a Playwright Page is created for a broker run (used in unit
+   * tests to avoid launching Chromium). Defaults to launching headless
+   * Chromium per run and closing it in a finally block.
+   */
+  withBrowserPage?: <T>(fn: (page: Page) => Promise<T>) => Promise<T>;
+  /** Override broker adapter lookup in tests; defaults to getBrokerAdapter. */
+  getAdapter?: (brokerId: string) => BrokerAdapter | undefined;
+}
+
+function isZodError(err: unknown): err is { issues: Array<{ path?: unknown[]; message?: string }> } {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "issues" in err &&
+    Array.isArray((err as { issues: unknown }).issues)
+  );
+}
+
+function formatZodError(err: { issues: Array<{ path?: unknown[]; message?: string }> }): string {
+  return err.issues
+    .map((issue) => {
+      const path = Array.isArray(issue.path) && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+      return `${path}${issue.message ?? "Invalid input"}`;
+    })
+    .join("; ");
+}
+
+async function defaultWithBrowserPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
+  const browser = await chromium.launch({
+    headless: true,
+    args: ["--disable-blink-features=AutomationControlled"],
+  });
+  try {
+    const context = await browser.newContext({
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      viewport: { width: 1366, height: 900 },
+      locale: "en-US",
+    });
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+    });
+    const page = await context.newPage();
+    return await fn(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function probeFlareSolverr(url: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  try {
+    const base = url.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
+    const res = await fetch(`${base}/health`, { signal: controller.signal });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * OptOutOS web GUI server.
  *
  * FRAMEWORK: Hono (+ @hono/node-server for the Node runtime, +
- * @hono/node-server/serve-static for static assets). Switched from an
- * initial Fastify pick after the user asked for a real comparison, which
- * hadn't been done before choosing Fastify — see docs/DESIGN.md decision
- * 12 for the full comparison table. Hono fits this project's existing
- * conventions better (zod-first schema validation throughout the
- * codebase, TypeScript-first route typing) and is more portable if a
- * future deployment shape changes (Node/Deno/Bun/Workers).
+ * @hono/node-server/serve-static for static assets). See docs/DESIGN.md
+ * decision 12 for the full comparison table.
  *
- * DEPENDENCY VERSIONS ARE SECURITY-PINNED, NOT ARBITRARY: `hono` >=4.12.25
- * fixes CVE-2026-54286 (Windows-specific path traversal via encoded
- * backslash %5C — directly relevant since this project runs on Windows);
- * `@hono/node-server` >=2.0.5 (or 1.19.15) fixes GHSA-92pp-h63x-v22m
- * (repeated-slash middleware bypass) and CVE-2026-29087 (auth bypass via
- * inconsistent URL decoding between routing and static resolution).
- * package.json pins ^4.13.7 / ^2.1.1 — versions well past both fixes,
- * verified via `npm view` against the registry at pin time (2026-09-10).
- * `npm audit` must report 0 vulnerabilities before this dependency is
- * trusted, same standard as every other dependency in this project.
+ * DEPENDENCY VERSIONS ARE SECURITY-PINNED, NOT ARBITRARY: `hono` >=4.13.16
+ * fixes CVE-2026-54286 and GHSA-5r4p-p66f-jhc7 (serveStatic double-decode);
+ * `@hono/node-server` >=2.1.6 fixes GHSA-92pp-h63x-v22m, CVE-2026-29087,
+ * GHSA-rmxm-3fg6-px4f, and GHSA-jpvv-r467-5p4w. package.json pins
+ * ^4.13.24 / ^2.1.11.
  *
- * SECURITY POSTURE (see docs/DESIGN.md "Web GUI" decision,
- * THREAT_MODEL.md): this server binds to 127.0.0.1 ONLY (never 0.0.0.0)
- * — see start() below — matching the CLI's local-first trust model. The
- * household store's decrypted contents and any in-memory passphrase must
- * never be reachable from the network. Tests use Hono's app.request()
- * (an in-process fetch, no real socket) so this suite never needs a live
- * port.
+ * SECURITY POSTURE (docs/DESIGN.md decision 12, THREAT_MODEL.md): binds to
+ * 127.0.0.1 ONLY (never 0.0.0.0). All /api/* responses send
+ * `Cache-Control: no-store`, and state-changing /api/* requests reject any
+ * non-localhost Origin header (403) to block cross-site browser CSRF.
  *
- * Unlock policy (user decision, 2026-09-10): BWS-backed unlock is
- * primary; an in-memory-only passphrase prompt is the fallback for users
- * without Bitwarden configured. See packages/core/src/web/unlock.ts for
- * the resolution logic and the passphrase session's memory-safety
- * properties (never logged, auto-expires on idle).
+ * RUN CONTROL (GitHub issue #15): search-only (dryRun: true) is the
+ * mandatory, undismissable default. Live execution requires BOTH
+ * `mode: "execute"` AND `confirmExecute: true`, and still flows exclusively
+ * through packages/core's runRemoval() privacy-minimization gate.
  */
-export function buildServer(): Hono {
+export function buildServer(options: WebServerOptions = {}): Hono {
   const app = new Hono();
   const passphraseSession = new InMemoryPassphraseSession();
+  let bwsUnlocked = false;
+  const runJobs = new Map<string, RunJobRecord>();
+  let activeRunId: string | null = null;
+
+  const createBwsStore =
+    options.createBwsStore ?? ((secretId: string) => new BitwardenSecretsPeopleStore(secretId));
+  const withBrowserPage = options.withBrowserPage ?? defaultWithBrowserPage;
+  const resolveAdapter = options.getAdapter ?? getBrokerAdapter;
+
+  // Localhost API hardening: never cache decrypted PII responses, and block
+  // cross-origin state-changing requests from arbitrary browser tabs.
+  app.use("/api/*", async (c, next) => {
+    const method = c.req.method.toUpperCase();
+    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+      const origin = c.req.header("origin");
+      if (origin && !LOCALHOST_ORIGIN_RE.test(origin)) {
+        return c.json({ error: "Cross-origin requests are not allowed." }, 403);
+      }
+    }
+    await next();
+    c.header("Cache-Control", "no-store");
+  });
 
   async function storeExists(): Promise<boolean> {
     const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
@@ -73,33 +187,95 @@ export function buildServer(): Hono {
     }
   }
 
+  function resolveHouseholdContext(): { store: PeopleStore; logPath: string } | null {
+    const source = resolveUnlockSource();
+    if (source.kind === "bws") {
+      if (!bwsUnlocked) return null;
+      return {
+        store: createBwsStore(source.secretId),
+        logPath: runLogPathFor({ kind: "bws", secretId: source.secretId }),
+      };
+    }
+    if (!passphraseSession.hasPassphrase()) return null;
+    const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+    if (!storePath) return null;
+    return {
+      store: new LocalEncryptedFileStore(storePath, passphraseSession.getPassphrase()),
+      logPath: runLogPathFor({ kind: "local-file", path: storePath }),
+    };
+  }
+
+  app.get("/api/system/status", async (c) => {
+    const flaresolverrUrl = process.env.FLARESOLVERR_URL?.trim();
+    const shouldProbe = c.req.query("probe") === "1";
+    const flaresolverrReachable =
+      shouldProbe && flaresolverrUrl ? await probeFlareSolverr(flaresolverrUrl) : null;
+
+    return c.json({
+      flaresolverrConfigured: Boolean(flaresolverrUrl),
+      flaresolverrReachable,
+      turnstileSolverConfigured: Boolean(process.env.TURNSTILE_SOLVER_URL?.trim()),
+      paywallBypassEnabled: readAllowPaywallBypassFromEnv(),
+      registeredBrokersCount: listBrokerIds().length,
+      activeRunId,
+    });
+  });
+
   app.get("/api/unlock/status", async (c) => {
     const source = resolveUnlockSource();
-    const locked = source.kind === "bws" ? true : !passphraseSession.hasPassphrase();
+    if (source.kind === "bws") {
+      return c.json({
+        source: source.kind,
+        locked: !bwsUnlocked,
+        storeConfigured: true,
+        storeExists: true,
+        storeLabel: `Bitwarden Secrets Manager (${source.secretId.slice(0, 8)}...)`,
+      });
+    }
+    const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
     return c.json({
       source: source.kind,
-      locked,
-      storeConfigured: !!process.env.OPTOUTOS_WEB_STORE_PATH,
+      locked: !passphraseSession.hasPassphrase(),
+      storeConfigured: Boolean(storePath),
       storeExists: await storeExists(),
+      storeLabel: storePath ?? null,
     });
   });
 
   app.post("/api/unlock", async (c) => {
     const source = resolveUnlockSource();
-    if (source.kind === "bws") {
-      // BWS mode never accepts a raw passphrase over HTTP — unlocking in
-      // that mode means BWS_ACCESS_TOKEN is already present in the
-      // server's own environment; there is nothing for the browser to
-      // submit. Reject explicitly rather than silently ignoring the body.
-      return c.json(
-        { error: "This server is configured for BWS-backed unlock; no passphrase is needed or accepted." },
-        409,
-      );
-    }
-
     const body = await c
       .req.json<{ passphrase?: string; confirmPassphrase?: string }>()
       .catch(() => ({}) as { passphrase?: string; confirmPassphrase?: string });
+
+    if (source.kind === "bws") {
+      // BWS mode never accepts a raw passphrase over HTTP; reject explicitly
+      // if a caller sends one rather than silently ignoring it.
+      if (body && "passphrase" in body && body.passphrase !== undefined) {
+        return c.json(
+          { error: "This server is configured for BWS-backed unlock; no passphrase is needed or accepted." },
+          409,
+        );
+      }
+
+      // Verify BWS access works before marking the session unlocked.
+      try {
+        await createBwsStore(source.secretId).load();
+      } catch (err) {
+        return c.json(
+          {
+            error: `Failed to unlock Bitwarden Secrets Manager store: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          },
+          502,
+        );
+      }
+
+      bwsUnlocked = true;
+      return c.json({ locked: false });
+    }
+
     const passphrase = body?.passphrase;
     if (!passphrase || typeof passphrase !== "string") {
       return c.json({ error: "Missing required field: passphrase" }, 400);
@@ -108,21 +284,13 @@ export function buildServer(): Hono {
     const alreadyExists = await storeExists();
 
     if (!alreadyExists) {
-      // FIRST-TIME SETUP: no encrypted file exists yet, so whatever
-      // passphrase is submitted here becomes the permanent one (there is
-      // no recovery path for a lost passphrase, by design of the
-      // encryption — see docs/THREAT_MODEL.md). Require confirmation so a
-      // typo doesn't silently lock the user out of data they haven't even
-      // written yet.
+      // FIRST-TIME SETUP: no recovery path exists for a lost passphrase by
+      // design, so require confirmation to catch typos before writing.
       if (body.confirmPassphrase !== passphrase) {
         return c.json({ error: "Passphrase and confirmation do not match." }, 400);
       }
     } else {
-      // RETURNING UNLOCK: a store file already exists. Verify the
-      // passphrase actually decrypts it BEFORE accepting the session as
-      // unlocked — AES-GCM's auth tag makes a wrong-passphrase load()
-      // throw (see packages/core/src/people/crypto.ts decryptJson), so
-      // this is a real cryptographic check, not a guess.
+      // RETURNING UNLOCK: verify AES-GCM decryption BEFORE unlocking.
       const storePath = process.env.OPTOUTOS_WEB_STORE_PATH!;
       try {
         await new LocalEncryptedFileStore(storePath, passphrase).load();
@@ -137,115 +305,397 @@ export function buildServer(): Hono {
 
   app.post("/api/lock", (c) => {
     passphraseSession.lock();
+    bwsUnlocked = false;
+    // Clear in-memory run job snapshots on lock so no match details linger in
+    // memory once the user locks the UI.
+    runJobs.clear();
     return c.json({ locked: true });
   });
 
-  /**
-   * Resolves the live PeopleStore for this request, or null if the
-   * session is locked. See the equivalent Fastify-era docstring (removed
-   * on the Hono rewrite) for the full rationale — unchanged behavior:
-   * BWS mode not yet wired for the web GUI (issue tracked separately from
-   * this framework swap); passphrase-prompt mode requires the in-memory
-   * session to be unlocked AND OPTOUTOS_WEB_STORE_PATH to be configured.
-   */
-  function resolveHouseholdStore(): PeopleStore | null {
-    const source = resolveUnlockSource();
-    if (source.kind === "passphrase-prompt") {
-      if (!passphraseSession.hasPassphrase()) return null;
-      const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
-      if (!storePath) return null;
-      return new LocalEncryptedFileStore(storePath, passphraseSession.getPassphrase());
-    }
-    return null;
-  }
-
   app.get("/api/people", async (c) => {
-    const store = resolveHouseholdStore();
-    if (!store) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
 
-    const people = await listPeople(store);
+    const people = await listPeople(ctx.store);
     return c.json(people);
   });
 
   app.get("/api/people/:id", async (c) => {
-    const store = resolveHouseholdStore();
-    if (!store) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
 
-    const people = await listPeople(store);
+    const people = await listPeople(ctx.store);
     const person = people.find((p) => p.id === c.req.param("id"));
     if (!person) return c.json({ error: "Person not found" }, 404);
     return c.json(person);
   });
 
   app.post("/api/people", async (c) => {
-    const store = resolveHouseholdStore();
-    if (!store) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
 
     const body = await c.req.json<PersonFieldsInput>().catch(() => ({}) as PersonFieldsInput);
-    const { firstName, lastName } = body;
+    const firstName = body.firstName?.trim();
+    const lastName = body.lastName?.trim();
     if (!firstName || !lastName) {
       return c.json({ error: "firstName and lastName are required" }, 400);
     }
 
-    const created = await addPerson(store, { ...body, firstName, lastName });
-    return c.json(created, 201);
+    try {
+      const created = await addPerson(ctx.store, { ...body, firstName, lastName });
+      return c.json(created, 201);
+    } catch (err) {
+      if (isZodError(err)) {
+        return c.json({ error: formatZodError(err) }, 400);
+      }
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
   });
 
   app.patch("/api/people/:id", async (c) => {
-    const store = resolveHouseholdStore();
-    if (!store) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
 
     const body = await c.req.json<PersonFieldsInput>().catch(() => ({}) as PersonFieldsInput);
     try {
-      const updated = await editPerson(store, c.req.param("id"), body);
+      const updated = await editPerson(ctx.store, c.req.param("id"), body);
       return c.json(updated);
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+      if (isZodError(err)) {
+        return c.json({ error: formatZodError(err) }, 400);
+      }
+      if (err instanceof Error && /not found/i.test(err.message)) {
+        return c.json({ error: err.message }, 404);
+      }
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  });
+
+  app.delete("/api/people/:id", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const id = c.req.param("id");
+    try {
+      await deletePerson(ctx.store, id);
+      return c.json({ deleted: true, id });
+    } catch (err) {
+      if (err instanceof Error && /not found/i.test(err.message)) {
+        return c.json({ error: err.message }, 404);
+      }
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  });
+
+  app.get("/api/relationships", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const relationships = await listRelationships(ctx.store);
+    return c.json(relationships);
+  });
+
+  app.post("/api/relationships", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const body = await c
+      .req.json<{ personA?: string; personB?: string; type?: string }>()
+      .catch(() => ({}) as { personA?: string; personB?: string; type?: string });
+    const { personA, personB, type } = body;
+
+    if (!personA || !personB || !type) {
+      return c.json({ error: "personA, personB, and type are required" }, 400);
+    }
+    if (personA === personB) {
+      return c.json({ error: "A person cannot be linked to themselves" }, 400);
+    }
+    if (!(RELATIONSHIP_TYPES as readonly string[]).includes(type)) {
+      return c.json(
+        { error: `Invalid relationship type. Must be one of: ${RELATIONSHIP_TYPES.join(", ")}` },
+        400,
+      );
+    }
+
+    try {
+      await linkPeople(ctx.store, personA, personB, type as RelationshipType);
+      return c.json({ personA, personB, type }, 201);
+    } catch (err) {
+      if (isZodError(err)) {
+        return c.json({ error: formatZodError(err) }, 400);
+      }
+      if (err instanceof Error && /not found/i.test(err.message)) {
+        return c.json({ error: err.message }, 404);
+      }
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  });
+
+  app.delete("/api/relationships", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const body = await c
+      .req.json<{ personA?: string; personB?: string; type?: string }>()
+      .catch(() => ({}) as { personA?: string; personB?: string; type?: string });
+    if (!body.personA || !body.personB) {
+      return c.json({ error: "personA and personB are required" }, 400);
+    }
+
+    try {
+      await unlinkPeople(ctx.store, body.personA, body.personB, body.type as RelationshipType | undefined);
+      return c.json({ deleted: true });
+    } catch (err) {
+      if (err instanceof Error && /not found/i.test(err.message)) {
+        return c.json({ error: err.message }, 404);
+      }
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
     }
   });
 
   app.get("/api/people/:id/dashboard", async (c) => {
-    const store = resolveHouseholdStore();
-    if (!store) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
 
-    const people = await listPeople(store);
+    const people = await listPeople(ctx.store);
     const person = people.find((p) => p.id === c.req.param("id"));
     if (!person) return c.json({ error: "Person not found" }, 404);
 
-    // Read-only: this is broker STATUS only, no live search/removal call
-    // happens here (see docs/ROADMAP.md issue #15 for run control). One
-    // row per REGISTERED broker (not just brokers this person has ever
-    // been checked against), so a never-checked broker shows up
-    // explicitly rather than being silently absent from the list.
+    // Read-only broker status + metadata for every registered broker.
+    const now = new Date();
     const rows = listBrokerIds().map((brokerId) => {
-      const adapter = getBrokerAdapter(brokerId);
+      const adapter = resolveAdapter(brokerId);
       const history = person.brokerRunHistory[brokerId];
       return {
         brokerId,
         brokerName: adapter?.brokerName ?? brokerId,
+        method: adapter?.method ?? "form",
+        searchUrl: adapter?.searchUrl ?? null,
+        optOutUrl: adapter?.optOutUrl ?? null,
+        supportsSearch: typeof adapter?.search === "function",
+        searchCapability:
+          adapter?.searchCapability ??
+          (typeof adapter?.search === "function" ? "working" : "blocked_manual"),
+        searchCapabilityReason:
+          adapter?.searchCapabilityReason ??
+          (typeof adapter?.search === "function"
+            ? "Public search supported."
+            : "No automated public search available; verify manually."),
+        optOutCapability: adapter?.optOutCapability ?? "manual_captcha",
+        optOutCapabilityReason:
+          adapter?.optOutCapabilityReason ??
+          "Check the broker opt-out page for CAPTCHA, email, or login verification.",
+        requiredFields: adapter?.requiredFields ?? [],
+        searchFields: adapter?.searchFields ?? [],
         lastRunAt: history?.lastRunAt ?? null,
         lastStatus: history?.lastStatus ?? null,
+        isDue: isDue(person, brokerId, now),
+        recheckIntervalDays: getRecheckIntervalDays(brokerId),
       };
     });
     return c.json(rows);
   });
 
-  // Static asset serving (the frontend) LAST — Hono matches routes in
-  // registration order for wildcard patterns, so the explicit /api/*
-  // routes above must be registered first or a broad static wildcard
-  // could shadow them.
+  app.get("/api/people/:id/logs", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const personId = c.req.param("id");
+    const people = await listPeople(ctx.store);
+    if (!people.some((p) => p.id === personId)) {
+      return c.json({ error: "Person not found" }, 404);
+    }
+
+    const logger = new JsonlRunLogger(ctx.logPath);
+    const entries = (await logger.readAll())
+      .filter((entry) => entry.personId === personId)
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    return c.json(entries);
+  });
+
+  app.get("/api/people/:id/runs", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const personId = c.req.param("id");
+    const jobs = Array.from(runJobs.values())
+      .filter((job) => job.personId === personId)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    return c.json(jobs);
+  });
+
+  app.get("/api/runs/:jobId", (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const job = runJobs.get(c.req.param("jobId"));
+    if (!job) return c.json({ error: "Run job not found" }, 404);
+    return c.json(job);
+  });
+
+  /**
+   * Issue #15 — Run control endpoint.
+   *
+   * Search-only (dryRun: true) is the mandatory, undismissable default.
+   * Passing mode:"execute" without confirmExecute:true is explicitly rejected
+   * with 400 so accidental live opt-out triggers cannot happen from the UI.
+   */
+  app.post("/api/people/:id/runs", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const personId = c.req.param("id");
+    const body = await c
+      .req.json<{
+        brokerIds?: string[];
+        dueOnly?: boolean;
+        mode?: string;
+        confirmExecute?: boolean;
+        candidateId?: string;
+      }>()
+      .catch(
+        () =>
+          ({}) as {
+            brokerIds?: string[];
+            dueOnly?: boolean;
+            mode?: string;
+            confirmExecute?: boolean;
+            candidateId?: string;
+          },
+      );
+
+    const mode = body.mode ?? "search-only";
+    if (mode !== "search-only" && mode !== "execute") {
+      return c.json({ error: 'Invalid mode. Must be "search-only" or "execute".' }, 400);
+    }
+    if (mode === "execute" && body.confirmExecute !== true) {
+      return c.json(
+        {
+          error:
+            "Live execution requires explicit confirmExecute: true. Search-only (dry run) is the mandatory default.",
+        },
+        400,
+      );
+    }
+
+    const requestedIds =
+      Array.isArray(body.brokerIds) && body.brokerIds.length > 0 ? body.brokerIds : listBrokerIds();
+    const candidateId = typeof body.candidateId === "string" && body.candidateId.trim()
+      ? body.candidateId.trim()
+      : undefined;
+    if (candidateId && requestedIds.length !== 1) {
+      return c.json(
+        { error: "candidateId can only be used when targeting a single brokerId." },
+        400,
+      );
+    }
+    const adapters: BrokerAdapter[] = [];
+    for (const brokerId of requestedIds) {
+      const adapter = resolveAdapter(brokerId);
+      if (!adapter) {
+        return c.json({ error: `Unknown broker id: ${brokerId}` }, 400);
+      }
+      adapters.push(adapter);
+    }
+
+    const people = await listPeople(ctx.store);
+    if (!people.some((p) => p.id === personId)) {
+      return c.json({ error: "Person not found" }, 404);
+    }
+
+    if (activeRunId !== null) {
+      return c.json(
+        {
+          error: "A run is already in progress. Wait for it to finish before starting another.",
+          activeRunId,
+        },
+        409,
+      );
+    }
+
+    const dryRun = mode !== "execute";
+    const dueOnly = body.dueOnly === true;
+    const jobId = randomUUID();
+    const job: RunJobRecord = {
+      jobId,
+      personId,
+      mode,
+      dryRun,
+      dueOnly,
+      brokerIds: requestedIds,
+      status: "running",
+      startedAt: new Date().toISOString(),
+      completedAt: null,
+      totalBrokers: adapters.length,
+      completedBrokers: 0,
+      currentBroker: null,
+      skippedBrokers: [],
+      results: [],
+      error: null,
+    };
+
+    runJobs.set(jobId, job);
+    activeRunId = jobId;
+
+    const logger = new JsonlRunLogger(ctx.logPath);
+    const allowPaywallBypass = readAllowPaywallBypassFromEnv();
+
+    // Launch asynchronously so long browser searches return immediately with
+    // 202 and the WebUI can poll GET /api/runs/:jobId for live progress.
+    void (async () => {
+      try {
+        await withBrowserPage(async (page) => {
+          await runBrokersForPerson({
+            store: ctx.store,
+            personId,
+            adapters,
+            page,
+            dryRun,
+            dueOnly,
+            allowPaywallBypass,
+            candidateId,
+            logger,
+            onProgress: (ev) => {
+              if (ev.phase === "starting") {
+                job.currentBroker = { brokerId: ev.brokerId, brokerName: ev.brokerName };
+              } else if (ev.phase === "skipped") {
+                job.skippedBrokers.push(ev.brokerId);
+                job.completedBrokers++;
+              } else if (ev.phase === "completed") {
+                if (ev.result) job.results.push(ev.result);
+                job.completedBrokers++;
+              }
+            },
+          });
+        });
+        job.status = "completed";
+      } catch (err) {
+        job.status = "failed";
+        job.error = err instanceof Error ? err.message : String(err);
+      } finally {
+        job.currentBroker = null;
+        job.completedAt = new Date().toISOString();
+        if (activeRunId === jobId) {
+          activeRunId = null;
+        }
+      }
+    })();
+
+    return c.json(job, 202);
+  });
+
+  // Static asset serving (the frontend) LAST — explicit /api/* routes must
+  // match first so the static wildcard never shadows API endpoints.
   app.use("/*", serveStatic({ root: PUBLIC_DIR }));
 
   return app;
 }
 
 /**
- * Starts the server bound to 127.0.0.1 only. Not called from tests
- * (which use Hono's app.request(), an in-process fetch that never opens a
- * real socket) — only from the actual CLI entry point (added in a later
- * slice) or a manual `npm start`.
+ * Starts the server bound to 127.0.0.1 only. Not called from tests (which
+ * use Hono's app.request()). Invoked from apps/web/src/cli.ts.
  */
-export function start(port = 4173): ServerType {
-  const app = buildServer();
+export function start(port = 4173, options?: WebServerOptions): ServerType {
+  const app = buildServer(options);
   return serve({ fetch: app.fetch, port, hostname: "127.0.0.1" });
 }

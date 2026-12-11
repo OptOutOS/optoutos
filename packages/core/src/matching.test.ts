@@ -133,6 +133,62 @@ describe("scoreCandidate", () => {
     // we don't have on file is not evidence AGAINST a match.
     expect(withRelatives.score).toBeCloseTo(withoutRelatives.score, 5);
   });
+
+  it("returns structured per-field signals explaining why the score was computed", () => {
+    const candidate: SearchCandidate = {
+      candidateId: "c-sig",
+      observedName: "John Smith",
+      observedCity: "Seattle",
+      observedState: "OR",
+    };
+
+    const result = scoreCandidate(candidate, fullProfile);
+    expect(result.signals.length).toBeGreaterThanOrEqual(3);
+    expect(result.signals.find((s) => s.field === "name")?.matched).toBe(true);
+    expect(result.signals.find((s) => s.field === "city")?.matched).toBe(true);
+    expect(result.signals.find((s) => s.field === "state")?.matched).toBe(false);
+  });
+
+  it("matches against prior/secondary addresses in fullProfile.addresses, not only addresses[0]", () => {
+    const multiAddrProfile: PiiProfile = {
+      ...fullProfile,
+      addresses: [
+        { street: "123 Main St", city: "Seattle", state: "WA", zip: "98101", country: "US" },
+        { street: "456 Oak Ave", city: "Austin", state: "TX", zip: "78701", country: "US" },
+      ],
+    };
+    const candidate: SearchCandidate = {
+      candidateId: "c-prior",
+      observedName: "John Smith",
+      observedCity: "Austin",
+      observedState: "TX",
+      observedZip: "78701",
+    };
+
+    const result = scoreCandidate(candidate, multiAddrProfile);
+    expect(result.score).toBeCloseTo(1.0, 2);
+    expect(result.matchedFields).toEqual(expect.arrayContaining(["name", "city", "state", "zip"]));
+  });
+
+  it("scores observedAgeRange against fullProfile.dateOfBirth when both are present", () => {
+    const nowYear = new Date().getUTCFullYear();
+    const dobYear = nowYear - 40;
+    const dobProfile: PiiProfile = {
+      ...fullProfile,
+      dateOfBirth: `${dobYear}-01-15`,
+    };
+    const matchingAge = scoreCandidate(
+      { candidateId: "c-age-ok", observedName: "John Smith", observedCity: "Seattle", observedState: "WA", observedAgeRange: "40" },
+      dobProfile,
+    );
+    const wrongAge = scoreCandidate(
+      { candidateId: "c-age-bad", observedName: "John Smith", observedCity: "Seattle", observedState: "WA", observedAgeRange: "75" },
+      dobProfile,
+    );
+    expect(matchingAge.matchedFields).toContain("age");
+    expect(wrongAge.matchedFields).not.toContain("age");
+    expect(matchingAge.score).toBeGreaterThan(wrongAge.score);
+  });
 });
 
 describe("pickPiiFields", () => {

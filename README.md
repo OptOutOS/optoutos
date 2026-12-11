@@ -64,12 +64,33 @@ See `packages/core/src/brokers/` for the per-broker config/adapter status.
    third-party paid CAPTCHA-solving API is ever used. Email is the last-resort
    removal method, not the primary anti-bot workaround.
 
+## Quick start (Web UI)
+
+```bash
+npm install
+npm run build
+npm run web
+```
+
+Then open **http://127.0.0.1:4173** in your browser (binds to `127.0.0.1` only).
+- **Local encrypted file (default):** uses `~/.optoutos/household.enc.json` (override with `--store <path>` or `OPTOUTOS_WEB_STORE_PATH`). First launch prompts to create and confirm a passphrase.
+- **Bitwarden Secrets Manager:** set `BWS_ACCESS_TOKEN` and `OPTOUTOS_BWS_SECRET_ID` before launching, then click **Unlock with Bitwarden**.
+- **Optional local solvers:** set `FLARESOLVERR_URL` (e.g., `http://127.0.0.1:8191`) to unlock Cloudflare-challenged search on Advanced Background Checks (Spokeo, Intelius, and US Phone Book search directly via headless Chromium without FlareSolverr), and `TURNSTILE_SOLVER_URL` for local Turnstile solving.
+- **Run safety:** the Web UI defaults to **Search only (Dry run)** on every screen load and resets after every run; live removal requires switching to Execute (or approving a specific verified record in the Review modal) and checking the explicit confirmation box.
+
 ## Status
 
-🚧 Working spike / pre-alpha with a hardened core — not yet an MVP. 3/12
-brokers have real, live-verified search; a local web GUI (unlock,
-household management, broker-status dashboard) is built; zero real
-removal submissions have completed end to end yet. See
+🚧 Working spike / pre-alpha with a hardened core — not yet an MVP. 3/11
+registered brokers support live direct search (Spokeo, Intelius, and US
+Phone Book), 1 requires local FlareSolverr (Advanced Background Checks),
+and 7 are manual-only (honestly reporting `requires_manual_verification`
+with 0 PII sent). A functional local Web UI (BWS and passphrase unlock,
+full household and relationship CRUD, per-person broker dashboard, issue
+#15 run control with mandatory search-only default, live progress,
+Review & Request Transparency modal showing candidate match signals and
+exact sent/withheld fields, targeted per-record takedown, and non-PII
+audit log viewer) is built; zero real removal submissions have completed
+end to end yet. See
 [docs/ROADMAP.md](docs/ROADMAP.md) for the honest current state and
 priorities, and the [wiki's Project Status & MVP page](https://github.com/OptOutOS/optoutos/wiki/Project-Status-and-MVP)
 for a human-readable summary.

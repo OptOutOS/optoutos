@@ -1,6 +1,25 @@
 import { appendFile, readFile, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import type { RemovalResult } from "../brokers/types.js";
+
+export type RunLogStoreLocation =
+  | { kind: "local-file"; path: string }
+  | { kind: "bws"; secretId: string };
+
+/**
+ * Resolves the per-household non-PII JSONL audit log path for either a
+ * local encrypted file store (sibling `<path>.runs.jsonl`) or a BWS-backed
+ * store (`~/.optoutos/<sanitizedSecretId>.runs.jsonl`). Shared by both
+ * apps/cli and apps/web so one household always writes to one log file.
+ */
+export function runLogPathFor(store: RunLogStoreLocation): string {
+  if (store.kind === "local-file") {
+    return `${store.path}.runs.jsonl`;
+  }
+  const safeId = store.secretId.replace(/[^a-zA-Z0-9-]/g, "_");
+  return join(homedir(), ".optoutos", `${safeId}.runs.jsonl`);
+}
 
 /**
  * A single logged run outcome — status, evidence, timing, and non-PII

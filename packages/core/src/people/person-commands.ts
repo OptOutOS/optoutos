@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import type { PiiProfile } from "../pii.js";
 import type { PeopleStore } from "./store.js";
-import type { PersonRecord, RelationshipType } from "./types.js";
+import type { Household, PersonRecord, RelationshipEdge, RelationshipType } from "./types.js";
 
 /**
  * Fields accepted for creating/editing a PersonRecord — shared by both the
@@ -11,11 +12,18 @@ import type { PersonRecord, RelationshipType } from "./types.js";
 export interface PersonFieldsInput {
   firstName?: string;
   lastName?: string;
+  middleName?: string | null;
   emails?: string[];
   phones?: string[];
   addresses?: { street: string; city: string; state: string; zip: string }[];
-  dateOfBirth?: string;
-  notes?: string;
+  dateOfBirth?: string | null;
+  notes?: string | null;
+}
+
+function normalizeOptionalString(value: string | null | undefined): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 export async function addPerson(
@@ -28,11 +36,12 @@ export async function addPerson(
     id: randomUUID(),
     firstName: fields.firstName,
     lastName: fields.lastName,
+    middleName: normalizeOptionalString(fields.middleName),
     emails: fields.emails ?? [],
     phones: fields.phones ?? [],
     addresses: fields.addresses?.map((a) => ({ ...a, country: "US" })) ?? [],
-    dateOfBirth: fields.dateOfBirth,
-    notes: fields.notes,
+    dateOfBirth: normalizeOptionalString(fields.dateOfBirth),
+    notes: normalizeOptionalString(fields.notes),
     brokerRunHistory: {},
   };
 
@@ -55,13 +64,18 @@ export async function editPerson(
     ...existing,
     ...(fields.firstName !== undefined && { firstName: fields.firstName }),
     ...(fields.lastName !== undefined && { lastName: fields.lastName }),
+    ...(fields.middleName !== undefined && {
+      middleName: normalizeOptionalString(fields.middleName),
+    }),
     ...(fields.emails !== undefined && { emails: fields.emails }),
     ...(fields.phones !== undefined && { phones: fields.phones }),
     ...(fields.addresses !== undefined && {
       addresses: fields.addresses.map((a) => ({ ...a, country: "US" })),
     }),
-    ...(fields.dateOfBirth !== undefined && { dateOfBirth: fields.dateOfBirth }),
-    ...(fields.notes !== undefined && { notes: fields.notes }),
+    ...(fields.dateOfBirth !== undefined && {
+      dateOfBirth: normalizeOptionalString(fields.dateOfBirth),
+    }),
+    ...(fields.notes !== undefined && { notes: normalizeOptionalString(fields.notes) }),
   };
 
   const people = household.people.map((p) => (p.id === id ? updated : p));
@@ -69,9 +83,32 @@ export async function editPerson(
   return updated;
 }
 
+/**
+ * Deletes a person and any relationship edges referencing them so the
+ * saved Household always satisfies HouseholdSchema's referential integrity.
+ */
+export async function deletePerson(store: PeopleStore, id: string): Promise<void> {
+  const household = await store.load();
+  const exists = household.people.some((p) => p.id === id);
+  if (!exists) {
+    throw new Error(`Person not found: ${id}`);
+  }
+
+  const people = household.people.filter((p) => p.id !== id);
+  const relationships = household.relationships.filter(
+    (edge) => edge.personA !== id && edge.personB !== id,
+  );
+  await store.save({ ...household, people, relationships });
+}
+
 export async function listPeople(store: PeopleStore): Promise<PersonRecord[]> {
   const household = await store.load();
   return household.people;
+}
+
+export async function listRelationships(store: PeopleStore): Promise<RelationshipEdge[]> {
+  const household = await store.load();
+  return household.relationships;
 }
 
 export async function linkPeople(
@@ -90,4 +127,59 @@ export async function linkPeople(
     ...household,
     relationships: [...household.relationships, { personA, personB, type }],
   });
+}
+
+export async function unlinkPeople(
+  store: PeopleStore,
+  personA: string,
+  personB: string,
+  type?: RelationshipType,
+): Promise<void> {
+  const household = await store.load();
+  const matches = (edge: RelationshipEdge) => {
+    const samePair =
+      (edge.personA === personA && edge.personB === personB) ||
+      (edge.personA === personB && edge.personB === personA);
+    if (!samePair) return false;
+    return type === undefined || edge.type === type;
+  };
+
+  const remaining = household.relationships.filter((edge) => !matches(edge));
+  if (remaining.length === household.relationships.length) {
+    throw new Error(`Relationship not found between ${personA} and ${personB}`);
+  }
+
+  await store.save({ ...household, relationships: remaining });
+}
+
+/**
+ * Converts a stored PersonRecord into the PiiProfile shape consumed by
+ * runRemoval() and scoreCandidate(). When `household` is provided, directly
+ * linked household members (never unrelated housemates) are projected into
+ * `relatives` so local candidate scoring uses relationship data without
+ * sending it to any broker.
+ */
+export function personToPiiProfile(person: PersonRecord, household?: Household): PiiProfile {
+  let relatives: string[] = [];
+  if (household) {
+    const linkedIds = new Set<string>();
+    for (const edge of household.relationships) {
+      if (edge.personA === person.id) linkedIds.add(edge.personB);
+      if (edge.personB === person.id) linkedIds.add(edge.personA);
+    }
+    relatives = household.people
+      .filter((p) => linkedIds.has(p.id))
+      .map((p) => `${p.firstName} ${p.lastName}`);
+  }
+
+  return {
+    firstName: person.firstName,
+    lastName: person.lastName,
+    middleName: person.middleName,
+    dateOfBirth: person.dateOfBirth,
+    emails: person.emails,
+    phones: person.phones,
+    addresses: person.addresses,
+    relatives,
+  };
 }

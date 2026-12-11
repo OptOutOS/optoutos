@@ -1,8 +1,71 @@
 import type { Page } from "playwright";
 import type { PiiField, PiiProfile } from "../pii.js";
-import type { SearchCandidate } from "./matching.js";
+import type { MatchScoreResult, SearchCandidate } from "./matching.js";
 
 export type RemovalMethod = "api" | "form" | "email";
+
+export type SearchCapability = "working" | "requires_flaresolverr" | "blocked_manual";
+
+export type OptOutCapability =
+  | "automated"
+  | "manual_captcha"
+  | "manual_email"
+  | "manual_account"
+  | "unavailable";
+
+export interface OptOutPreview {
+  optOutUrl: string;
+  requiredFields: PiiField[];
+  /** Human-readable values that optOut() would transmit (in-memory localhost UI only; NEVER logged to disk). */
+  valuesWouldSend: Record<string, string>;
+  capability: OptOutCapability;
+  reason: string;
+}
+
+export interface OutboundRequestDisclosure {
+  phase: "search" | "opt_out";
+  transport: "playwright" | "flaresolverr" | "http_fetch" | "none";
+  targetUrl: string;
+  fieldsSent: PiiField[];
+  /** Exact values sent to the broker (in-memory localhost session only; NEVER persisted to audit logs). */
+  valuesSent: Record<string, string>;
+  /** Local profile fields that were kept on-device and NOT sent to the broker. */
+  fieldsWithheld: PiiField[];
+  optOutPreview: OptOutPreview;
+}
+
+export interface SearchRequestDescription {
+  targetUrl: string;
+  transport: OutboundRequestDisclosure["transport"];
+  valuesSent?: Record<string, string>;
+  fieldsSent?: PiiField[];
+}
+
+/**
+ * Thrown by an adapter's search() when a search could NOT actually execute
+ * (e.g., FlareSolverr not configured, Cloudflare/Turnstile block, paywall
+ * teaser, or login gate). runRemoval() catches this and surfaces
+ * "requires_manual_verification" instead of falsely reporting "no_match_found".
+ */
+export class SearchBlockedError extends Error {
+  readonly code: string;
+  readonly reason: string;
+  readonly transport?: OutboundRequestDisclosure["transport"];
+  readonly targetUrl?: string;
+
+  constructor(
+    code: string,
+    reason: string,
+    options: { transport?: OutboundRequestDisclosure["transport"]; targetUrl?: string } = {},
+  ) {
+    super(reason);
+    this.name = "SearchBlockedError";
+    this.code = code;
+    this.reason = reason;
+    this.transport = options.transport;
+    this.targetUrl = options.targetUrl;
+  }
+}
 
 /**
  * Method preference order for a given broker, evaluated top to bottom.
@@ -35,6 +98,16 @@ export interface RemovalResult {
   /** Non-PII evidence only: confirmation IDs, HTTP status, screenshot path (redacted). */
   evidence: Record<string, string | number | boolean>;
   error?: string;
+  /**
+   * In-memory only (NEVER persisted by JsonlRunLogger): all scored candidates
+   * returned by this broker so the user can inspect and verify records.
+   */
+  scoredCandidates?: MatchScoreResult[];
+  /**
+   * In-memory only (NEVER persisted by JsonlRunLogger): exact disclosure of
+   * what fields/values were sent in the search request and what opt-out would send.
+   */
+  requestDisclosure?: OutboundRequestDisclosure;
 }
 
 /**
@@ -62,6 +135,16 @@ export interface BrokerAdapter {
   readonly method: RemovalMethod;
   readonly searchUrl: string;
   readonly optOutUrl: string;
+  /** Honest live search capability classification shown in CLI/Web UI. */
+  readonly searchCapability?: SearchCapability;
+  /** Human-readable explanation of current search status or blocker. */
+  readonly searchCapabilityReason?: string;
+  /** Honest opt-out automation capability classification. */
+  readonly optOutCapability?: OptOutCapability;
+  /** Human-readable explanation of opt-out flow / manual steps required. */
+  readonly optOutCapabilityReason?: string;
+  /** Optional helper returning the exact search URL/transport/values sent for request transparency. */
+  describeSearchRequest?(minimalProfile: Partial<PiiProfile>): SearchRequestDescription;
   /** Full field set required to actually submit a removal request. */
   readonly requiredFields: readonly PiiField[];
   /**

@@ -1,6 +1,6 @@
 import type { Page } from "playwright";
 import type { PiiProfile } from "../pii.js";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import { SearchBlockedError, type BrokerAdapter, type RemovalResult } from "./types.js";
 import type { SearchCandidate } from "./matching.js";
 
 /**
@@ -31,11 +31,19 @@ export class InfoTracerAdapter implements BrokerAdapter {
   readonly optOutUrl = "https://infotracer.com/optout";
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
   readonly requiredFields = [] as const;
+  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapabilityReason =
+    "Homepage name search redirects into a BeenVerified affiliate paywall (verified live 2026-12-11); no free public listing results.";
+  readonly optOutCapability = "manual_captcha" as const;
+  readonly optOutCapabilityReason =
+    "InfoTracer protects /optout with an interactive 'Are you human?' verification gate.";
 
   async search(_page: Page, _minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
-    // HTTP 200 exposes the form, but the live dummy submission returned 400
-    // before any result listing; fail closed rather than inventing a record.
-    return [];
+    throw new SearchBlockedError(
+      "PAYWALL_REDIRECT",
+      "InfoTracer public name search is a BeenVerified affiliate paywall funnel — did not send PII; use Opt-Out ↗ manually.",
+      { transport: "none", targetUrl: this.searchUrl },
+    );
   }
 
   async optOut(page: Page, _profile: Partial<PiiProfile>): Promise<RemovalResult> {

@@ -1,12 +1,98 @@
 import type { Page } from "playwright";
-import type { PiiProfile } from "../pii.js";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import { pickPiiFields, type PiiField, type PiiProfile } from "../pii.js";
 import {
+  SearchBlockedError,
+  type BrokerAdapter,
+  type OutboundRequestDisclosure,
+  type RemovalResult,
+} from "./types.js";
+import {
+  DEFAULT_SEARCH_FIELDS,
   MATCH_CONFIDENCE_THRESHOLD,
   scoreCandidate,
   type SearchCandidate,
   type MatchScoreResult,
 } from "./matching.js";
+
+const ALL_PII_FIELDS: readonly PiiField[] = [
+  "firstName",
+  "middleName",
+  "lastName",
+  "dateOfBirth",
+  "emails",
+  "phones",
+  "addresses",
+  "relatives",
+];
+
+function isFieldPopulated(profile: Partial<PiiProfile>, field: PiiField): boolean {
+  const val = profile[field];
+  if (Array.isArray(val)) return val.length > 0;
+  return typeof val === "string" ? val.trim().length > 0 : Boolean(val);
+}
+
+function formatPiiFieldValue(profile: Partial<PiiProfile>, field: PiiField): string | undefined {
+  if (!isFieldPopulated(profile, field)) return undefined;
+  if (field === "addresses") {
+    const addrs = profile.addresses ?? [];
+    return addrs
+      .map((a) => [a.street, a.city, a.state, a.zip].filter(Boolean).join(", "))
+      .filter(Boolean)
+      .join(" | ");
+  }
+  const val = profile[field];
+  if (Array.isArray(val)) return val.join(", ");
+  return typeof val === "string" ? val : undefined;
+}
+
+function buildValuesMap(profile: Partial<PiiProfile>, fields: readonly PiiField[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const field of fields) {
+    const formatted = formatPiiFieldValue(profile, field);
+    if (formatted) out[field] = formatted;
+  }
+  return out;
+}
+
+function buildRequestDisclosure(
+  adapter: BrokerAdapter,
+  fullProfile: PiiProfile,
+  minimalProfile: Partial<PiiProfile>,
+  searchFields: readonly PiiField[],
+  phase: "search" | "opt_out",
+  overrides: { targetUrl?: string; transport?: OutboundRequestDisclosure["transport"] } = {},
+): OutboundRequestDisclosure {
+  const described = adapter.describeSearchRequest?.(minimalProfile);
+  const fieldsSent = (described?.fieldsSent ?? searchFields).filter((f) =>
+    isFieldPopulated(minimalProfile, f),
+  );
+  const valuesSent = described?.valuesSent ?? buildValuesMap(minimalProfile, fieldsSent);
+  const sentSet = new Set<PiiField>(fieldsSent);
+  const fieldsWithheld = ALL_PII_FIELDS.filter(
+    (f) => isFieldPopulated(fullProfile, f) && !sentSet.has(f),
+  );
+
+  const removalProfile = pickPiiFields(fullProfile, adapter.requiredFields);
+  const valuesWouldSend = buildValuesMap(removalProfile, adapter.requiredFields);
+
+  return {
+    phase,
+    transport: overrides.transport ?? described?.transport ?? "playwright",
+    targetUrl: overrides.targetUrl ?? described?.targetUrl ?? adapter.searchUrl,
+    fieldsSent,
+    valuesSent,
+    fieldsWithheld,
+    optOutPreview: {
+      optOutUrl: adapter.optOutUrl,
+      requiredFields: [...adapter.requiredFields],
+      valuesWouldSend,
+      capability: adapter.optOutCapability ?? "manual_captcha",
+      reason:
+        adapter.optOutCapabilityReason ??
+        "Verify the exact listing first; check broker opt-out page for CAPTCHA or email confirmation.",
+    },
+  };
+}
 
 /**
  * Reads the global paywall-bypass setting from the environment.
@@ -80,6 +166,15 @@ export interface RunRemovalOptions {
    * no real free bypass technique was found.
    */
   allowPaywallBypass?: boolean;
+
+  /**
+   * Optional explicit candidateId selected by the user after reviewing search
+   * results. When dryRun:false and candidateId is supplied, runRemoval()
+   * targets that specific candidate (still requiring it to exist in the search
+   * results and clear MATCH_CONFIDENCE_THRESHOLD) instead of blindly picking
+   * the top-scored result.
+   */
+  candidateId?: string;
 }
 
 export async function runRemoval(
@@ -88,36 +183,63 @@ export async function runRemoval(
   fullProfile: PiiProfile,
   options: RunRemovalOptions = {},
 ): Promise<RemovalResult & { matchDetails?: MatchScoreResult }> {
-  const { dryRun = false, allowPaywallBypass = false } = options;
+  const { dryRun = false, allowPaywallBypass = false, candidateId } = options;
   const timestamp = new Date().toISOString();
 
   if (!adapter.search) {
+    const requestDisclosure = buildRequestDisclosure(adapter, fullProfile, {}, [], "search", {
+      transport: "none",
+      targetUrl: adapter.searchUrl,
+    });
     return {
       broker: adapter.brokerId,
       status: "requires_manual_verification",
       timestamp,
       evidence: {
         reason:
+          adapter.searchCapabilityReason ??
           "This broker has no automatable public search — cannot confirm a match before opting out without human-in-the-loop identity verification. See adapter docstring.",
       },
+      requestDisclosure,
     };
   }
 
-  const { pickPiiFields } = await import("../pii.js");
-  const { DEFAULT_SEARCH_FIELDS } = await import("./matching.js");
   const searchFields = adapter.searchFields ?? DEFAULT_SEARCH_FIELDS;
   const minimalProfile = pickPiiFields(fullProfile, searchFields);
+  const requestDisclosure = buildRequestDisclosure(
+    adapter,
+    fullProfile,
+    minimalProfile,
+    searchFields,
+    "search",
+  );
 
   let candidates: SearchCandidate[];
   try {
     candidates = await adapter.search(page, minimalProfile);
   } catch (err) {
+    if (err instanceof SearchBlockedError) {
+      return {
+        broker: adapter.brokerId,
+        status: "requires_manual_verification",
+        timestamp,
+        evidence: {
+          blockedCode: err.code,
+          reason: err.reason,
+        },
+        requestDisclosure: buildRequestDisclosure(adapter, fullProfile, minimalProfile, searchFields, "search", {
+          transport: err.transport ?? requestDisclosure.transport,
+          targetUrl: err.targetUrl ?? requestDisclosure.targetUrl,
+        }),
+      };
+    }
     return {
       broker: adapter.brokerId,
       status: "failed",
       timestamp,
       evidence: {},
       error: `search() failed: ${err instanceof Error ? err.message : String(err)}`,
+      requestDisclosure,
     };
   }
 
@@ -135,6 +257,7 @@ export async function runRemoval(
         timestamp,
         evidence: {},
         error: `paywallSearch() failed: ${err instanceof Error ? err.message : String(err)}`,
+        requestDisclosure,
       };
     }
   }
@@ -145,6 +268,8 @@ export async function runRemoval(
       status: "no_match_found",
       timestamp,
       evidence: { candidatesReturned: 0 },
+      scoredCandidates: [],
+      requestDisclosure,
     };
   }
 
@@ -152,9 +277,12 @@ export async function runRemoval(
     .map((c) => scoreCandidate(c, fullProfile))
     .sort((a, b) => b.score - a.score);
 
-  const best = scored[0];
+  const selected = candidateId
+    ? scored.find((s) => s.candidate.candidateId === candidateId)
+    : scored[0];
+  const best = selected ?? scored[0];
 
-  if (best.score < MATCH_CONFIDENCE_THRESHOLD) {
+  if (!selected || selected.score < MATCH_CONFIDENCE_THRESHOLD) {
     return {
       broker: adapter.brokerId,
       status: "no_match_found",
@@ -163,8 +291,11 @@ export async function runRemoval(
         candidatesReturned: candidates.length,
         bestScore: Math.round(best.score * 100) / 100,
         threshold: MATCH_CONFIDENCE_THRESHOLD,
+        ...(candidateId && !selected ? { reason: "Selected candidate was not found in current search results." } : {}),
       },
       matchDetails: best,
+      scoredCandidates: scored,
+      requestDisclosure,
     };
   }
 
@@ -177,16 +308,31 @@ export async function runRemoval(
       timestamp,
       evidence: {
         candidatesReturned: candidates.length,
-        bestScore: Math.round(best.score * 100) / 100,
+        bestScore: Math.round(selected.score * 100) / 100,
         threshold: MATCH_CONFIDENCE_THRESHOLD,
       },
-      matchDetails: best,
+      matchDetails: selected,
+      scoredCandidates: scored,
+      requestDisclosure,
     };
   }
 
   const removalFields = adapter.requiredFields;
-  const removalProfile = (await import("../pii.js")).pickPiiFields(fullProfile, removalFields);
+  const removalProfile = pickPiiFields(fullProfile, removalFields);
+  const optOutDisclosure = buildRequestDisclosure(
+    adapter,
+    fullProfile,
+    removalProfile,
+    removalFields,
+    "opt_out",
+    { targetUrl: adapter.optOutUrl },
+  );
 
-  const result = await adapter.optOut(page, removalProfile, best.candidate);
-  return { ...result, matchDetails: best };
+  const result = await adapter.optOut(page, removalProfile, selected.candidate);
+  return {
+    ...result,
+    matchDetails: selected,
+    scoredCandidates: scored,
+    requestDisclosure: optOutDisclosure,
+  };
 }

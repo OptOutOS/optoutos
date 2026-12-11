@@ -1,6 +1,6 @@
 import type { Page } from "playwright";
 import type { PiiProfile } from "../pii.js";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import { SearchBlockedError, type BrokerAdapter, type RemovalResult } from "./types.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
 
 /**
@@ -37,14 +37,19 @@ export class WhitepagesAdapter implements BrokerAdapter {
   readonly optOutUrl = "https://whitepages.com/suppression_requests";
   readonly requiredFields = [] as const;
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
+  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapabilityReason =
+    "Cloudflare hard IP/access block (HTTP 403 'Sorry, you have been blocked') prevents automated search.";
+  readonly optOutCapability = "manual_captcha" as const;
+  readonly optOutCapabilityReason =
+    "Whitepages requires manual phone-call verification at whitepages.com/suppression_requests.";
 
-  /**
-   * Search is fail-closed because the live public search was blocked by
-   * Cloudflare HTTP 403 before any form or result selectors were available.
-   */
-  async search(page: Page, _profile: Partial<PiiProfile>): Promise<import("./matching.js").SearchCandidate[]> {
-    await page.goto(this.searchUrl, { waitUntil: "domcontentloaded" }).catch(() => undefined);
-    return [];
+  async search(_page: Page, _profile: Partial<PiiProfile>): Promise<import("./matching.js").SearchCandidate[]> {
+    throw new SearchBlockedError(
+      "CLOUDFLARE_IP_BLOCK",
+      "Whitepages blocks automated clients with Cloudflare HTTP 403 — did not send PII; open Opt-Out ↗ in your browser.",
+      { transport: "none", targetUrl: this.searchUrl },
+    );
   }
 
   async optOut(page: Page, _profile: Partial<PiiProfile>): Promise<RemovalResult> {

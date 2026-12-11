@@ -1,6 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { chromium } from "playwright";
 import {
   PiiProfileSchema,
@@ -8,14 +6,15 @@ import {
   runScheduledChecks,
   readAllowPaywallBypassFromEnv,
   JsonlRunLogger,
+  runLogPathFor,
   getBrokerAdapter,
   listBrokerIds,
   addPerson,
   editPerson,
   listPeople,
   linkPeople,
+  personToPiiProfile,
   type PiiProfile,
-  type PersonRecord,
 } from "@optoutos/core";
 import { parseArgs, type StoreSelector } from "./args.js";
 import { resolveStore } from "./store-factory.js";
@@ -88,41 +87,8 @@ async function loadProfileFromFile(path: string): Promise<PiiProfile> {
   return PiiProfileSchema.parse(JSON.parse(raw));
 }
 
-/** Household-matching.ts uses the same shape; kept in sync deliberately. */
-function personToPiiProfile(person: PersonRecord): PiiProfile {
-  return {
-    firstName: person.firstName,
-    lastName: person.lastName,
-    middleName: person.middleName,
-    dateOfBirth: person.dateOfBirth,
-    emails: person.emails,
-    phones: person.phones,
-    addresses: person.addresses,
-    relatives: [],
-  };
-}
-
 function describeStore(store: StoreSelector): string {
   return store.kind === "local-file" ? `local file (${store.path})` : `BWS secret (${store.secretId})`;
-}
-
-/**
- * Where schedule-run's non-PII JSONL audit log lives for a given store.
- * For a local-file store, it's a sibling file next to the encrypted
- * household file (e.g. household.enc.json -> household.enc.json.runs.jsonl)
- * — easy to find, and clearly associated with that one household. For a
- * BWS-backed store, there is no local file to anchor it to, so it goes
- * under a fixed per-secret path in the OS-appropriate config/cache
- * directory instead — still one log file per household (keyed by secret
- * id), never a single shared log across unrelated households, matching the
- * store's own physical-isolation principle (see people/types.ts).
- */
-function runLogPathFor(store: StoreSelector): string {
-  if (store.kind === "local-file") {
-    return `${store.path}.runs.jsonl`;
-  }
-  const safeId = store.secretId.replace(/[^a-zA-Z0-9-]/g, "_");
-  return join(homedir(), ".optoutos", `${safeId}.runs.jsonl`);
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -271,7 +237,7 @@ export async function main(argv: string[]): Promise<number> {
         console.error(`Run 'optoutos person list --store ...' to see valid ids.`);
         return 1;
       }
-      profile = personToPiiProfile(person);
+      profile = personToPiiProfile(person, household);
     }
   } catch (err) {
     console.error(`Failed to load PII source: ${err instanceof Error ? err.message : String(err)}`);

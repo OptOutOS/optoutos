@@ -1,5 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { addPerson, editPerson, listPeople, linkPeople } from "./person-commands.js";
+import {
+  addPerson,
+  editPerson,
+  deletePerson,
+  listPeople,
+  linkPeople,
+  listRelationships,
+  unlinkPeople,
+  personToPiiProfile,
+} from "./person-commands.js";
 import type { PeopleStore } from "./store.js";
 import type { Household } from "./types.js";
 
@@ -89,5 +98,122 @@ describe("linkPeople", () => {
     const store = makeMockStore({ people: [personA], relationships: [] });
 
     await expect(linkPeople(store, personA.id, personB.id, "spouse")).rejects.toThrow(/not found/i);
+  });
+});
+
+describe("middleName support in addPerson and editPerson", () => {
+  it("persists middleName on add and updates it on edit", async () => {
+    const store = makeMockStore({ people: [], relationships: [] });
+
+    const created = await addPerson(store, {
+      firstName: "John",
+      middleName: "Quincy",
+      lastName: "Smith",
+    });
+    expect(created.middleName).toBe("Quincy");
+
+    const updated = await editPerson(store, created.id, { middleName: "Q." });
+    expect(updated.middleName).toBe("Q.");
+
+    const cleared = await editPerson(store, created.id, {
+      middleName: null,
+      dateOfBirth: null,
+      notes: "",
+    });
+    expect(cleared.middleName).toBeUndefined();
+    expect(cleared.dateOfBirth).toBeUndefined();
+    expect(cleared.notes).toBeUndefined();
+  });
+});
+
+describe("deletePerson", () => {
+  const personA = { id: "11111111-1111-4111-8111-111111111111", firstName: "John", lastName: "Smith", emails: [], phones: [], addresses: [], brokerRunHistory: {} };
+  const personB = { id: "22222222-2222-4222-8222-222222222222", firstName: "Jane", lastName: "Smith", emails: [], phones: [], addresses: [], brokerRunHistory: {} };
+
+  it("removes the person and any relationship edges referencing them", async () => {
+    const store = makeMockStore({
+      people: [personA, personB],
+      relationships: [{ personA: personA.id, personB: personB.id, type: "spouse" }],
+    });
+
+    await deletePerson(store, personA.id);
+
+    const saved = store.saved.at(-1);
+    expect(saved?.people).toEqual([personB]);
+    expect(saved?.relationships).toEqual([]);
+  });
+
+  it("throws when deleting a nonexistent person id", async () => {
+    const store = makeMockStore({ people: [personA], relationships: [] });
+
+    await expect(deletePerson(store, personB.id)).rejects.toThrow(/not found/i);
+  });
+});
+
+describe("listRelationships and unlinkPeople", () => {
+  const personA = { id: "11111111-1111-4111-8111-111111111111", firstName: "John", lastName: "Smith", emails: [], phones: [], addresses: [], brokerRunHistory: {} };
+  const personB = { id: "22222222-2222-4222-8222-222222222222", firstName: "Jane", lastName: "Smith", emails: [], phones: [], addresses: [], brokerRunHistory: {} };
+
+  it("lists relationships and unlinks regardless of argument order", async () => {
+    const store = makeMockStore({
+      people: [personA, personB],
+      relationships: [{ personA: personA.id, personB: personB.id, type: "spouse" }],
+    });
+
+    expect(await listRelationships(store)).toHaveLength(1);
+    await unlinkPeople(store, personB.id, personA.id, "spouse");
+    expect(store.saved.at(-1)?.relationships).toEqual([]);
+  });
+
+  it("throws when no matching relationship exists", async () => {
+    const store = makeMockStore({ people: [personA, personB], relationships: [] });
+
+    await expect(unlinkPeople(store, personA.id, personB.id)).rejects.toThrow(/not found/i);
+  });
+});
+
+describe("personToPiiProfile", () => {
+  const personA = {
+    id: "11111111-1111-4111-8111-111111111111",
+    firstName: "John",
+    middleName: "Q",
+    lastName: "Smith",
+    emails: ["john@example.com"],
+    phones: ["206-555-0100"],
+    addresses: [{ street: "123 Main", city: "Seattle", state: "WA", zip: "98101", country: "US" }],
+    brokerRunHistory: {},
+  };
+  const personB = {
+    id: "22222222-2222-4222-8222-222222222222",
+    firstName: "Jane",
+    lastName: "Smith",
+    emails: [],
+    phones: [],
+    addresses: [],
+    brokerRunHistory: {},
+  };
+  const unrelated = {
+    id: "33333333-3333-4333-8333-333333333333",
+    firstName: "Bob",
+    lastName: "Housemate",
+    emails: [],
+    phones: [],
+    addresses: [],
+    brokerRunHistory: {},
+  };
+
+  it("maps fields and leaves relatives empty when no household is supplied", () => {
+    const profile = personToPiiProfile(personA);
+    expect(profile.firstName).toBe("John");
+    expect(profile.middleName).toBe("Q");
+    expect(profile.relatives).toEqual([]);
+  });
+
+  it("populates relatives ONLY from directly linked household members", () => {
+    const profile = personToPiiProfile(personA, {
+      people: [personA, personB, unrelated],
+      relationships: [{ personA: personA.id, personB: personB.id, type: "spouse" }],
+    });
+    expect(profile.relatives).toEqual(["Jane Smith"]);
   });
 });

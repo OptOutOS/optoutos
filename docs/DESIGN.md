@@ -12,8 +12,10 @@ packages/core     — broker registry, removal engine, PII-source abstraction,
                      multi-person household store, Playwright/FlareSolverr
                      adapters (shared by every surface)
 apps/cli          — local-first CLI client (built, working)
-apps/web          — local-only web GUI (Hono; built, working — unlock,
-                     household management, broker-status dashboard)
+apps/web          — local-only web GUI (Hono; built, working — BWS and
+                     passphrase unlock, household and relationship CRUD,
+                     broker-status dashboard, issue #15 run control with
+                     search-only default, and non-PII audit log)
 apps/desktop      — (planned) native wrapper, deferred in favor of the
                      web GUI (see "Web GUI" decision below)
 apps/cloud        — (scaffolded, de-scoped) Terraform + Lambda for
@@ -276,14 +278,15 @@ an assumed one.
 
 **Dependency security discipline applied to the swap:** both `hono` and
 `@hono/node-server` have real, recent CVE history (Windows-specific
-backslash path traversal in Hono core <4.12.25 — directly relevant since
-this project runs on Windows; a repeated-slash middleware bypass and an
-auth-bypass-via-inconsistent-URL-decoding bug in `@hono/node-server`
-<2.0.5/<1.19.15). Verified current npm versions (`hono@4.13.7`,
-`@hono/node-server@2.1.1`) are well past all three fixes before pinning;
-`npm audit` confirmed 0 vulnerabilities after install. Same standard
-already applied to `@fastify/static` earlier the same session, which also
-had real path-traversal CVEs in its own history.
+backslash path traversal and `serveStatic` double-decode in Hono core;
+repeated-slash middleware bypass, backslash path-separator handling, and
+auth-bypass-via-inconsistent-URL-decoding in `@hono/node-server`).
+`apps/web/package.json` pins `hono@^4.13.24` and
+`@hono/node-server@^2.1.11` (and `packages/core/package.json` pins
+`zod@^4.6.7`), past all reported advisories as of 2026-12-11 (zero critical
+or high `npm audit` findings). Same standard already applied to
+`@fastify/static` earlier, which also had real path-traversal CVEs in its
+own history.
 
 **Unlock policy (user decision, verbatim: "BWS-backed unlock as the
 primary path, in-memory prompt as a fallback for users without
@@ -301,29 +304,46 @@ remote-access mode is planned; a user wanting remote access is expected
 to use their own VPN/SSH tunnel, same as any other localhost-only admin
 tool.
 
-**Scope shipped this session:** unlock/session endpoints
-(`GET /api/unlock/status`, `POST /api/unlock`, `POST /api/lock`), full
-household CRUD (`GET/POST /api/people`, `GET/PATCH /api/people/:id`)
-against a `LocalEncryptedFileStore` (path via
-`OPTOUTOS_WEB_STORE_PATH`; BWS store selection for the web GUI itself is
-a fast-follow, not yet wired), a read-only per-person broker-status
-dashboard (`GET /api/people/:id/dashboard`, issue #14 — one row per
-REGISTERED broker, not just ones with run history, so a never-checked
-broker is explicit rather than silently absent; no search/removal call
-happens from this route), and a minimal vanilla-JS frontend
-(`public/index.html` + `app.js` + `app.css`) serving all three screens.
-Shared household-mutation logic (`addPerson`/`editPerson`/`listPeople`/
-`linkPeople`) was moved from `apps/cli` into `packages/core/src/people/
-person-commands.ts`, and the broker registry (`listBrokerIds`/
-`getBrokerAdapter`) was similarly moved from `apps/cli/src/registry.ts`
-into `packages/core/src/brokers/registry.ts` — same reasoning both
-times: apps must not depend on other apps, only on `packages/core`, and
-the web GUI needed exactly what the CLI already had. **Not yet built:**
-run control with a mandatory search-only default (issue #15). Per user
-decision, run control will always expose a search-only
-(dry-run) mode as the default, undismissable option — the GUI must never
-make submitting a real removal easier to trigger accidentally than the
-CLI's explicit `--execute` flag already prevents.
+**Scope shipped (updated 2026-12-11):**
+- Launch CLI (`apps/web/src/cli.ts`, `npm run web`, default port `4173`,
+  default store `~/.optoutos/household.enc.json`, `--port`/`--store` flags).
+- Unlock/session endpoints (`GET /api/unlock/status`, `POST /api/unlock`,
+  `POST /api/lock`) wired to BOTH `BitwardenSecretsPeopleStore` (when
+  `BWS_ACCESS_TOKEN` and `OPTOUTOS_BWS_SECRET_ID` are set) and
+  `LocalEncryptedFileStore`, plus `GET /api/system/status` (FlareSolverr,
+  Turnstile solver, paywall bypass, and active-run readiness).
+- Localhost hardening: `Cache-Control: no-store` on every `/api/*`
+  response, and `403` rejection of state-changing requests carrying a
+  non-localhost `Origin` header.
+- Full household CRUD and relationship management (`GET/POST /api/people`,
+  `GET/PATCH/DELETE /api/people/:id`, `GET/POST/DELETE /api/relationships`),
+  with shared logic in `packages/core/src/people/person-commands.ts`
+  (including `deletePerson`, `listRelationships`, `unlinkPeople`, and
+  `personToPiiProfile`), `packages/core/src/logging/run-logger.ts`
+  (`runLogPathFor`), and `packages/core/src/brokers/registry.ts` — apps
+  never depend on other apps.
+- Per-person broker-status dashboard (`GET /api/people/:id/dashboard`,
+  issue #14 — one row per registered broker with due status, capability,
+  and direct opt-out link) and non-PII audit log (`GET /api/people/:id/logs`).
+- **Run control with mandatory search-only default (issue #15):**
+  `POST /api/people/:id/runs`, `GET /api/people/:id/runs`, and
+  `GET /api/runs/:jobId`, orchestrated via `runBrokersForPerson()` in
+  `packages/core/src/brokers/run-for-person.ts`. Search-only (`dryRun:
+  true`) is the mandatory default in both backend and UI; live execution
+  requires explicit `mode: "execute"` AND `confirmExecute: true`, supports
+  single-broker `candidateId` targeting (HTTP `400` if paired with multiple
+  brokers), resets automatically back to search-only after every run, and
+  still flows exclusively through `runRemoval()`'s on-device match gate.
+- **Reviewability and request transparency (in-memory only):** every run
+  result returns `scoredCandidates` (all records sorted by local match score
+  with per-field `signals` and `profileUrl`) and `requestDisclosure` (exact
+  `targetUrl`, `transport`, `valuesSent`, `fieldsWithheld`, and
+  `optOutPreview`). Both fields live strictly in localhost RAM for the Web
+  UI and are stripped by `JsonlRunLogger` before writing to disk.
+- Zero-CDN, XSS-safe vanilla HTML/CSS/JS frontend (`public/index.html`,
+  `app.js`, `app.css`) with dark/light theme, honest broker capability
+  badges, Review & Request Transparency modal, live progress polling,
+  manual opt-out links, and audit log viewer.
 
 ## Storage backends
 

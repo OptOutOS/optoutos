@@ -1,5 +1,10 @@
 import type { Page } from "playwright";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import {
+  SearchBlockedError,
+  type BrokerAdapter,
+  type RemovalResult,
+  type SearchRequestDescription,
+} from "./types.js";
 import type { PiiProfile } from "../pii.js";
 import { getFlareSolverrClientFromEnv } from "../flaresolverr.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
@@ -84,6 +89,7 @@ export function parseAdvancedBackgroundChecksResults(html: string): SearchCandid
 
     candidates.push({
       candidateId: href,
+      profileUrl: href.startsWith("http") ? href : `https://www.advancedbackgroundchecks.com${href}`,
       observedName: observedName || undefined,
       observedCity,
       observedState,
@@ -147,42 +153,55 @@ export class AdvancedBackgroundChecksAdapter implements BrokerAdapter {
   readonly optOutUrl = "https://www.advancedbackgroundchecks.com/opt-out";
   readonly requiredFields = ["firstName", "lastName", "emails"] as const;
   readonly searchFields = ["firstName", "lastName"] as const;
+  readonly searchCapability = "requires_flaresolverr" as const;
+  readonly searchCapabilityReason =
+    "Cloudflare passive JS challenge blocks direct search; parser is ready and runs automatically when FLARESOLVERR_URL is set.";
+  readonly optOutCapability = "manual_captcha" as const;
+  readonly optOutCapabilityReason =
+    "Advanced Background Checks protects /opt-out with reCAPTCHA and requires clicking an emailed continuation link.";
 
-  /**
-   * Search the broker's public name-search route without submitting opt-out
-   * data.
-   *
-   * IMPORTANT (verified 2026-09-09, see parseAdvancedBackgroundChecksResults
-   * docstring above): this route's Cloudflare challenge does NOT reliably
-   * clear via Playwright + injected FlareSolverr cookies, even though
-   * FlareSolverr itself solves the same URL correctly via its own API. So
-   * this method calls FlareSolverr directly for the HTML and parses it with
-   * cheerio — it does NOT navigate `page` to this URL at all. `page` is
-   * still accepted (required by the BrokerAdapter interface) but unused
-   * here; optOut() still uses `page` normally for the /opt-out route, which
-   * IS reliably reachable via the Playwright+cookie-injection pattern.
-   *
-   * If FLARESOLVERR_URL is not configured, or FlareSolverr fails/still
-   * reports a challenge page, this fails closed to [] — never guesses.
-   */
+  describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
+    const firstName = minimalProfile.firstName?.trim() ?? "";
+    const lastName = minimalProfile.lastName?.trim() ?? "";
+    const term = `${firstName}-${lastName}`.replace(/\s+/g, "-");
+    const targetUrl = firstName && lastName ? `${this.searchUrl}find/name/${encodeURIComponent(term)}` : this.searchUrl;
+    const valuesSent: Record<string, string> = {};
+    if (firstName) valuesSent.firstName = firstName;
+    if (lastName) valuesSent.lastName = lastName;
+    return {
+      targetUrl,
+      transport: getFlareSolverrClientFromEnv() ? "flaresolverr" : "none",
+      fieldsSent: ["firstName", "lastName"],
+      valuesSent,
+    };
+  }
+
   async search(_page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
     const firstName = minimalProfile.firstName?.trim();
     const lastName = minimalProfile.lastName?.trim();
     if (!firstName || !lastName) return [];
 
-    const flareSolverr = getFlareSolverrClientFromEnv();
-    if (!flareSolverr) return [];
-
     const term = `${firstName}-${lastName}`.replace(/\s+/g, "-");
     const targetUrl = `${this.searchUrl}find/name/${encodeURIComponent(term)}`;
+
+    const flareSolverr = getFlareSolverrClientFromEnv();
+    if (!flareSolverr) {
+      throw new SearchBlockedError(
+        "FLARESOLVERR_NOT_CONFIGURED",
+        "Requires FlareSolverr (FLARESOLVERR_URL not set) to clear Cloudflare JS check — did not search.",
+        { transport: "none", targetUrl },
+      );
+    }
 
     try {
       const solution = await flareSolverr.solve(targetUrl);
       return parseAdvancedBackgroundChecksResults(solution.response);
-    } catch {
-      // FlareSolverr unavailable, timed out, or still challenged — fail
-      // closed rather than guess or retry indefinitely.
-      return [];
+    } catch (err) {
+      throw new SearchBlockedError(
+        "FLARESOLVERR_FAILED",
+        `FlareSolverr search failed or remained challenged: ${err instanceof Error ? err.message : String(err)}`,
+        { transport: "flaresolverr", targetUrl },
+      );
     }
   }
 

@@ -653,6 +653,55 @@ forbids.
 reinforces it (the page is even less reachable than before, not more).
 Re-run this check with FlareSolverr available before concluding anything
 stronger. Filed as a comment on issue #7 rather than closing it — the
-question the issue tracks (\"has this lifted?\") now has a clear \"no, and
-it's worse\" answer, but the root cause needs the fuller FlareSolverr-based
+question the issue tracks ("has this lifted?") now has a clear "no, and
+it's worse" answer, but the root cause needs the fuller FlareSolverr-based
 recheck to pin down.
+
+## Round 14 — Live search expanded to 3 direct-Playwright brokers, honest blocked-search reporting, and WebUI Review + Request Transparency (2026-12-11)
+
+Investigated user feedback ("Only one returned a result. All should. Also, I
+don't see a way to review the results. How would I know if it's the correct
+record? How would I know to submit a takedown? How do I know what info it sent
+in the request?").
+
+### Root cause of "only one returned a result"
+- The WebUI previously grouped all 8 adapters with a `search()` method as
+  "Automated", even though 7 of those 8 silently returned `[]` (Spokeo and ABC
+  required `FLARESOLVERR_URL` which was unset; BeenVerified, CheckPeople,
+  InfoTracer, That'sThem, and Whitepages all failed closed to `[]`). Only
+  USPhonebook returned records — and the silent `[]` caused the engine to
+  report a misleading `no_match_found` instead of `requires_manual_verification`.
+- Additionally, USPhonebook's previous `search()` tried clicking a homepage
+  Name tab that timed out in headless viewports and did not pass state/city,
+  while Spokeo did not try direct Playwright when FlareSolverr was unset, and
+  Intelius had no `search()` method at all.
+
+### Live-verified broker search upgrades (2026-12-11)
+| Broker | Search Capability | Live Result (synthetic "John Smith, Seattle WA") | Transport |
+|---|---|---|---|
+| **Spokeo** | `working` | 30 candidates returned, top score 100% | Direct Playwright (with FlareSolverr fallback), state/city URL routing, parses `profileUrl` |
+| **Intelius** | `working` | 20 candidates returned, top score 69% | Direct Playwright on `/people-search/{first}-{last}/{st}/`, new `parseInteliusResults()` with real captured fixture (`intelius-john-smith-wa.html`) |
+| **US Phone Book** | `working` | 10 candidates returned, top score 100% | Direct URL navigation `/{first}-{last}/{st}/{city}` (with state-only fallback); fixed parser to extract "Lives in:" address instead of prior addresses |
+| **Advanced Background Checks** | `requires_flaresolverr` | 403 Cloudflare challenge without FlareSolverr | Requires local `FLARESOLVERR_URL`; throws `SearchBlockedError` instead of silent `[]` |
+| **BeenVerified, CheckPeople, InfoTracer, PublicDataUSA, Radaris, That'sThem, Whitepages** | `blocked_manual` | Live re-probed 2026-12-11: Cloudflare/CloudFront 403, account/paywall gates, or DNS SERVFAIL | Fail closed with `SearchBlockedError` → `requires_manual_verification` (0 PII sent) instead of false `no_match_found` |
+
+### Reviewability, Match Breakdown, Targeted Takedown & Request Transparency
+- `MatchScoreResult` now returns per-field `signals` (field, weight, matched,
+  observed), prior-address scoring, and `observedAgeRange` vs `dateOfBirth`
+  scoring.
+- `RemovalResult` now carries all `scoredCandidates` (sorted desc, with
+  `profileUrl`) and `requestDisclosure` (exact `targetUrl`, `transport`,
+  `fieldsSent`, `valuesSent`, `fieldsWithheld`, and `optOutPreview` including
+  `valuesWouldSend` and honest `optOutCapability`).
+- **Privacy invariant preserved & test-enforced:** `JsonlRunLogger` strips
+  `scoredCandidates` and `requestDisclosure` before writing to disk; this
+  transparency data exists only in local RAM for the localhost WebUI.
+- `runRemoval()` and `POST /api/people/:id/runs` now accept `candidateId`
+  (single-broker only; HTTP 400 if paired with multiple brokers) so users can
+  approve takedown of a specific verified listing (still gated by ≥ 60% local
+  match confidence).
+- WebUI now includes an honest capability coverage banner, separate filter
+  pills (`Live Search`, `Needs Solver`, `Manual Only`), a **Review / Inspect**
+  modal displaying exact sent vs withheld PII fields, all candidate records
+  with match-signal chips and listing links, and an inline per-record takedown
+  confirmation box.

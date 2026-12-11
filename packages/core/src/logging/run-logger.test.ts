@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JsonlRunLogger } from "./run-logger.js";
+import { JsonlRunLogger, runLogPathFor } from "./run-logger.js";
 import type { RemovalResult } from "../brokers/types.js";
 
 describe("JsonlRunLogger", () => {
@@ -55,6 +55,46 @@ describe("JsonlRunLogger", () => {
     expect(raw).not.toContain("John");
   });
 
+  it("never writes in-memory scoredCandidates, matchDetails, or requestDisclosure values to disk", async () => {
+    const logger = new JsonlRunLogger(logPath);
+    const richResult: RemovalResult = {
+      ...dummyResult,
+      status: "dry_run_match_found",
+      scoredCandidates: [
+        {
+          candidate: { candidateId: "https://example.com/secret-person", observedName: "Jane Secret" },
+          score: 0.95,
+          matchedFields: ["name"],
+          signals: [{ field: "name", weight: 0.3, matched: true, observed: "Jane Secret" }],
+        },
+      ],
+      requestDisclosure: {
+        phase: "search",
+        transport: "playwright",
+        targetUrl: "https://example.com/Jane-Secret",
+        fieldsSent: ["firstName", "lastName"],
+        valuesSent: { firstName: "Jane", lastName: "Secret" },
+        fieldsWithheld: ["emails", "phones"],
+        optOutPreview: {
+          optOutUrl: "https://example.com/optout",
+          requiredFields: ["firstName", "lastName", "emails"],
+          valuesWouldSend: { firstName: "Jane", lastName: "Secret", emails: "jane@secret.example" },
+          capability: "manual_captcha",
+          reason: "CAPTCHA required",
+        },
+      },
+    };
+
+    await logger.record({ personId: "person-1", result: richResult });
+
+    const raw = await readFile(logPath, "utf-8");
+    expect(raw).not.toContain("Jane");
+    expect(raw).not.toContain("Secret");
+    expect(raw).not.toContain("scoredCandidates");
+    expect(raw).not.toContain("requestDisclosure");
+    expect(raw).not.toContain("valuesSent");
+  });
+
   it("appends multiple runs across calls without truncating prior entries", async () => {
     const logger = new JsonlRunLogger(logPath);
     await logger.record({ personId: "person-1", result: dummyResult });
@@ -99,5 +139,18 @@ describe("JsonlRunLogger", () => {
     const logger = new JsonlRunLogger(logPath);
     const last = await logger.readLastRun("nobody", "spokeo");
     expect(last).toBeUndefined();
+  });
+});
+
+describe("runLogPathFor", () => {
+  it("places local-file run logs next to the encrypted household file", () => {
+    expect(runLogPathFor({ kind: "local-file", path: "/data/household.enc.json" })).toBe(
+      "/data/household.enc.json.runs.jsonl",
+    );
+  });
+
+  it("places BWS run logs under ~/.optoutos keyed by sanitized secretId", () => {
+    const p = runLogPathFor({ kind: "bws", secretId: "abc-123/xyz" });
+    expect(p).toMatch(/\.optoutos[\\/]abc-123_xyz\.runs\.jsonl$/);
   });
 });

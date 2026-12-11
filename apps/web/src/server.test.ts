@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import type { Household } from "@optoutos/core";
 import { buildServer } from "./server.js";
 import type { Hono } from "hono";
 
@@ -205,5 +206,71 @@ describe("POST /api/lock", () => {
 
     status = await (await app.request("/api/unlock/status")).json();
     expect(status).toMatchObject({ locked: true });
+  });
+});
+
+describe("BWS unlock mode and localhost security guards", () => {
+  const originalToken = process.env.BWS_ACCESS_TOKEN;
+  const originalSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
+
+  afterEach(() => {
+    if (originalToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
+    else process.env.BWS_ACCESS_TOKEN = originalToken;
+    if (originalSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    else process.env.OPTOUTOS_BWS_SECRET_ID = originalSecret;
+  });
+
+  it("unlocks BWS mode without a passphrase payload and accesses the BWS store", async () => {
+    process.env.BWS_ACCESS_TOKEN = "token-value";
+    process.env.OPTOUTOS_BWS_SECRET_ID = "secret-123";
+    let household: Household = { people: [], relationships: [] };
+    const app = buildServer({
+      createBwsStore: () => ({
+        name: "mock-bws",
+        load: async () => household,
+        save: async (h) => {
+          household = h;
+        },
+      }),
+    });
+
+    const unlockRes = await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(unlockRes.status).toBe(200);
+    expect(await unlockRes.json()).toEqual({ locked: false });
+
+    const status = await (await app.request("/api/unlock/status")).json();
+    expect(status).toMatchObject({ source: "bws", locked: false, storeConfigured: true });
+
+    const peopleRes = await app.request("/api/people");
+    expect(peopleRes.status).toBe(200);
+    expect(await peopleRes.json()).toEqual([]);
+
+    await app.request("/api/lock", { method: "POST" });
+    expect((await app.request("/api/people")).status).toBe(423);
+  });
+
+  it("sets Cache-Control: no-store on /api/* responses and rejects cross-origin mutations", async () => {
+    delete process.env.BWS_ACCESS_TOKEN;
+    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    const app = buildServer();
+
+    const statusRes = await app.request("/api/unlock/status");
+    expect(statusRes.headers.get("cache-control")).toContain("no-store");
+
+    const evilRes = await app.request("/api/lock", {
+      method: "POST",
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(evilRes.status).toBe(403);
+
+    const localRes = await app.request("/api/lock", {
+      method: "POST",
+      headers: { Origin: "http://127.0.0.1:4173" },
+    });
+    expect(localRes.status).toBe(200);
   });
 });

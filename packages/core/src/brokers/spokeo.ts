@@ -1,10 +1,43 @@
 import type { Page } from "playwright";
 import type { PiiProfile } from "../pii.js";
-import type { BrokerAdapter, RemovalResult } from "./types.js";
+import {
+  SearchBlockedError,
+  type BrokerAdapter,
+  type RemovalResult,
+  type SearchRequestDescription,
+} from "./types.js";
 import type { SearchCandidate } from "./matching.js";
 import { getFlareSolverrClientFromEnv } from "../flaresolverr.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
+import { toUsStateName } from "./us-states.js";
 import * as cheerio from "cheerio";
+
+function slugSegment(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-zA-Z0-9-]/g, "");
+}
+
+/**
+ * Builds the Spokeo public search URL using name plus optional state/city
+ * from minimalProfile.addresses[0]. Never sends street address or ZIP.
+ */
+export function buildSpokeoSearchUrl(minimalProfile: Partial<PiiProfile>): string {
+  const firstName = minimalProfile.firstName?.trim() ?? "";
+  const lastName = minimalProfile.lastName?.trim() ?? "";
+  const nameSlug = encodeURIComponent(`${firstName}-${lastName}`.replace(/\s+/g, "-"));
+  const addr = minimalProfile.addresses?.[0];
+  const stateName = toUsStateName(addr?.state);
+  const city = addr?.city?.trim();
+  if (stateName && city) {
+    return `https://www.spokeo.com/${nameSlug}/${encodeURIComponent(slugSegment(stateName))}/${encodeURIComponent(slugSegment(city))}`;
+  }
+  if (stateName) {
+    return `https://www.spokeo.com/${nameSlug}/${encodeURIComponent(slugSegment(stateName))}`;
+  }
+  return `https://www.spokeo.com/${nameSlug}`;
+}
 
 /**
  * Parses Spokeo's search-result HTML directly (via cheerio), mirroring the
@@ -84,6 +117,7 @@ export function parseSpokeoResults(html: string): SearchCandidate[] {
 
     candidates.push({
       candidateId: href,
+      profileUrl: href.startsWith("http") ? href : `https://www.spokeo.com${href}`,
       observedName,
       observedCity,
       observedState,
@@ -130,33 +164,103 @@ export class SpokeoAdapter implements BrokerAdapter {
   readonly searchUrl = "https://www.spokeo.com";
   readonly optOutUrl = "https://spokeo.com/optout";
   readonly requiredFields = ["emails"] as const;
-  readonly searchFields = ["firstName", "lastName"] as const;
+  readonly searchFields = ["firstName", "lastName", "addresses"] as const;
+  readonly searchCapability = "working" as const;
+  readonly searchCapabilityReason = "Live Playwright name + city/state search (with FlareSolverr fallback if challenged).";
+  readonly optOutCapability = "manual_email" as const;
+  readonly optOutCapabilityReason =
+    "Spokeo requires pasting the verified listing URL and your email at spokeo.com/optout, then clicking the emailed confirmation link.";
+
+  describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
+    const addr = minimalProfile.addresses?.[0];
+    const stateName = toUsStateName(addr?.state);
+    const city = addr?.city?.trim();
+    const valuesSent: Record<string, string> = {};
+    if (minimalProfile.firstName) valuesSent.firstName = minimalProfile.firstName;
+    if (minimalProfile.lastName) valuesSent.lastName = minimalProfile.lastName;
+    if (stateName) valuesSent.state = stateName;
+    if (stateName && city) valuesSent.city = city;
+    return {
+      targetUrl: buildSpokeoSearchUrl(minimalProfile),
+      transport: "playwright",
+      fieldsSent: stateName ? ["firstName", "lastName", "addresses"] : ["firstName", "lastName"],
+      valuesSent,
+    };
+  }
 
   /**
-   * Search Spokeo's public name-search route via FlareSolverr's raw-HTML
-   * fetch, mirroring AdvancedBackgroundChecksAdapter.search() (see that
-   * adapter's docstring for why this bypasses `page` entirely for this
-   * route). `page` is accepted (required by BrokerAdapter) but unused here;
-   * optOut() still uses `page` normally for the /optout route.
+   * Search Spokeo's public name-search route using direct Playwright first
+   * (scoped to city/state when available, falling back to state-only if city
+   * returns 0 results), with FlareSolverr as a fallback when direct navigation
+   * hits a 403/anti-bot block. Throws SearchBlockedError when blocked rather
+   * than falsely reporting no_match_found.
    */
-  async search(_page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
+  async search(page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
     const firstName = minimalProfile.firstName?.trim();
     const lastName = minimalProfile.lastName?.trim();
     if (!firstName || !lastName) return [];
 
-    const flareSolverr = getFlareSolverrClientFromEnv();
-    if (!flareSolverr) return [];
+    const primaryUrl = buildSpokeoSearchUrl(minimalProfile);
+    const addr = minimalProfile.addresses?.[0];
+    const stateName = toUsStateName(addr?.state);
+    const fallbackUrl =
+      stateName && addr?.city?.trim()
+        ? buildSpokeoSearchUrl({
+            firstName,
+            lastName,
+            addresses: [{ street: "", city: "", state: stateName, zip: "", country: "US" }],
+          })
+        : undefined;
 
-    const slug = `${firstName}-${lastName}`.replace(/\s+/g, "-");
-    const targetUrl = `${this.searchUrl}/${encodeURIComponent(slug)}`;
+    const tryDirectPlaywright = async (url: string): Promise<{ blocked: boolean; candidates: SearchCandidate[] }> => {
+      try {
+        const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25000 });
+        await page.waitForTimeout(1200);
+        const status = res?.status() ?? 0;
+        const html = await page.content();
+        const parsed = parseSpokeoResults(html);
+        if (parsed.length > 0) {
+          return { blocked: false, candidates: parsed };
+        }
+        if (status === 403 || status === 429 || (await hasAntiBotMarkerOnPage(page))) {
+          return { blocked: true, candidates: [] };
+        }
+        return { blocked: false, candidates: parsed };
+      } catch {
+        return { blocked: true, candidates: [] };
+      }
+    };
+
+    const direct = await tryDirectPlaywright(primaryUrl);
+    if (!direct.blocked) {
+      if (direct.candidates.length > 0 || !fallbackUrl) {
+        return direct.candidates;
+      }
+      const stateWide = await tryDirectPlaywright(fallbackUrl);
+      if (!stateWide.blocked) return stateWide.candidates;
+    }
+
+    const flareSolverr = getFlareSolverrClientFromEnv();
+    if (!flareSolverr) {
+      throw new SearchBlockedError(
+        "ANTIBOT_BLOCKED",
+        "Spokeo blocked direct browser search (HTTP 403 / anti-bot challenge). Configure FLARESOLVERR_URL or verify manually.",
+        { transport: "playwright", targetUrl: primaryUrl },
+      );
+    }
 
     try {
-      const solution = await flareSolverr.solve(targetUrl);
-      return parseSpokeoResults(solution.response);
-    } catch {
-      // FlareSolverr unavailable, timed out, or still challenged — fail
-      // closed rather than guess or retry indefinitely.
-      return [];
+      const solution = await flareSolverr.solve(primaryUrl);
+      const parsed = parseSpokeoResults(solution.response);
+      if (parsed.length > 0 || !fallbackUrl) return parsed;
+      const stateSol = await flareSolverr.solve(fallbackUrl);
+      return parseSpokeoResults(stateSol.response);
+    } catch (err) {
+      throw new SearchBlockedError(
+        "FLARESOLVERR_FAILED",
+        `Spokeo search via FlareSolverr failed: ${err instanceof Error ? err.message : String(err)}`,
+        { transport: "flaresolverr", targetUrl: primaryUrl },
+      );
     }
   }
 
