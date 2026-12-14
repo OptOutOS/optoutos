@@ -1,7 +1,11 @@
 # OptOutOS container stack for Rancher Desktop, Docker Desktop, and Synology Container Manager.
 #
-# Quick start (Web UI bound strictly to host loopback http://127.0.0.1:4173):
+# Quick start (workstation loopback http://127.0.0.1:4173):
 #   docker compose up -d --build
+#
+# NAS / LAN deployment (answer on http://<nas-ip>:<port> or any custom port):
+#   OPTOUTOS_PUBLISH_HOST=0.0.0.0 OPTOUTOS_WEB_PORT=4173 \
+#     OPTOUTOS_ALLOWED_ORIGIN=http://<nas-ip>:4173 docker compose up -d --build
 #
 # Optional FlareSolverr sidecar (enables live search for Advanced Background Checks):
 #   FLARESOLVERR_URL=http://flaresolverr:8191 docker compose --profile flaresolverr up -d --build
@@ -23,9 +27,10 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      # Bind strictly to host loopback by default. Never expose port 4173 directly
-      # on a LAN without TLS + reverse-proxy authentication (or SSH tunnel / Tailscale).
-      - "127.0.0.1:${OPTOUTOS_WEB_PORT:-4173}:4173"
+      # Defaults to host loopback (127.0.0.1:4173). For NAS/LAN hosting, set
+      # OPTOUTOS_PUBLISH_HOST=0.0.0.0 (or your NAS IP), any OPTOUTOS_WEB_PORT,
+      # and OPTOUTOS_ALLOWED_ORIGIN to match the URL you open in your browser.
+      - "${OPTOUTOS_PUBLISH_HOST:-127.0.0.1}:${OPTOUTOS_WEB_PORT:-4173}:4173"
     environment:
       OPTOUTOS_WEB_HOST: "0.0.0.0"
       OPTOUTOS_WEB_PORT: "4173"
@@ -33,7 +38,7 @@ services:
       # Optional Bitwarden Secrets Manager backend (supply via shell env or untracked .env):
       BWS_ACCESS_TOKEN: ${BWS_ACCESS_TOKEN:-}
       OPTOUTOS_BWS_SECRET_ID: ${OPTOUTOS_BWS_SECRET_ID:-}
-      # Optional exact HTTPS origin when fronted by a TLS reverse proxy with auth:
+      # Required when accessing over LAN or a reverse proxy (exact origin, e.g. http://<nas-ip>:4173 or https://<fqdn>):
       OPTOUTOS_ALLOWED_ORIGIN: ${OPTOUTOS_ALLOWED_ORIGIN:-}
       # Optional self-hosted solver endpoints:
       FLARESOLVERR_URL: ${FLARESOLVERR_URL:-}

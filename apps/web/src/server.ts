@@ -208,7 +208,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
       const origin = c.req.header("origin");
       if (origin && !LOCALHOST_ORIGIN_RE.test(origin) && origin !== allowedOrigin) {
-        return c.json({ error: "Cross-origin requests are not allowed." }, 403);
+        return c.json(
+          {
+            error:
+              "Cross-origin requests are not allowed. If accessing over LAN or a reverse proxy, set OPTOUTOS_ALLOWED_ORIGIN to this exact origin.",
+          },
+          403,
+        );
       }
     }
     await next();

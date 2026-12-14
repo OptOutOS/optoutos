@@ -121,7 +121,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Validate compose.yml
-        run: docker compose config -q
+        run: |
+          docker compose config -q
+          OPTOUTOS_PUBLISH_HOST=0.0.0.0 OPTOUTOS_WEB_PORT=4180 docker compose config | grep -q "published: \"4180\""
 
       - name: Build container image
         run: docker build -t optoutos:ci .

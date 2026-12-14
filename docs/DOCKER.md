@@ -65,30 +65,44 @@ BWS_ACCESS_TOKEN=... OPTOUTOS_BWS_SECRET_ID=... \
   schedule-run --bws-secret-id "$OPTOUTOS_BWS_SECRET_ID"
 ```
 
-## Security model & remote NAS access (Synology / homelab)
+## Security model & NAS / LAN access (Synology / homelab)
 
-By default, `compose.yml` publishes the Web UI **strictly on host loopback**
-(`127.0.0.1:4173:4173`), and `apps/web` accepts state-changing API requests
-only from `localhost` / `127.0.0.1` origins.
+By default, `compose.yml` publishes on `127.0.0.1:4173` (`OPTOUTOS_PUBLISH_HOST=127.0.0.1`),
+and `apps/web` accepts state-changing API requests only from `localhost` / `127.0.0.1`
+origins unless `OPTOUTOS_ALLOWED_ORIGIN` is explicitly set.
 
-**Never expose port `4173` directly on a LAN or the internet.** OptOutOS keeps
-an unlocked household session in memory with no separate user login. If you
-run the container on a Synology NAS or Linux homelab box, choose one of these
-two safe access patterns:
+To serve OptOutOS directly on your NAS / LAN IP (and any host port you want):
 
-1. **SSH local port-forward (simplest — zero config changes):**
-   ```bash
-   ssh -N -L 4173:127.0.0.1:4173 user@your-nas
-   ```
-   Then browse to `http://127.0.0.1:4173` on your workstation.
-2. **TLS reverse proxy with authentication (Authelia, Authentik, Tailscale Serve, or mTLS):**
-   Keep the container port bound to `127.0.0.1:4173:4173`, proxy to it over
-   HTTPS behind your auth layer, and set the exact HTTPS origin:
-   ```bash
-   OPTOUTOS_ALLOWED_ORIGIN=https://optout.example.test
-   ```
-   `OPTOUTOS_ALLOWED_ORIGIN` fails closed on startup if given a wildcard,
-   trailing slash, path, or non-localhost plaintext `http://` URL.
+```bash
+OPTOUTOS_PUBLISH_HOST=0.0.0.0 \
+OPTOUTOS_WEB_PORT=4173 \
+OPTOUTOS_ALLOWED_ORIGIN=http://<nas-ip>:4173 \
+  docker compose up -d --build
+```
+
+You can also bind `OPTOUTOS_PUBLISH_HOST` to your NAS's specific LAN IP instead
+of `0.0.0.0`, and set `OPTOUTOS_WEB_PORT` to any free host port (just keep the
+port in `OPTOUTOS_ALLOWED_ORIGIN` matching the URL you open in your browser).
+
+> **Tradeoff to know before using plaintext LAN HTTP:**
+> `OPTOUTOS_ALLOWED_ORIGIN` keeps cross-site CSRF and DNS-rebinding protection
+> intact (arbitrary websites still receive `403`), and rejects wildcards, paths,
+> and trailing slashes. However, OptOutOS holds an unlocked household session
+> in memory with no separate user login, and plaintext `http://` sends your
+> unlock passphrase and decrypted PII unencrypted over that LAN segment.
+> Click **Lock** when done, keep it on a trusted homelab VLAN (never exposed to
+> the internet), and prefer fronting it with HTTPS + auth when convenient:
+
+- **HTTPS reverse proxy (Synology Reverse Proxy / Caddy / Traefik / Tailscale Serve):**
+  Keep `OPTOUTOS_PUBLISH_HOST=127.0.0.1`, proxy HTTPS to `127.0.0.1:4173`, and set:
+  ```bash
+  OPTOUTOS_ALLOWED_ORIGIN=https://<your-fqdn>
+  ```
+- **SSH local port-forward (zero extra config):**
+  ```bash
+  ssh -N -L 4173:127.0.0.1:4173 user@<nas-ip>
+  ```
+  Then open `http://127.0.0.1:4173` on your workstation.
 
 ## Container runtime notes
 
