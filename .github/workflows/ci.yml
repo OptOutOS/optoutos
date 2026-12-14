@@ -122,8 +122,10 @@ jobs:
 
       - name: Validate compose.yml
         run: |
+          set -euo pipefail
           docker compose config -q
-          OPTOUTOS_PUBLISH_HOST=0.0.0.0 OPTOUTOS_WEB_PORT=4180 docker compose config | grep -q "published: \"4180\""
+          COMPOSE_OUT=$(OPTOUTOS_PUBLISH_HOST=0.0.0.0 OPTOUTOS_WEB_PORT=4180 docker compose config)
+          grep -q 'published: "4180"' <<< "$COMPOSE_OUT"
 
       - name: Build container image
         run: docker build -t optoutos:ci .
@@ -133,7 +135,8 @@ jobs:
           set -euo pipefail
           test "$(docker run --rm --entrypoint id optoutos:ci -un)" = "pwuser"
           docker run --rm --entrypoint bws optoutos:ci --version
-          docker run --rm --entrypoint node optoutos:ci apps/cli/dist/cli.js list-brokers | grep -q "spokeo"
+          BROKERS=$(docker run --rm --entrypoint node optoutos:ci apps/cli/dist/cli.js list-brokers)
+          grep -q "spokeo" <<< "$BROKERS"
           docker run --rm --init --shm-size=1g --security-opt=no-new-privileges:true --entrypoint node optoutos:ci -e '
             import("playwright").then(async ({ chromium }) => {
               const browser = await chromium.launch({ headless: true });
@@ -145,10 +148,12 @@ jobs:
             });
           '
 
-      - name: Smoke-test Web UI container on loopback
+      - name: Smoke-test Web UI container (loopback + explicit LAN origin)
         run: |
           set -euo pipefail
-          CID=$(docker run -d --init --shm-size=1g --security-opt=no-new-privileges:true -p 127.0.0.1:4173:4173 optoutos:ci)
+          CID=$(docker run -d --init --shm-size=1g --security-opt=no-new-privileges:true \
+            -e OPTOUTOS_ALLOWED_ORIGIN=http://203.0.113.10:4173 \
+            -p 127.0.0.1:4173:4173 optoutos:ci)
           trap 'docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
 
           for _ in $(seq 1 20); do
@@ -159,9 +164,13 @@ jobs:
           done
 
           HEADERS=$(curl -fsSI http://127.0.0.1:4173/api/unlock/status)
-          echo "$HEADERS" | grep -qi "cache-control:.*no-store"
+          grep -qi "cache-control:.*no-store" <<< "$HEADERS"
 
-          STATUS=$(curl -sS -o /dev/null -w "%{http_code}" -X POST -H "Origin: https://evil.example" http://127.0.0.1:4173/api/lock)
-          test "$STATUS" = "403"
+          LAN_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" -X POST -H "Origin: http://203.0.113.10:4173" http://127.0.0.1:4173/api/lock)
+          test "$LAN_STATUS" = "200"
 
-          curl -fsS http://127.0.0.1:4173/ | grep -qi "OptOutOS"
+          EVIL_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" -X POST -H "Origin: https://evil.example" http://127.0.0.1:4173/api/lock)
+          test "$EVIL_STATUS" = "403"
+
+          HTML=$(curl -fsS http://127.0.0.1:4173/)
+          grep -qi "OptOutOS" <<< "$HTML"
