@@ -10,6 +10,7 @@ import {
   listJurisdictions,
 } from "@optoutos/core";
 import { buildServer } from "./server.js";
+import { withCookieJar } from "./test-cookie-jar.js";
 
 const PASS = "synthetic-test-passphrase";
 const PERSON_EMAIL = "alex@example.com";
@@ -61,10 +62,10 @@ describe("email draft, status, and jurisdiction routes", () => {
     storePath = join(storeDir, "household.enc.json");
     process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
     adapter = makeAdapter();
-    app = buildServer({
+    app = withCookieJar(buildServer({
       getAdapter: (id) => id === brokerId ? adapter : undefined,
       withBrowserPage: async (fn) => fn({} as Page),
-    });
+    }));
     await unlock();
     const created = await app.request("/api/people", {
       method: "POST",

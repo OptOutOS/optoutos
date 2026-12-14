@@ -156,7 +156,7 @@ export class AdvancedBackgroundChecksAdapter implements BrokerAdapter {
     relatedBrands: ["Advanced Background Checks", "US Phone Book", "FastPeopleSearch"],
   } as const;
   readonly method = "form" as const;
-  readonly searchUrl = "https://advancedbackgroundchecks.com/";
+  readonly searchUrl = "https://www.advancedbackgroundchecks.com/";
   readonly optOutUrl = "https://www.advancedbackgroundchecks.com/opt-out";
   readonly requiredFields = ["firstName", "lastName", "emails"] as const;
   readonly searchFields = ["firstName", "lastName"] as const;
