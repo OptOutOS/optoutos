@@ -70,7 +70,7 @@ See `packages/core/src/brokers/` for the per-broker config/adapter status.
 docker compose up -d --build
 ```
 
-Open **http://127.0.0.1:4173** in your browser. The container image bundles Node, matching Playwright Chromium, and the SHA-256-verified Bitwarden Secrets Manager CLI (`bws`), runs strictly as non-root `pwuser`, and binds port `4173` to host loopback (`127.0.0.1`) by default. See [docs/DOCKER.md](docs/DOCKER.md) for Bitwarden Secrets Manager mode, the optional internal-only `--profile flaresolverr` sidecar, one-shot `schedule-run`, and safe Synology/NAS remote-access setup.
+Open **http://127.0.0.1:4173** in your browser (or set `OPTOUTOS_PUBLISH_HOST`, `OPTOUTOS_WEB_PORT`, and `OPTOUTOS_ALLOWED_ORIGIN` to serve on a NAS/LAN IP and custom port). The container image bundles Node, matching Playwright Chromium, and the SHA-256-verified Bitwarden Secrets Manager CLI (`bws`), and runs strictly as non-root `pwuser`. See [docs/DOCKER.md](docs/DOCKER.md) for NAS/LAN setup, Bitwarden Secrets Manager mode, the optional internal-only `--profile flaresolverr` sidecar, and one-shot `schedule-run`.
 
 ## Quick start (local Node development)
 

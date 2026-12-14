@@ -29,9 +29,10 @@ function parseHost(raw: string): string {
 }
 
 /**
- * Validates an optional reverse-proxy Origin allowlist entry (OPTOUTOS_ALLOWED_ORIGIN).
- * Requires canonical origin syntax with no path, query, fragment, or trailing slash.
- * Non-localhost origins MUST use https:// so decrypted PII is never exposed over plaintext LAN HTTP.
+ * Validates an optional Origin allowlist entry (OPTOUTOS_ALLOWED_ORIGIN) for
+ * LAN or reverse-proxy access. Requires canonical origin syntax with no path,
+ * query, fragment, trailing slash, or wildcard so CSRF and DNS-rebinding
+ * protection stay intact.
  */
 export function parseAllowedOrigin(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
@@ -43,13 +44,13 @@ export function parseAllowedOrigin(raw: string | undefined): string | undefined 
     parsed = new URL(trimmed);
   } catch {
     throw new Error(
-      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Expected an exact origin such as "https://optout.example.test".`,
+      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Expected an exact origin such as "https://optout.example.test" or "http://203.0.113.10:4173".`,
     );
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error(
-      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Origin must use https:// (or http:// for localhost only).`,
+      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Origin must use http:// or https://.`,
     );
   }
 
@@ -59,13 +60,21 @@ export function parseAllowedOrigin(raw: string | undefined): string | undefined 
     );
   }
 
-  if (parsed.protocol === "http:" && !LOCALHOST_ORIGIN_HOSTS.has(parsed.hostname)) {
-    throw new Error(
-      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Non-localhost origins must use https:// (plaintext HTTP is only allowed on localhost).`,
-    );
-  }
-
   return parsed.origin;
+}
+
+/**
+ * Returns true when an explicitly configured origin uses plaintext http://
+ * outside localhost, so the CLI can emit a clear transport-security warning.
+ */
+export function isNonLocalhostPlaintextOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === "http:" && !LOCALHOST_ORIGIN_HOSTS.has(parsed.hostname);
+  } catch {
+    return false;
+  }
 }
 
 function parsePort(raw: string): number {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseAllowedOrigin, parseWebCliArgs } from "./cli-args.js";
+import { isNonLocalhostPlaintextOrigin, parseAllowedOrigin, parseWebCliArgs } from "./cli-args.js";
 
 describe("parseWebCliArgs", () => {
   it("defaults to host 127.0.0.1, port 4173, and ~/.optoutos/household.enc.json when no env or flags are given", () => {
@@ -60,17 +60,21 @@ describe("parseAllowedOrigin", () => {
     expect(parseAllowedOrigin("   ")).toBeUndefined();
   });
 
-  it("accepts exact https origins and localhost http origins", () => {
+  it("accepts exact https origins, localhost http origins, and explicit LAN http origins", () => {
     expect(parseAllowedOrigin("https://optout.example.test")).toBe("https://optout.example.test");
     expect(parseAllowedOrigin("https://optout.example.test:8443")).toBe(
       "https://optout.example.test:8443",
     );
     expect(parseAllowedOrigin("http://localhost:8080")).toBe("http://localhost:8080");
     expect(parseAllowedOrigin("http://127.0.0.1:4173")).toBe("http://127.0.0.1:4173");
+    expect(parseAllowedOrigin("http://203.0.113.10:4173")).toBe("http://203.0.113.10:4173");
+    expect(isNonLocalhostPlaintextOrigin("http://203.0.113.10:4173")).toBe(true);
+    expect(isNonLocalhostPlaintextOrigin("http://127.0.0.1:4173")).toBe(false);
+    expect(isNonLocalhostPlaintextOrigin("https://optout.example.test")).toBe(false);
+    expect(isNonLocalhostPlaintextOrigin(undefined)).toBe(false);
   });
 
-  it("rejects non-localhost plaintext http, wildcards, and origins with paths or trailing slashes", () => {
-    expect(() => parseAllowedOrigin("http://optout.example.test")).toThrow(/https/i);
+  it("rejects wildcards, non-http(s) schemes, and origins with paths or trailing slashes", () => {
     expect(() => parseAllowedOrigin("*")).toThrow(/origin/i);
     expect(() => parseAllowedOrigin("https://optout.example.test/")).toThrow(/origin/i);
     expect(() => parseAllowedOrigin("https://optout.example.test/app")).toThrow(/origin/i);

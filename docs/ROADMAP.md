@@ -39,10 +39,11 @@ repeatably. Concretely:
 - [x] A packaged install path that isn't "clone the repo and run npm build"
       — ✅ Docker / Rancher Desktop container shipped (2026-12-14):
       multi-stage `Dockerfile` (`mcr.microsoft.com/playwright:v1.66.0-noble`,
-      non-root `pwuser`, SHA-256-verified `bws` CLI v2.1.0), loopback-bound
-      `compose.yml` with optional internal-only `--profile flaresolverr`
-      and `--profile cli` (`schedule-run`) services, opt-in
-      `OPTOUTOS_WEB_HOST` + fail-closed HTTPS `OPTOUTOS_ALLOWED_ORIGIN`,
+      non-root `pwuser`, SHA-256-verified `bws` CLI v2.1.0), configurable
+      `compose.yml` (`OPTOUTOS_PUBLISH_HOST` + `OPTOUTOS_WEB_PORT` defaulting
+      to `127.0.0.1:4173`, plus optional internal-only `--profile flaresolverr`
+      and `--profile cli` (`schedule-run`) services), opt-in
+      `OPTOUTOS_WEB_HOST` + exact-origin `OPTOUTOS_ALLOWED_ORIGIN`,
       and `docs/DOCKER.md`. (Native desktop installer still deferred.)
 
 **Current honest status: working spike / pre-alpha with a hardened core.**
