@@ -162,4 +162,23 @@ describe("repository leak scanner", () => {
     const findings = trackedFilesWithLeaks();
     expect(findings, findings.join("\n")).toEqual([]);
   });
+
+  it("keeps Dockerfile Playwright base image version locked to package-lock.json", () => {
+    const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const lock = JSON.parse(readFileSync(resolve(repositoryRoot, "package-lock.json"), "utf8")) as {
+      packages?: Record<string, { version?: string }>;
+    };
+    const installedVersion = lock.packages?.["node_modules/playwright"]?.version;
+    expect(installedVersion).toBeTruthy();
+
+    const dockerfile = readFileSync(resolve(repositoryRoot, "Dockerfile"), "utf8");
+    const tags = Array.from(
+      dockerfile.matchAll(/mcr\.microsoft\.com\/playwright:v([0-9]+\.[0-9]+\.[0-9]+)-/g),
+      (m: RegExpMatchArray) => m[1],
+    );
+    expect(tags.length).toBeGreaterThanOrEqual(2);
+    for (const tag of tags) {
+      expect(tag).toBe(installedVersion);
+    }
+  });
 });

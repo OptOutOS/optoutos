@@ -103,7 +103,7 @@ Follow-Up workflow** across 9 brokers with verified compliance emails, 25
 privacy-law jurisdictions + California DROP, local Paste Broker Reply
 triage, and encrypted request lifecycle tracking, plus a non-PII audit log
 viewer) is built and packaged as a multi-stage Docker / Rancher Desktop
-container (`Dockerfile`, `compose.yml`, `docs/DOCKER.md`), backed by 424
+container (`Dockerfile`, `compose.yml`, `docs/DOCKER.md`), backed by 425
 passing tests (including a CI repo-hygiene PII/secret leak-check guardrail
 and a live CI container build and smoke test). Zero real removal
 submissions have completed end to end yet. See

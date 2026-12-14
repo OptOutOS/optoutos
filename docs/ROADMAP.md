@@ -38,7 +38,7 @@ repeatably. Concretely:
       privacyguides.org), non-PII JSONL audit log. See docs/SCHEDULING.md.
 - [x] A packaged install path that isn't "clone the repo and run npm build"
       — ✅ Docker / Rancher Desktop container shipped (2026-12-14):
-      multi-stage `Dockerfile` (`mcr.microsoft.com/playwright:v1.65.2-noble`,
+      multi-stage `Dockerfile` (`mcr.microsoft.com/playwright:v1.66.0-noble`,
       non-root `pwuser`, SHA-256-verified `bws` CLI v2.1.0), loopback-bound
       `compose.yml` with optional internal-only `--profile flaresolverr`
       and `--profile cli` (`schedule-run`) services, opt-in
@@ -88,8 +88,8 @@ end-to-end verified removals on most brokers still remain ahead.
 - CI/security: GitHub Actions CI (`lint`, `typecheck`, `build`, `test`
   across `packages/core`, `apps/cli`, and `apps/web`, plus Docker image
   build and live container smoke test), Dependabot alerts and version
-  updates, CI repo-hygiene PII/secret leak test, and **424 tests passing
-  across 40 test files** (323 core + 40 CLI + 61 web). The repository is
+  updates, CI repo-hygiene PII/secret leak test, and **425 tests passing
+  across 40 test files** (324 core + 40 CLI + 61 web). The repository is
   currently private on GitHub Free, so CodeQL is gated on
   `repository.private == false` (advanced setup excluding
   `__fixtures__/**`, ready if made public) and GitHub branch protection /

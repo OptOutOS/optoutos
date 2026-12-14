@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1.7
 
-# Base image matches package.json's pinned playwright version (multi-arch amd64 + arm64,
+# Base image matches package.json's exact pinned playwright version (multi-arch amd64 + arm64,
 # Node 26, Chromium pre-installed at /ms-playwright, and built-in non-root `pwuser`).
-FROM mcr.microsoft.com/playwright:v1.65.2-noble AS builder
+FROM mcr.microsoft.com/playwright:v1.66.0-noble AS builder
 
 ARG TARGETARCH
 ARG BWS_VERSION=2.1.0
@@ -47,7 +47,7 @@ RUN npm run build --workspace=@optoutos/core \
  && npm run build --workspace=@optoutos/web \
  && npm prune --omit=dev
 
-FROM mcr.microsoft.com/playwright:v1.65.2-noble AS runtime
+FROM mcr.microsoft.com/playwright:v1.66.0-noble AS runtime
 
 LABEL org.opencontainers.image.title="OptOutOS" \
       org.opencontainers.image.description="Local-first personal data broker removal tool" \
