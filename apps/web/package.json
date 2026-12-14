@@ -17,9 +17,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.12",
     "@optoutos/core": "*",
-    "hono": "^4.13.24",
-    "playwright": "^1.47.0"
+    "hono": "^5.0.3",
+    "playwright": "^1.65.2"
   }
 }

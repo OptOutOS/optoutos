@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "cheerio": "^1.2.0",
-    "playwright": "^1.47.0",
+    "playwright": "^1.65.2",
     "zod": "^4.6.7"
   }
 }
