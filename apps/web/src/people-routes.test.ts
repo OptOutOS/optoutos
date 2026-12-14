@@ -3,6 +3,7 @@ import { rm, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildServer } from "./server.js";
+import { withCookieJar } from "./test-cookie-jar.js";
 import type { Hono } from "hono";
 
 /**
@@ -33,7 +34,7 @@ describe("household management routes", () => {
     storeDir = await mkdtemp(join(tmpdir(), "optoutos-web-test-"));
     storePath = join(storeDir, "household.enc.json");
     process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
-    app = buildServer();
+    app = withCookieJar(buildServer());
   });
 
   afterEach(async () => {

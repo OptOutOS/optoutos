@@ -137,7 +137,10 @@ jobs:
           docker run --rm --entrypoint bws optoutos:ci --version
           BROKERS=$(docker run --rm --entrypoint node optoutos:ci apps/cli/dist/cli.js list-brokers)
           grep -q "spokeo" <<< "$BROKERS"
-          docker run --rm --init --shm-size=1g --security-opt=no-new-privileges:true --entrypoint node optoutos:ci -e '
+          docker run --rm --init --cap-drop=ALL --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=256m --memory=2g --pids-limit=512 \
+            --shm-size=1g --security-opt=no-new-privileges:true \
+            --entrypoint node optoutos:ci -e '
             import("playwright").then(async ({ chromium }) => {
               const browser = await chromium.launch({ headless: true });
               const page = await browser.newPage();
@@ -148,10 +151,12 @@ jobs:
             });
           '
 
-      - name: Smoke-test Web UI container (default HTTPS + healthcheck + explicit LAN origin)
+      - name: Smoke-test hardened Web UI container (CIS Docker + DISA STIG + default HTTPS)
         run: |
           set -euo pipefail
-          CID=$(docker run -d --init --shm-size=1g --security-opt=no-new-privileges:true \
+          CID=$(docker run -d --init --cap-drop=ALL --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=256m --memory=2g --pids-limit=512 \
+            --shm-size=1g --security-opt=no-new-privileges:true \
             -e OPTOUTOS_ALLOWED_ORIGIN=https://203.0.113.10:4173 \
             -p 127.0.0.1:4173:4173 optoutos:ci)
           CERT_FILE=$(mktemp)
@@ -174,6 +179,14 @@ jobs:
 
           HEADERS=$(curl -fsSI --cacert "$CERT_FILE" https://127.0.0.1:4173/api/unlock/status)
           grep -qi "cache-control:.*no-store" <<< "$HEADERS"
+          grep -qi "content-security-policy:.*default-src 'self'" <<< "$HEADERS"
+          grep -qi "x-frame-options:.*DENY" <<< "$HEADERS"
+          grep -qi "x-content-type-options:.*nosniff" <<< "$HEADERS"
+          grep -qi "referrer-policy:.*no-referrer" <<< "$HEADERS"
+
+          # Verify missing-Origin rejection on LAN deployments (DISA STIG V-222603).
+          MISSING_ORIGIN_STATUS=$(curl -sS --cacert "$CERT_FILE" -o /dev/null -w "%{http_code}" -X POST https://127.0.0.1:4173/api/lock)
+          test "$MISSING_ORIGIN_STATUS" = "403"
 
           LAN_STATUS=$(curl -sS --cacert "$CERT_FILE" -o /dev/null -w "%{http_code}" -X POST -H "Origin: https://203.0.113.10:4173" https://127.0.0.1:4173/api/lock)
           test "$LAN_STATUS" = "200"

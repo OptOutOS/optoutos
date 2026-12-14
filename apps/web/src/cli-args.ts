@@ -12,11 +12,14 @@ export interface ParsedWebCliArgs {
   tlsDir: string;
   tlsCertPath: string | undefined;
   tlsKeyPath: string | undefined;
+  sessionIdleMinutes: number;
 }
 
 export const DEFAULT_WEB_HOST = "127.0.0.1";
 export const DEFAULT_WEB_PORT = 4173;
 export const DEFAULT_TLS_MODE: TlsMode = "auto";
+/** DISA ASD STIG V-222389: default 15-minute session inactivity auto-lock. */
+export const DEFAULT_SESSION_IDLE_MINUTES = 15;
 export const ALLOWED_WEB_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "0.0.0.0"]);
 const LOCALHOST_ORIGIN_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
@@ -28,6 +31,22 @@ function parseTlsMode(raw: string): TlsMode {
   const mode = raw.trim().toLowerCase();
   if (mode === "auto" || mode === "off") return mode;
   throw new Error(`Invalid TLS mode: "${raw}". Allowed values for --tls / OPTOUTOS_TLS are: auto, off.`);
+}
+
+export function parseSessionIdleMinutes(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_SESSION_IDLE_MINUTES;
+  if (!/^\d+$/.test(raw.trim())) {
+    throw new Error(
+      `Invalid OPTOUTOS_SESSION_IDLE_MINUTES: "${raw}". Expected a non-negative integer (minutes; 0 disables idle auto-lock).`,
+    );
+  }
+  const minutes = Number(raw.trim());
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
+    throw new Error(
+      `Invalid OPTOUTOS_SESSION_IDLE_MINUTES: "${raw}". Expected an integer between 0 and 1440.`,
+    );
+  }
+  return minutes;
 }
 
 function parseHost(raw: string): string {
@@ -163,6 +182,17 @@ export function parseWebCliArgs(
     join(dirname(storePath ?? defaultLocalStorePath()), "tls");
   const tlsCertPath = env.OPTOUTOS_TLS_CERT?.trim() || undefined;
   const tlsKeyPath = env.OPTOUTOS_TLS_KEY?.trim() || undefined;
+  const sessionIdleMinutes = parseSessionIdleMinutes(env.OPTOUTOS_SESSION_IDLE_MINUTES);
 
-  return { help, host, port, storePath, tlsMode, tlsDir, tlsCertPath, tlsKeyPath };
+  return {
+    help,
+    host,
+    port,
+    storePath,
+    tlsMode,
+    tlsDir,
+    tlsCertPath,
+    tlsKeyPath,
+    sessionIdleMinutes,
+  };
 }

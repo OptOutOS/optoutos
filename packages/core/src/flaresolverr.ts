@@ -43,7 +43,28 @@ export interface FlareSolverrSolution {
 export class FlareSolverrError extends Error {}
 
 /**
- * Verified live 2026-09-09 against a locally-run FlareSolverr 3.5.0 instance:
+ * Default timeout for FlareSolverr / Byparr challenge solving (90 seconds).
+ * Slower NAS hosts (e.g. Synology Celeron units) can spend 15-25 seconds just
+ * launching headless Chrome/Firefox before Cloudflare's challenge begins.
+ * Override via FLARESOLVERR_TIMEOUT_MS (clamped between 10s and 300s).
+ */
+export const DEFAULT_FLARESOLVERR_TIMEOUT_MS = 90000;
+
+export function getFlareSolverrTimeoutFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.FLARESOLVERR_TIMEOUT_MS?.trim();
+  if (!raw) return DEFAULT_FLARESOLVERR_TIMEOUT_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 10000 || parsed > 300000) {
+    return DEFAULT_FLARESOLVERR_TIMEOUT_MS;
+  }
+  return Math.round(parsed);
+}
+
+/**
+ * Verified live 2026-09-09 against a locally-run FlareSolverr 3.5.0 instance
+ * (and compatible with drop-in Byparr /v1 instances):
  *   - Advanced Background Checks (advancedbackgroundchecks.com/opt-out): SOLVED — real form HTML returned.
  *   - Spokeo (spokeo.com/optout): SOLVED — real page HTML returned.
  *   - USPhonebook (usphonebook.com/opt-out): SOLVED — real form HTML returned.
@@ -59,10 +80,25 @@ export class FlareSolverrError extends Error {}
  *     actual response body/title, not just trust FlareSolverr's own status,
  *     before assuming a real page was reached. See isLikelyStillChallenged().
  */
-export class FlareSolverrClient {
-  constructor(private readonly baseUrl: string) {}
+function safeHostForError(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "<target-host>";
+  }
+}
 
-  async solve(url: string, maxTimeoutMs = 60000): Promise<FlareSolverrSolution> {
+export class FlareSolverrClient {
+  private readonly baseUrl: string;
+
+  constructor(baseUrl: string) {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+  }
+
+  async solve(
+    url: string,
+    maxTimeoutMs = getFlareSolverrTimeoutFromEnv(),
+  ): Promise<FlareSolverrSolution> {
     const res = await fetch(`${this.baseUrl}/v1`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -73,9 +109,11 @@ export class FlareSolverrClient {
       }),
     });
 
-    const data = (await res.json()) as {
-      status: string;
-      message: string;
+    const rawText = await res.text();
+    let data: {
+      status?: string;
+      message?: string;
+      detail?: string;
       solution?: {
         url: string;
         status: number;
@@ -85,11 +123,18 @@ export class FlareSolverrClient {
         userAgent: string;
       };
     };
+    const targetHost = safeHostForError(url);
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      throw new FlareSolverrError(
+        `FlareSolverr returned non-JSON HTTP ${res.status} for ${targetHost}`,
+      );
+    }
 
     if (data.status !== "ok" || !data.solution) {
-      throw new FlareSolverrError(
-        `FlareSolverr failed to solve ${url}: ${data.message ?? "unknown error"}`,
-      );
+      const reason = data.message ?? data.detail ?? `HTTP ${res.status} unknown error`;
+      throw new FlareSolverrError(`FlareSolverr failed to solve ${targetHost}: ${reason}`);
     }
 
     const solution: FlareSolverrSolution = {
@@ -125,7 +170,8 @@ export class FlareSolverrClient {
       lower.includes("cf-turnstile") ||
       lower.includes("confirm you\u2019re human") ||
       lower.includes("confirm you're human") ||
-      lower.includes("checking your browser")
+      lower.includes("checking your browser") ||
+      lower.includes("performing security verification")
     );
   }
 }

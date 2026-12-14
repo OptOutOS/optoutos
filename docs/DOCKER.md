@@ -141,3 +141,15 @@ Then open `https://127.0.0.1:4173` on your workstation.
 - **Email deletion links (`mailto:`):** rendered client-side in your browser,
   so clicking **Open in Mail App ↗** still opens your workstation's local
   email client even when the container runs on a NAS.
+- **CIS Docker & DISA STIG hardening:** `compose.yml` ships with `cap_drop: [ALL]`,
+  `read_only: true` + `noexec,nosuid` `/tmp` tmpfs, `pids_limit: 512`, `mem_limit: 2g`,
+  `no-new-privileges:true`, strict CSP/clickjacking headers, `HttpOnly; SameSite=Strict; Secure`
+  session cookies, and a 15-minute inactivity auto-lock (`OPTOUTOS_SESSION_IDLE_MINUTES`).
+  See [SECURITY_BENCHMARKS.md](./SECURITY_BENCHMARKS.md) for the full control matrix.
+- **Cloudflare solver fallback (Byparr):** if Chrome-based FlareSolverr hits upstream
+  Cloudflare Turnstile timeouts (e.g., `FlareSolverr/FlareSolverr#1835`), switch to the
+  Camoufox/Firefox drop-in profile without changing OptOutOS code:
+  ```bash
+  FLARESOLVERR_URL=http://byparr:8191 docker compose --profile byparr up -d
+  ```
+  You can also raise `FLARESOLVERR_TIMEOUT_MS` (default `90000`) on slower NAS CPUs.

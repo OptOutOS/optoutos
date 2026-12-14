@@ -5,7 +5,10 @@ import { join } from "node:path";
 import type { Hono } from "hono";
 import type { BrokerAdapter, RemovalResult } from "@optoutos/core";
 import type { Page } from "playwright";
-import { buildServer } from "./server.js";
+import { buildServer as rawBuildServer } from "./server.js";
+import { withCookieJar } from "./test-cookie-jar.js";
+
+const buildServer: typeof rawBuildServer = (options) => withCookieJar(rawBuildServer(options));
 
 /**
  * TDD for Web GUI run control (GitHub issue #15) + audit logs + system status.

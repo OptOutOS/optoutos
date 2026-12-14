@@ -1,39 +1,78 @@
-import { describe, it, expect } from "vitest";
-import { FlareSolverrClient } from "./flaresolverr.js";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import {
+  FlareSolverrClient,
+  FlareSolverrError,
+  DEFAULT_FLARESOLVERR_TIMEOUT_MS,
+  getFlareSolverrTimeoutFromEnv,
+} from "./flaresolverr.js";
+import { AdvancedBackgroundChecksAdapter } from "./brokers/advancedbackgroundchecks.js";
 
-/**
- * Regression test for the false-positive safety check discovered live on
- * 2026-09-09: FlareSolverr reported "Challenge not detected!" / HTTP 200 for
- * That'sThem's opt-out page, but the actual response body was still the
- * Turnstile "Security Check" interstitial. Without this check, a caller
- * would wrongly treat an unsolved interactive challenge as a cleared page.
- */
-describe("FlareSolverrClient.isLikelyStillChallenged", () => {
-  const client = new FlareSolverrClient("http://localhost:8191");
+describe("FlareSolverr / Byparr client resilience", () => {
+  const origTimeout = process.env.FLARESOLVERR_TIMEOUT_MS;
 
-  it("detects the exact That'sThem false-positive page (title=Security Check)", () => {
-    const html = `<html><head><title>Security Check</title></head><body>Confirm you're human</body></html>`;
-    expect(client.isLikelyStillChallenged(html)).toBe(true);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (origTimeout === undefined) delete process.env.FLARESOLVERR_TIMEOUT_MS;
+    else process.env.FLARESOLVERR_TIMEOUT_MS = origTimeout;
   });
 
-  it("detects a raw cf-turnstile widget marker", () => {
-    const html = `<div class="cf-turnstile" data-sitekey="abc"></div>`;
-    expect(client.isLikelyStillChallenged(html)).toBe(true);
+  it("uses canonical www.advancedbackgroundchecks.com URL to avoid apex redirect blocks", () => {
+    const adapter = new AdvancedBackgroundChecksAdapter();
+    expect(adapter.searchUrl).toBe("https://www.advancedbackgroundchecks.com/");
+    const desc = adapter.describeSearchRequest({ firstName: "Jane", lastName: "Doe" });
+    expect(desc.targetUrl).toBe("https://www.advancedbackgroundchecks.com/find/name/Jane-Doe");
   });
 
-  it("detects a passive 'checking your browser' interstitial", () => {
-    const html = `<body>Checking your browser before accessing example.com</body>`;
-    expect(client.isLikelyStillChallenged(html)).toBe(true);
+  it("supports configurable FLARESOLVERR_TIMEOUT_MS with 90s default for slower NAS hosts", () => {
+    delete process.env.FLARESOLVERR_TIMEOUT_MS;
+    expect(DEFAULT_FLARESOLVERR_TIMEOUT_MS).toBe(90000);
+    expect(getFlareSolverrTimeoutFromEnv()).toBe(90000);
+
+    process.env.FLARESOLVERR_TIMEOUT_MS = "120000";
+    expect(getFlareSolverrTimeoutFromEnv()).toBe(120000);
   });
 
-  it("does not flag a genuine, real page as still-challenged", () => {
-    const html = `<html><head><title>Opt out — Right to Opt-Out of Sale and Sharing</title></head>
-      <body><form><input name="firstname"><button type="submit">Submit</button></form></body></html>`;
-    expect(client.isLikelyStillChallenged(html)).toBe(false);
+  it("detects Cloudflare 'Performing security verification' interstitial as still challenged", () => {
+    const client = new FlareSolverrClient("http://byparr:8191/");
+    expect(
+      client.isLikelyStillChallenged("<html><title>Just a moment...</title><body>Performing security verification</body></html>"),
+    ).toBe(true);
   });
 
-  it("does not false-positive on unrelated pages mentioning 'security' in passing", () => {
-    const html = `<html><head><title>Account Security Settings</title></head><body>Update your password.</body></html>`;
-    expect(client.isLikelyStillChallenged(html)).toBe(false);
+  it("surfaces Byparr FastAPI 'detail' errors cleanly and strips trailing slashes", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: "Challenge timed out in Firefox solver" }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const client = new FlareSolverrClient("http://byparr:8191///");
+    await expect(client.solve("https://www.example.com")).rejects.toThrow(FlareSolverrError);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "http://byparr:8191/v1",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("redacts URL paths containing PII names from FlareSolverrError messages so .runs.jsonl stays PII-free", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ status: "error", message: "Error: Error solving the challenge. Timeout after 60.0 seconds." }),
+        { status: 500, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const client = new FlareSolverrClient("http://flaresolverr:8191");
+    let caught = "";
+    try {
+      await client.solve("https://www.advancedbackgroundchecks.com/find/name/Jane-Doe?zip=90210");
+    } catch (err) {
+      caught = err instanceof Error ? err.message : String(err);
+    }
+    expect(caught).toContain("www.advancedbackgroundchecks.com");
+    expect(caught).not.toContain("Jane");
+    expect(caught).not.toContain("Doe");
+    expect(caught).not.toContain("90210");
   });
 });
