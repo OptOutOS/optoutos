@@ -88,12 +88,17 @@ export async function runScheduledChecks(
         }
 
         person.brokerRunHistory[adapter.brokerId] = {
+          ...person.brokerRunHistory[adapter.brokerId],
           lastRunAt: result.timestamp,
           lastStatus: result.status,
         };
 
         if (logger) {
-          await logger.record({ personId: person.id, result });
+          try {
+            await logger.record({ personId: person.id, result });
+          } catch {
+            // Audit log failure must not misclassify a completed broker action or abort remaining pairs.
+          }
         }
       } catch (err) {
         // Defense in depth: runRemoval() itself already catches
@@ -104,21 +109,26 @@ export async function runScheduledChecks(
         errorCount++;
         const timestamp = new Date().toISOString();
         person.brokerRunHistory[adapter.brokerId] = {
+          ...person.brokerRunHistory[adapter.brokerId],
           lastRunAt: timestamp,
           lastStatus: "failed",
         };
 
         if (logger) {
-          await logger.record({
-            personId: person.id,
-            result: {
-              broker: adapter.brokerId,
-              status: "failed",
-              timestamp,
-              evidence: {},
-              error: err instanceof Error ? err.message : String(err),
-            },
-          });
+          try {
+            await logger.record({
+              personId: person.id,
+              result: {
+                broker: adapter.brokerId,
+                status: "failed",
+                timestamp,
+                evidence: {},
+                error: err instanceof Error ? err.message : String(err),
+              },
+            });
+          } catch {
+            // Ignore secondary audit-log failure so remaining scheduled pairs still run.
+          }
         }
       }
     }

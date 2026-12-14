@@ -298,6 +298,16 @@ let systemStatus = {
 };
 let activeReviewBrokerId = null;
 let selectedReviewCandidateId = null;
+let activeEmailDraft = null;
+let activeEmailDraftKind = null;
+let activeEmailDraftCandidateId = null;
+let activeEmailClassification = null;
+let selectedEmailJurisdictionId = "";
+let emailJurisdictions = [];
+let emailDraftError = "";
+let emailDraftRequestSeq = 0;
+let emailDraftInFlight = false;
+let emailStatusInFlight = false;
 
 // ==================== API HELPER ====================
 async function api(path, options) {
@@ -451,6 +461,9 @@ async function refreshUnlockStatus() {
   const status = await api("/api/unlock/status");
 
   if (status.locked) {
+    activeReviewBrokerId = null;
+    clearEmailModalState();
+    reviewModalBackdrop.hidden = true;
     unlockScreen.hidden = false;
     appShell.hidden = true;
     lockButton.hidden = true;
@@ -566,6 +579,9 @@ lockButton.addEventListener("click", async () => {
   stopPolling();
   currentPersonId = null;
   latestResultsByBroker.clear();
+  activeReviewBrokerId = null;
+  clearEmailModalState();
+  reviewModalBackdrop.hidden = true;
   activeView = "household";
   await api("/api/lock", { method: "POST" });
   showToast("Vault locked and memory cleared.", "info");
@@ -608,8 +624,37 @@ function statusTone(status) {
   }
 }
 
+const STATUS_LABEL_OVERRIDES = {
+  wants_id: "Demands ID",
+  wants_details: "Demands Extra PII",
+  use_form: "Directed to Form",
+  click_link: "Confirm Link",
+  done_claimed: "Done (Broker Claim)",
+  no_record: "No Record Claimed",
+  final_notice_sent: "Final Notice Sent",
+};
+
+const EMAIL_FIELD_LABELS = {
+  firstName: "First name",
+  lastName: "Last name",
+  middleName: "Middle name",
+  email: "Reply email",
+  location: "City & state",
+  profileUrl: "Listing URL",
+  dateOfBirth: "Date of birth",
+  phones: "Phone numbers",
+  street: "Street address",
+  zip: "ZIP code",
+  relatives: "Linked relatives",
+};
+
+function formatEmailFieldLabel(key) {
+  return EMAIL_FIELD_LABELS[key] || key;
+}
+
 function formatStatusLabel(status) {
   if (!status) return "Never checked";
+  if (STATUS_LABEL_OVERRIDES[status]) return STATUS_LABEL_OVERRIDES[status];
   return status
     .replaceAll("_", " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
@@ -1177,10 +1222,481 @@ function copyTextWithToast(text, label = "Copied to clipboard.") {
   }
 }
 
+function clearEmailModalState() {
+  emailDraftRequestSeq += 1;
+  activeEmailDraft = null;
+  activeEmailDraftKind = null;
+  activeEmailDraftCandidateId = null;
+  activeEmailClassification = null;
+  selectedEmailJurisdictionId = "";
+  emailDraftError = "";
+  emailDraftInFlight = false;
+  emailStatusInFlight = false;
+}
+
+async function requestEmailDraft(kind, candidateId = null) {
+  const brokerId = activeReviewBrokerId;
+  const personId = currentPersonId;
+  if (!brokerId || !personId) return;
+  const person = cachedPeople.find((entry) => entry.id === personId);
+  if (!person || !Array.isArray(person.emails) || person.emails.length === 0) {
+    emailDraftError = "Add an email address to this person's profile first, so the broker can reply.";
+    showToast(emailDraftError, "danger");
+    renderReviewModal();
+    return;
+  }
+  emailDraftError = "";
+  const requestJurisdictionId = selectedEmailJurisdictionId;
+  const seq = ++emailDraftRequestSeq;
+  emailDraftInFlight = true;
+  renderReviewModal();
+  try {
+    const response = await api(`/api/people/${personId}/brokers/${brokerId}/email-draft`, {
+      method: "POST",
+      body: JSON.stringify({
+        kind,
+        ...(candidateId ? { candidateId } : {}),
+        ...(requestJurisdictionId ? { jurisdictionId: requestJurisdictionId } : {}),
+      }),
+    });
+    if (seq !== emailDraftRequestSeq || activeReviewBrokerId !== brokerId || currentPersonId !== personId) return;
+    emailDraftInFlight = false;
+    activeEmailDraft = response.draft;
+    activeEmailDraftKind = kind;
+    activeEmailDraftCandidateId = candidateId;
+    activeEmailClassification = null;
+    selectedEmailJurisdictionId = response.draft.jurisdictionId || selectedEmailJurisdictionId;
+    renderReviewModal();
+    const section = reviewModalBody.querySelector("#email-deletion-section");
+    if (section) section.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    if (seq !== emailDraftRequestSeq) return;
+    emailDraftInFlight = false;
+    emailDraftError = err.message;
+    showToast(err.message, "danger");
+    renderReviewModal();
+  }
+}
+
+async function updateEmailStatus(payload, successMessage) {
+  const brokerId = activeReviewBrokerId;
+  const personId = currentPersonId;
+  if (!brokerId || !personId || emailStatusInFlight) return null;
+  emailStatusInFlight = true;
+  renderReviewModal();
+  try {
+    const result = await api(`/api/people/${personId}/brokers/${brokerId}/email-status`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    emailStatusInFlight = false;
+    if (activeReviewBrokerId !== brokerId || currentPersonId !== personId) {
+      await refreshDashboard();
+      return result;
+    }
+    activeEmailClassification = result.classification || null;
+    if (payload.action === "mark_sent" || payload.action === "mark_final_notice_sent" || payload.action === "mark_escalated") {
+      activeEmailDraft = null;
+      activeEmailDraftKind = null;
+      activeEmailDraftCandidateId = null;
+    }
+    showToast(successMessage);
+    await refreshDashboard();
+    renderReviewModal();
+    return result;
+  } catch (err) {
+    emailStatusInFlight = false;
+    showToast(err.message, "danger");
+    renderReviewModal();
+    return null;
+  }
+}
+
+function makeCallout(titleText, bodyText, tone = "info") {
+  const box = document.createElement("div");
+  box.className = `callout callout-${tone}`;
+  const title = document.createElement("div");
+  title.className = "callout-title";
+  title.textContent = titleText;
+  const body = document.createElement("p");
+  body.className = "callout-body";
+  body.textContent = bodyText;
+  box.append(title, body);
+  return box;
+}
+
+function emailStateLabel(state) {
+  const labels = {
+    sent: "Sent", acknowledged: "Acknowledged", demands_id: "Demands ID",
+    demands_extra_pii: "Demands Extra PII", directed_to_form: "Directed to Form",
+    confirm_link: "Confirm Link", refused: "Refused", final_notice_sent: "Final Notice Sent",
+    escalated: "Escalated", done_claimed: "Done (Broker Claim — Unverified)",
+    no_record_claimed: "No Record Claimed", bounced: "Bounced",
+  };
+  return labels[state] || formatStatusLabel(state);
+}
+
+function safeHttpsUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderEmailSection(row, person) {
+  const brokerHasEmail = Boolean(row && row.complianceEmail);
+  const emailRequest = row && row.emailRequest;
+  if (!brokerHasEmail && !emailRequest) return null;
+
+  const section = document.createElement("section");
+  section.className = "review-section email-review-section";
+  section.id = "email-deletion-section";
+  const head = document.createElement("div");
+  head.className = "review-section-head";
+  const title = document.createElement("h3");
+  title.className = "review-section-title";
+  title.textContent = "4. Email Deletion Letter & Follow-Up";
+  head.appendChild(title);
+  section.appendChild(head);
+
+  if (emailDraftError) section.appendChild(makeCallout("Email draft unavailable", emailDraftError, "warn"));
+
+  if (brokerHasEmail) {
+    const contact = document.createElement("div");
+    contact.className = "email-contact-grid";
+    for (const [label, value] of [
+      ["Verified recipient", row.complianceEmail],
+      ["Legal entity", row.legalEntityName || "Not published"],
+      ["Contact source", row.complianceSource || "Source not recorded"],
+    ]) {
+      const item = document.createElement("div");
+      item.className = "email-contact-item";
+      const key = document.createElement("span");
+      key.className = "email-contact-label";
+      key.textContent = label;
+      const val = document.createElement("span");
+      val.className = "email-contact-value";
+      val.textContent = value;
+      item.append(key, val);
+      contact.appendChild(item);
+    }
+    section.appendChild(contact);
+  }
+
+  if (row && row.sharedPortalFamily) {
+    const family = row.sharedPortalFamily;
+    const brands = Array.isArray(family.relatedBrands) ? family.relatedBrands : [];
+    const exclusions = Array.isArray(family.exclusions) ? family.exclusions : [];
+    const portalText = `Shared family: ${family.portalName || "Shared portal"}${brands.length ? ` (${brands.join(", ")}` : ""}${brands.length && exclusions.length ? ` — excludes ${exclusions.join(", ")}` : ""}${brands.length ? ")" : ""}. Informational only: a shared portal indicates a shared entry point, not proof all listed brands are suppressed without broker confirmation.`;
+    const familyCallout = makeCallout("Shared-Portal Family", portalText, "info");
+    if (family.portalUrl) {
+      const link = document.createElement("a");
+      link.href = safeHttpsUrl(family.portalUrl) || "#";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = " Open shared portal ↗";
+      if (link.href === "#") link.removeAttribute("href");
+      familyCallout.appendChild(link);
+    }
+    section.appendChild(familyCallout);
+  }
+
+  const jurisdictionField = document.createElement("label");
+  jurisdictionField.className = "email-jurisdiction-field";
+  jurisdictionField.textContent = "Privacy-law jurisdiction";
+  const jurisdictionSelect = document.createElement("select");
+  jurisdictionSelect.setAttribute("aria-label", "Privacy-law jurisdiction");
+  const automatic = document.createElement("option");
+  automatic.value = "";
+  automatic.textContent = "Auto-detect from address";
+  jurisdictionSelect.appendChild(automatic);
+  for (const jurisdiction of emailJurisdictions) {
+    const option = document.createElement("option");
+    option.value = jurisdiction.id;
+    option.textContent = `${jurisdiction.label} — ${jurisdiction.statuteName}`;
+    jurisdictionSelect.appendChild(option);
+  }
+  jurisdictionSelect.value = selectedEmailJurisdictionId;
+  jurisdictionSelect.addEventListener("change", () => {
+    selectedEmailJurisdictionId = jurisdictionSelect.value;
+    if (activeEmailDraft && activeEmailDraftKind) {
+      void requestEmailDraft(activeEmailDraftKind, activeEmailDraftCandidateId);
+    }
+  });
+  if (activeEmailDraft && activeEmailDraftKind) {
+    queueMicrotask(() => {
+      const refreshedSelect = reviewModalBody.querySelector("#email-deletion-section select");
+      if (!refreshedSelect || !activeEmailDraft) return;
+      if (!selectedEmailJurisdictionId && activeEmailDraft.jurisdictionId) {
+        selectedEmailJurisdictionId = activeEmailDraft.jurisdictionId;
+      }
+      if (refreshedSelect.value !== selectedEmailJurisdictionId) {
+        refreshedSelect.value = selectedEmailJurisdictionId;
+        void requestEmailDraft(activeEmailDraftKind, activeEmailDraftCandidateId);
+      }
+    });
+  }
+  jurisdictionField.appendChild(jurisdictionSelect);
+  section.appendChild(jurisdictionField);
+
+  if (emailRequest) {
+    const sentAt = emailRequest.sentAt ? new Date(emailRequest.sentAt).toLocaleDateString() : "Unknown";
+    const dueAt = emailRequest.dueAt ? new Date(emailRequest.dueAt) : null;
+    const overdue = dueAt && dueAt.getTime() < Date.now() && !["done_claimed", "no_record_claimed", "bounced"].includes(emailRequest.state);
+    const banner = document.createElement("div");
+    banner.className = `email-lifecycle-banner${overdue ? " overdue" : ""}`;
+    const bannerHead = document.createElement("div");
+    bannerHead.className = "email-lifecycle-head";
+    const stateBadge = document.createElement("span");
+    stateBadge.className = `badge ${overdue ? "badge-amber" : "badge-sky"}`;
+    stateBadge.textContent = emailStateLabel(emailRequest.state);
+    const ref = document.createElement("code");
+    ref.textContent = emailRequest.ref;
+    bannerHead.append(stateBadge, ref);
+    const details = document.createElement("div");
+    details.className = "email-lifecycle-details";
+    details.textContent = `Sent ${sentAt} · Due ${dueAt ? dueAt.toLocaleDateString() : "unknown"}${emailRequest.brokerTicketId ? ` · Ticket ${emailRequest.brokerTicketId}` : ""}${emailRequest.refusalCount > 0 ? ` · Refusals ${emailRequest.refusalCount}` : ""}${overdue ? " · OVERDUE" : ""}`;
+    banner.append(bannerHead, details);
+    section.appendChild(banner);
+
+    const followups = document.createElement("div");
+    followups.className = "email-followup-actions";
+    for (const [label, kind] of [
+      ["Draft ID/PII Refusal", "refuse_id"],
+      ["Draft Overdue Reminder", "overdue_reminder"],
+      ["Draft Final Notice (7 Days)", "final_notice"],
+    ]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-secondary btn-sm";
+      button.textContent = label;
+      button.addEventListener("click", () => void requestEmailDraft(kind));
+      followups.appendChild(button);
+    }
+    section.appendChild(followups);
+
+    if (emailRequest.refusalCount >= 2 || ["final_notice_sent", "escalated"].includes(emailRequest.state)) {
+      const regulator = (activeEmailDraft && activeEmailDraft.regulatorName)
+        || (emailJurisdictions.find((entry) => entry.id === selectedEmailJurisdictionId) || {}).regulatorName;
+      const regulatorUrl = safeHttpsUrl(activeEmailDraft && activeEmailDraft.regulatorUrl)
+        || safeHttpsUrl((emailJurisdictions.find((entry) => entry.id === selectedEmailJurisdictionId) || {}).regulatorUrl);
+      const escalation = makeCallout("Regulator Escalation", `${regulator || "Your privacy regulator"} may be an escalation option. Confirm the applicable requirements before filing.`, "danger");
+      if (regulatorUrl) {
+        const link = document.createElement("a");
+        link.href = regulatorUrl;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = `Open ${regulator || "regulator"} ↗`;
+        escalation.appendChild(link);
+      }
+      const markEscalated = document.createElement("button");
+      markEscalated.type = "button";
+      markEscalated.className = "btn btn-outline-danger btn-sm";
+      markEscalated.textContent = "Mark Escalated";
+      markEscalated.addEventListener("click", () => void updateEmailStatus({ action: "mark_escalated" }, "Email request marked escalated."));
+      escalation.appendChild(markEscalated);
+      section.appendChild(escalation);
+    }
+
+    const triage = document.createElement("div");
+    triage.className = "email-triage-panel";
+    const triageTitle = document.createElement("div");
+    triageTitle.className = "disclosure-card-title";
+    triageTitle.textContent = "Paste Broker Reply";
+    const privacy = document.createElement("p");
+    privacy.className = "field-hint";
+    privacy.textContent = "Reply text is classified locally and discarded immediately — never saved to disk or logs.";
+    const reply = document.createElement("textarea");
+    reply.className = "email-reply-input";
+    reply.placeholder = "Paste the broker's reply here…";
+    reply.setAttribute("aria-label", "Broker reply text");
+    const classify = document.createElement("button");
+    classify.type = "button";
+    classify.className = "btn btn-primary btn-sm";
+    classify.disabled = emailStatusInFlight;
+    classify.textContent = emailStatusInFlight ? "Classifying…" : "Classify Reply";
+    classify.addEventListener("click", async () => {
+      const replyText = reply.value;
+      if (!replyText.trim()) {
+        showToast("Paste a broker reply first.", "danger");
+        return;
+      }
+      const classified = await updateEmailStatus({ action: "classify_reply", replyText }, "Broker reply classified; reply text discarded.");
+      if (classified) reply.value = "";
+    });
+    triage.append(triageTitle, privacy, reply, classify);
+    if (activeEmailClassification) {
+      const resultCard = document.createElement("div");
+      resultCard.className = "email-classification-card";
+      const category = document.createElement("span");
+      category.className = "badge badge-sky";
+      category.textContent = formatStatusLabel(activeEmailClassification.category);
+      const summary = document.createElement("p");
+      summary.className = "callout-body";
+      summary.textContent = activeEmailClassification.category === "done_claimed"
+        ? `${activeEmailClassification.summary} This is an unverified broker claim; re-run the search to check whether the listing is still present.`
+        : activeEmailClassification.summary;
+      resultCard.append(category, summary);
+      if (activeEmailClassification.linkWarning) {
+        resultCard.appendChild(makeCallout("Link safety warning", activeEmailClassification.linkWarning, "warn"));
+      }
+      if (activeEmailClassification.requiresManualDomainVerification) {
+        const redirect = activeEmailClassification.redirectEmail || "the provided address";
+        resultCard.appendChild(makeCallout("Verify redirect address", `Do not redirect your request to ${redirect} without verifying it on the broker's official privacy page.`, "danger"));
+      }
+      if (activeEmailClassification.recommendedFollowUp) {
+        const recommended = document.createElement("button");
+        recommended.type = "button";
+        recommended.className = "btn btn-secondary btn-sm";
+        recommended.textContent = "Draft Recommended Follow-Up";
+        recommended.addEventListener("click", () => void requestEmailDraft(activeEmailClassification.recommendedFollowUp));
+        resultCard.appendChild(recommended);
+      }
+      triage.appendChild(resultCard);
+    }
+    section.appendChild(triage);
+  }
+
+  if (activeEmailDraft) {
+    const draft = activeEmailDraft;
+    const disclosureGrid = document.createElement("div");
+    disclosureGrid.className = "disclosure-grid";
+    const included = document.createElement("div");
+    included.className = "disclosure-card";
+    const includedTitle = document.createElement("div");
+    includedTitle.className = "disclosure-card-title";
+    includedTitle.textContent = "Included in Email";
+    const humanIncluded = Object.fromEntries(
+      Object.entries(draft.valuesIncluded || {}).map(([k, v]) => [formatEmailFieldLabel(k), v]),
+    );
+    included.append(includedTitle, buildKeyValueList(humanIncluded, "No profile values included"));
+    const withheld = document.createElement("div");
+    withheld.className = "disclosure-card";
+    const withheldTitle = document.createElement("div");
+    withheldTitle.className = "disclosure-card-title";
+    withheldTitle.textContent = "Withheld (Never Included)";
+    const withheldChips = document.createElement("div");
+    withheldChips.className = "chip-wrap";
+    for (const field of draft.fieldsWithheld || []) {
+      const chip = document.createElement("span");
+      chip.className = "badge badge-emerald";
+      chip.textContent = `✓\u00A0${formatEmailFieldLabel(field)}`;
+      withheldChips.appendChild(chip);
+    }
+    if (!withheldChips.childNodes.length) withheldChips.textContent = "No populated fields withheld.";
+    withheld.append(withheldTitle, withheldChips);
+    disclosureGrid.append(included, withheld);
+    section.appendChild(disclosureGrid);
+
+    const preview = document.createElement("div");
+    preview.className = "email-letter-preview";
+    const recipient = document.createElement("div");
+    recipient.className = "email-preview-line";
+    const recipientText = document.createElement("span");
+    recipientText.textContent = `To: ${draft.to}`;
+    const copyRecipient = document.createElement("button");
+    copyRecipient.type = "button";
+    copyRecipient.className = "btn btn-ghost btn-sm";
+    copyRecipient.textContent = "Copy Recipient";
+    copyRecipient.addEventListener("click", () => copyTextWithToast(draft.to, "Recipient copied."));
+    recipient.append(recipientText, copyRecipient);
+    const subjectLine = document.createElement("div");
+    subjectLine.className = "email-preview-line";
+    const subjectText = document.createElement("span");
+    subjectText.textContent = `Subject: ${draft.subject}`;
+    const copySubject = document.createElement("button");
+    copySubject.type = "button";
+    copySubject.className = "btn btn-ghost btn-sm";
+    copySubject.textContent = "Copy Subject";
+    copySubject.addEventListener("click", () => copyTextWithToast(draft.subject, "Subject copied."));
+    subjectLine.append(subjectText, copySubject);
+    const body = document.createElement("pre");
+    body.className = "email-draft-body";
+    body.textContent = draft.body;
+    preview.append(recipient, subjectLine, body);
+    section.appendChild(preview);
+
+    const draftActions = document.createElement("div");
+    draftActions.className = "email-draft-actions";
+    const safeMailto =
+      typeof draft.mailtoUrl === "string" && draft.mailtoUrl.startsWith("mailto:")
+        ? draft.mailtoUrl
+        : null;
+    if (safeMailto) {
+      const mail = document.createElement("a");
+      mail.href = safeMailto;
+      mail.className = "btn btn-primary btn-sm";
+      mail.textContent = "Open in Mail App ↗";
+      draftActions.appendChild(mail);
+    } else {
+      const note = document.createElement("span");
+      note.className = "broker-sub-detail";
+      note.textContent = "Letter exceeds mailto: length limit — use Copy buttons below.";
+      draftActions.appendChild(note);
+    }
+    for (const [label, value, toast] of [
+      ["Copy Recipient", draft.to, "Recipient copied."],
+      ["Copy Subject", draft.subject, "Subject copied."],
+      ["Copy Full Email", draft.body, "Full email copied."],
+    ]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-secondary btn-sm";
+      button.textContent = label;
+      button.addEventListener("click", () => copyTextWithToast(value, toast));
+      draftActions.appendChild(button);
+    }
+    const markSent = document.createElement("button");
+    markSent.type = "button";
+    markSent.className = "btn btn-soft-emerald btn-sm";
+    const isFinal = activeEmailDraftKind === "final_notice";
+    markSent.disabled = emailStatusInFlight;
+    markSent.textContent = emailStatusInFlight
+      ? "Saving…"
+      : isFinal
+        ? "Mark Final Notice Sent"
+        : "Mark as Sent";
+    markSent.addEventListener("click", () => {
+      if (isFinal) {
+        void updateEmailStatus({ action: "mark_final_notice_sent" }, "Final notice marked sent.");
+      } else {
+        void updateEmailStatus({
+          action: "mark_sent",
+          referenceId: draft.referenceId,
+          responseDeadlineDays: draft.responseDeadlineDays,
+          jurisdictionId: draft.jurisdictionId,
+        }, "Email request marked sent.");
+      }
+    });
+    draftActions.appendChild(markSent);
+    section.appendChild(draftActions);
+
+    if (draft.extraPortalNote) {
+      const note = makeCallout("Additional Privacy Portal", draft.extraPortalNote, "info");
+      const portalMatch = draft.extraPortalNote.match(/https:\/\/[^\s)]+/);
+      const portal = safeHttpsUrl(portalMatch && portalMatch[0]);
+      if (portal) {
+        const link = document.createElement("a");
+        link.href = portal;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "Open official portal ↗";
+        note.appendChild(link);
+      }
+      section.appendChild(note);
+    }
+  }
+  return section;
+}
+
 function closeReviewModal() {
   reviewModalBackdrop.hidden = true;
   activeReviewBrokerId = null;
   selectedReviewCandidateId = null;
+  activeEmailDraftCandidateId = null;
+  clearEmailModalState();
 }
 
 reviewModalClose.addEventListener("click", closeReviewModal);
@@ -1257,6 +1773,8 @@ function renderReviewModal() {
       "Detailed candidate records and exact outbound request fields are kept in local memory only during this session and are never persisted to audit logs.";
     notice.append(t, p);
     reviewModalBody.appendChild(notice);
+    const emailSection = renderEmailSection(row, person);
+    if (emailSection) reviewModalBody.appendChild(emailSection);
     return;
   }
 
@@ -1532,6 +2050,27 @@ function renderReviewModal() {
           }
         });
         rightActs.appendChild(tdBtn);
+        if (row && row.complianceEmail) {
+          const emailBtn = document.createElement("button");
+          emailBtn.type = "button";
+          emailBtn.className = "btn btn-secondary btn-sm";
+          emailBtn.disabled = emailDraftInFlight;
+          emailBtn.textContent = emailDraftInFlight && activeEmailDraftCandidateId === c.candidateId
+            ? "Drafting…"
+            : "Draft Deletion Email";
+          emailBtn.addEventListener("click", () => {
+            if (!person || !Array.isArray(person.emails) || person.emails.length === 0) {
+              activeReviewBrokerId = activeReviewBrokerId || row.brokerId;
+              emailDraftError = "Add an email address to this person's profile first, so the broker can reply.";
+              showToast(emailDraftError, "danger");
+              renderReviewModal();
+              return;
+            }
+            activeEmailDraftCandidateId = c.candidateId;
+            void requestEmailDraft("initial", c.candidateId);
+          });
+          rightActs.appendChild(emailBtn);
+        }
       } else {
         const below = document.createElement("span");
         below.className = "broker-sub-detail";
@@ -1655,9 +2194,12 @@ function renderReviewModal() {
     optSec.appendChild(pvCard);
   }
   reviewModalBody.appendChild(optSec);
+  const emailSection = renderEmailSection(row, person);
+  if (emailSection) reviewModalBody.appendChild(emailSection);
 }
 
 function openReviewModal(brokerId) {
+  if (activeReviewBrokerId !== brokerId) clearEmailModalState();
   activeReviewBrokerId = brokerId;
   selectedReviewCandidateId = null;
   renderReviewModal();
@@ -1823,6 +2365,19 @@ function renderBrokerDetails(col, result, row) {
   }
 }
 
+function emailRequestPillText(request) {
+  if (!request) return "";
+  if (request.state === "sent") {
+    const due = request.dueAt ? new Date(request.dueAt).toISOString().slice(0, 10) : "date pending";
+    return `Email Sent · Due ${due}`;
+  }
+  if (["demands_id", "demands_extra_pii", "refused"].includes(request.state)) return "Email: Wants ID";
+  if (request.state === "done_claimed") return "Email: Done (Claimed)";
+  if (request.state === "final_notice_sent") return "Final Notice Sent";
+  if (request.state === "escalated") return "Escalated";
+  return `Email: ${emailStateLabel(request.state)}`;
+}
+
 function renderBrokers(rows) {
   const workingRows = rows.filter((r) => isRowLiveSearchable(r));
   const solverRows = rows.filter(
@@ -1923,7 +2478,18 @@ function renderBrokers(rows) {
       const checkedStr = new Date(row.lastRunAt).toLocaleString();
       timeEl.textContent = row.isDue ? `${checkedStr} · Due` : checkedStr;
     }
-    statusCol.append(statusBadge, timeEl);
+    const emailRequest = row.emailRequest;
+    const statusBadges = document.createElement("div");
+    statusBadges.className = "broker-status-badges";
+    statusBadges.appendChild(statusBadge);
+    if (emailRequest) {
+      const emailPill = document.createElement("span");
+      emailPill.className = `badge badge-xs email-status-pill ${emailRequest.state === "escalated" || emailRequest.state === "final_notice_sent" ? "badge-amber" : "badge-sky"}`;
+      emailPill.textContent = emailRequestPillText(emailRequest);
+      emailPill.title = `Email request ${emailRequest.ref}`;
+      statusBadges.appendChild(emailPill);
+    }
+    statusCol.append(statusBadges, timeEl);
 
     const detailCol = document.createElement("div");
     detailCol.className = "broker-detail-col";
@@ -1932,12 +2498,13 @@ function renderBrokers(rows) {
     const actionsCol = document.createElement("div");
     actionsCol.className = "broker-actions";
 
-    if (result) {
-      const candCount = Array.isArray(result.scoredCandidates) ? result.scoredCandidates.length : 0;
+    const savedEmailRequest = row.emailRequest;
+    if (result || savedEmailRequest) {
+      const candCount = Array.isArray(result && result.scoredCandidates) ? result.scoredCandidates.length : 0;
       const reviewBtn = document.createElement("button");
       reviewBtn.type = "button";
       reviewBtn.className = candCount > 0 ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
-      reviewBtn.textContent = candCount > 0 ? `Review (${candCount})` : "Inspect";
+      reviewBtn.textContent = result ? (candCount > 0 ? `Review (${candCount})` : "Inspect") : "Email Follow-Up";
       reviewBtn.addEventListener("click", () => openReviewModal(row.brokerId));
       actionsCol.appendChild(reviewBtn);
     }
@@ -1996,12 +2563,18 @@ async function refreshDashboard() {
   dashboardEditPersonButton.hidden = false;
 
   try {
-    const [person, rows, jobs, logs] = await Promise.all([
+    const [person, rows, jobs, logs, dashboardSummary, jurisdictionResponse] = await Promise.all([
       api(`/api/people/${currentPersonId}`),
       api(`/api/people/${currentPersonId}/dashboard`),
       api(`/api/people/${currentPersonId}/runs`),
       api(`/api/people/${currentPersonId}/logs`),
+      api("/api/dashboard").catch(() => null),
+      api("/api/jurisdictions").catch(() => null),
     ]);
+    emailJurisdictions =
+      (jurisdictionResponse && Array.isArray(jurisdictionResponse.jurisdictions) && jurisdictionResponse.jurisdictions) ||
+      (dashboardSummary && Array.isArray(dashboardSummary.jurisdictions) && dashboardSummary.jurisdictions) ||
+      emailJurisdictions;
 
     dashboardHeading.textContent = "Brokers & Runs";
     const relCount = cachedRelationships.filter(
@@ -2048,6 +2621,11 @@ async function refreshDashboard() {
 }
 
 async function showDashboard(personId) {
+  if (currentPersonId !== personId) {
+    activeReviewBrokerId = null;
+    clearEmailModalState();
+    reviewModalBackdrop.hidden = true;
+  }
   currentPersonId = personId;
   latestResultsByBroker.clear();
   runSummaryBox.hidden = true;
@@ -2066,6 +2644,7 @@ dashboardBackButton.addEventListener("click", async () => {
 
 dashboardPersonSelect.addEventListener("change", async () => {
   if (activeJobRunning) stopPolling();
+  closeReviewModal();
   currentPersonId = dashboardPersonSelect.value;
   runSummaryBox.hidden = true;
   runError.hidden = true;

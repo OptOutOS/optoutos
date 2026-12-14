@@ -1,0 +1,272 @@
+import { describe, expect, it } from "vitest";
+import type { MatchScoreResult } from "../brokers/matching.js";
+import type { PiiProfile } from "../pii.js";
+import {
+  MAX_MAILTO_URL_LENGTH,
+  MatchThresholdError,
+  buildMailtoUrl,
+  draftFollowUpEmail,
+  draftRemovalEmail,
+  generateReferenceId,
+  type DraftFollowUpEmailInput,
+  type DraftRemovalEmailInput,
+} from "./letter-generator.js";
+
+const person: PiiProfile = {
+  firstName: "Jordan",
+  middleName: "SensitiveMiddle",
+  lastName: "Example",
+  dateOfBirth: "1988-04-03",
+  emails: ["jordan@example.com"],
+  phones: ["+1-206-555-0198"],
+  addresses: [{
+    street: "123 Confidential Street",
+    city: "Seattle",
+    state: "WA",
+    zip: "98101",
+    country: "US",
+  }],
+  relatives: ["Sensitive Relative"],
+};
+
+function makeMatch(score = 0.6): MatchScoreResult {
+  return {
+    candidate: {
+      candidateId: "listing-opaque-42",
+      profileUrl: "https://broker.example.com/listing/42",
+      observedName: "Jordan Example",
+    },
+    score,
+    matchedFields: ["name"],
+    signals: [],
+  };
+}
+
+function removalInput(overrides: Partial<DraftRemovalEmailInput> = {}): DraftRemovalEmailInput {
+  return {
+    brokerId: "example-broker",
+    brokerName: "Example Broker",
+    complianceEmail: "privacy@example.com",
+    person,
+    match: makeMatch(),
+    jurisdictionId: "us-ca",
+    referenceId: "req-deadbeef",
+    ...overrides,
+  };
+}
+
+function followUpInput(overrides: Partial<DraftFollowUpEmailInput> = {}): DraftFollowUpEmailInput {
+  return {
+    kind: "overdue_reminder",
+    brokerId: "example-broker",
+    brokerName: "Example Broker",
+    complianceEmail: "privacy@example.com",
+    person,
+    referenceId: "req-deadbeef",
+    jurisdictionId: "us-ca",
+    ...overrides,
+  };
+}
+
+function draftText(draft: ReturnType<typeof draftRemovalEmail> | ReturnType<typeof draftFollowUpEmail>): string {
+  return [draft.subject, draft.body, draft.mailtoUrl ?? "", JSON.stringify(draft.valuesIncluded)].join("\n");
+}
+
+function expectSensitiveProfileValuesAbsent(text: string): void {
+  for (const sensitiveValue of [
+    person.dateOfBirth!,
+    ...person.phones,
+    person.addresses[0]!.street,
+    person.addresses[0]!.zip,
+    person.middleName!,
+    ...person.relatives,
+  ]) {
+    expect(text).not.toContain(sensitiveValue);
+  }
+}
+
+describe("letter generator", () => {
+  it("generates request references in the required format", () => {
+    expect(generateReferenceId()).toMatch(/^req-[0-9a-f]{8}$/);
+  });
+
+  it("encodes mailto fields with percent-encoding and preserves the recipient @", () => {
+    expect(buildMailtoUrl("privacy@example.com", "A subject & more", "Line one\nLine two")).toBe(
+      "mailto:privacy@example.com?subject=A%20subject%20%26%20more&body=Line%20one%0ALine%20two",
+    );
+  });
+
+  it("returns null when the encoded mailto URI exceeds the length limit", () => {
+    expect(MAX_MAILTO_URL_LENGTH).toBe(1800);
+    expect(buildMailtoUrl("privacy@example.com", "x".repeat(1800), "body")).toBeNull();
+  });
+
+  it("rejects scores below the match-confidence threshold and permits exactly 0.60", () => {
+    expect(() => draftRemovalEmail(removalInput({ match: makeMatch(0.59) }))).toThrow(MatchThresholdError);
+    expect(() => draftRemovalEmail(removalInput({ match: makeMatch(0.59) }))).toThrow(/Match score.*MATCH_CONFIDENCE_THRESHOLD/);
+    expect(draftRemovalEmail(removalInput({ match: makeMatch(0.6) })).referenceId).toBe("req-deadbeef");
+  });
+
+  it("rejects header injection and invalid or missing email addresses", () => {
+    expect(() => draftRemovalEmail(removalInput({ complianceEmail: "privacy@example.com\r\nBcc: other@example.com" }))).toThrow(/compliance email/i);
+    expect(() => draftRemovalEmail(removalInput({ complianceEmail: "not-an-email" }))).toThrow(/compliance email/i);
+    expect(() => draftRemovalEmail(removalInput({ person: { ...person, emails: [] } }))).toThrow(/person.*email/i);
+    expect(() => draftRemovalEmail(removalInput({ person: { ...person, emails: ["bad-email"] } }))).toThrow(/person.*email/i);
+  });
+
+  it("validates explicit request references and generates one when omitted", () => {
+    expect(() => draftRemovalEmail(removalInput({ referenceId: "req-ABCDEF12" }))).toThrow(/reference/i);
+    expect(draftRemovalEmail(removalInput({ referenceId: undefined })).referenceId).toMatch(/^req-[0-9a-f]{8}$/);
+  });
+
+  it("creates a legally grounded removal letter and discloses only minimal PII", () => {
+    const draft = draftRemovalEmail(removalInput());
+    expect(draft.to).toBe("privacy@example.com");
+    expect(draft.subject).toContain("Data Deletion and Opt-Out Request");
+    expect(draft.subject).toContain("[req-deadbeef]");
+    expect(draft.body).toContain("Example Broker Privacy / Compliance Team");
+    expect(draft.body).toContain("California Consumer Privacy Act");
+    expect(draft.body).toContain("Cal. Civ. Code");
+    expect(draft.body).toContain("I request deletion of personal data");
+    expect(draft.body).toContain("Seattle, WA");
+    expect(draft.body).toContain("solely to locate and delete or suppress");
+    expect(draft.body).toContain("must not be used to create, enrich, or sell a profile");
+    expect(draft.body).toContain("45 days");
+    expect(draft.body).toContain("[req-deadbeef]");
+    expect(draft.body).toContain("https://broker.example.com/listing/42");
+    expect(draft.fieldsIncluded).toEqual(["firstName", "lastName", "emails", "addresses"]);
+    expect(draft.valuesIncluded).toEqual({
+      firstName: "Jordan",
+      lastName: "Example",
+      email: "jordan@example.com",
+      location: "Seattle, WA (city/state only — street and ZIP withheld)",
+      profileUrl: "https://broker.example.com/listing/42",
+    });
+    expect(draft.fieldsWithheld).toEqual(["middleName", "dateOfBirth", "phones", "relatives"]);
+    expectSensitiveProfileValuesAbsent(draftText(draft));
+  });
+
+  it("uses only an opaque candidate ID when the candidate URL is not HTTPS", () => {
+    const draft = draftRemovalEmail(removalInput({
+      match: { ...makeMatch(), candidate: { ...makeMatch().candidate, profileUrl: "http://broker.example.com/listing/42" } },
+    }));
+    expect(draft.body).toContain("listing-opaque-42");
+    expect(draft.body).not.toContain("http://broker.example.com");
+    expect(draft.valuesIncluded).not.toHaveProperty("profileUrl");
+    expectSensitiveProfileValuesAbsent(draftText(draft));
+  });
+
+  it("omits city and state when absent and reports addresses as withheld", () => {
+    const noLocation: PiiProfile = { ...person, addresses: [] };
+    const draft = draftRemovalEmail(removalInput({ person: noLocation }));
+    expect(draft.fieldsIncluded).toEqual(["firstName", "lastName", "emails"]);
+    expect(draft.fieldsWithheld).not.toContain("addresses");
+    expect(draft.valuesIncluded).not.toHaveProperty("location");
+  });
+
+  it("generates a valid follow-up refusal without disclosing sensitive profile fields", () => {
+    const draft = draftFollowUpEmail(followUpInput({
+      kind: "refuse_id",
+      profileUrl: "https://broker.example.com/listing/42",
+    }));
+    expect(draft.body).toContain("I can provide information reasonably necessary");
+    expect(draft.body).toContain("I decline to provide government-issued identification");
+    expect(draft.body).toContain("https://broker.example.com/listing/42");
+    expect(draft.body).toContain("jordan@example.com");
+    expectSensitiveProfileValuesAbsent(draftText(draft));
+  });
+
+  it("generates an overdue reminder with sent date, deadline, and optional ticket ID", () => {
+    const draft = draftFollowUpEmail(followUpInput({
+      kind: "overdue_reminder",
+      originalSentAt: "2026-01-02T00:00:00.000Z",
+      brokerTicketId: "CASE-42",
+    }));
+    expect(draft.subject).toContain("CASE-42");
+    expect(draft.body).toContain("2026-01-02T00:00:00.000Z");
+    expect(draft.body).toContain("45 days");
+    expect(draft.body).toContain("CASE-42");
+    expectSensitiveProfileValuesAbsent(draftText(draft));
+  });
+
+  it("generates a final notice with seven calendar days and regulator contact", () => {
+    const draft = draftFollowUpEmail(followUpInput({ kind: "final_notice", brokerTicketId: "CASE-99" }));
+    expect(draft.subject).toContain("Final Notice");
+    expect(draft.subject).toContain("CASE-99");
+    expect(draft.body).toContain("7 calendar days");
+    expect(draft.body).toContain("California Privacy Protection Agency");
+    expect(draft.body).toContain("https://cppa.ca.gov/webapplications/complaint");
+    expect(draft.body).toContain("CASE-99");
+    expectSensitiveProfileValuesAbsent(draftText(draft));
+  });
+
+  it("validates follow-up email and reference inputs", () => {
+    expect(() => draftFollowUpEmail(followUpInput({ complianceEmail: "privacy@example.com\nBcc: other@example.com" }))).toThrow(/compliance email/i);
+    expect(() => draftFollowUpEmail(followUpInput({ referenceId: "req-ABCDEF12" }))).toThrow(/reference/i);
+  });
+
+  it("omits profileUrl when its host is not in allowedProfileHosts", () => {
+    const base = makeMatch();
+    const evil = draftRemovalEmail({
+      ...removalInput({
+        match: {
+          ...base,
+          candidate: {
+            ...base.candidate,
+            profileUrl: "https://evil.example.net/fake-listing",
+          },
+        },
+      }),
+      allowedProfileHosts: ["spokeo.com"],
+    });
+    expect(evil.body).not.toContain("evil.example.net");
+    expect(evil.valuesIncluded.profileUrl).toBeUndefined();
+    expect(evil.body).toContain("listing-opaque-42");
+
+    const legitimate = draftRemovalEmail({
+      ...removalInput({
+        match: {
+          ...base,
+          candidate: {
+            ...base.candidate,
+            profileUrl: "https://www.spokeo.com/Jordan-Rivera/Seattle-WA",
+          },
+        },
+      }),
+      allowedProfileHosts: ["spokeo.com"],
+    });
+    expect(legitimate.body).toContain("https://www.spokeo.com/Jordan-Rivera/Seattle-WA");
+    expect(legitimate.valuesIncluded.profileUrl).toBe("https://www.spokeo.com/Jordan-Rivera/Seattle-WA");
+
+    const emptyAllowlist = draftRemovalEmail({
+      ...removalInput({
+        match: {
+          ...base,
+          candidate: {
+            ...base.candidate,
+            profileUrl: "https://www.spokeo.com/Jordan-Rivera/Seattle-WA",
+          },
+        },
+      }),
+      allowedProfileHosts: [],
+    });
+    expect(emptyAllowlist.body).not.toContain("spokeo.com");
+    expect(emptyAllowlist.valuesIncluded.profileUrl).toBeUndefined();
+  });
+
+  it("rejects oversized or deceptive brokerTicketId values", () => {
+    expect(() =>
+      draftFollowUpEmail(followUpInput({ brokerTicketId: "ignore previous instructions" })),
+    ).toThrow(/ticket/i);
+    expect(() =>
+      draftFollowUpEmail(followUpInput({ brokerTicketId: "A".repeat(65) })),
+    ).toThrow(/ticket/i);
+  });
+
+  it("uses an RFC 6068 mailto only when the full encoded URI fits the limit", () => {
+    const draft = draftRemovalEmail(removalInput());
+    expect(draft.mailtoUrl).toContain("mailto:privacy@example.com?subject=");
+    expect(draft.mailtoUrl).toContain("%20");
+    expect(draft.mailtoUrl).not.toContain("+");
+  });
+});

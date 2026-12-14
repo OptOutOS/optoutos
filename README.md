@@ -84,13 +84,19 @@ Then open **http://127.0.0.1:4173** in your browser (binds to `127.0.0.1` only).
 registered brokers support live direct search (Spokeo, Intelius, and US
 Phone Book), 1 requires local FlareSolverr (Advanced Background Checks),
 and 7 are manual-only (honestly reporting `requires_manual_verification`
-with 0 PII sent). A functional local Web UI (BWS and passphrase unlock,
-full household and relationship CRUD, per-person broker dashboard, issue
-#15 run control with mandatory search-only default, live progress,
-Review & Request Transparency modal showing candidate match signals and
-exact sent/withheld fields, targeted per-record takedown, and non-PII
-audit log viewer) is built; zero real removal submissions have completed
-end to end yet. See
+with 0 PII sent; Radaris.com is no longer operating as a live people-search
+broker following its 2026-08-27 NJ court-ordered transfer). A functional
+local Web UI (BWS and passphrase unlock, full household and relationship
+CRUD, per-person broker dashboard, issue #15 run control with mandatory
+search-only default, live progress, Review & Request Transparency modal
+showing candidate match signals and exact sent/withheld fields, targeted
+per-record takedown, **issue #9 match-gated Email Deletion Letter &
+Follow-Up workflow** across 9 brokers with verified compliance emails, 25
+privacy-law jurisdictions + California DROP, local Paste Broker Reply
+triage, and encrypted request lifecycle tracking, plus a non-PII audit log
+viewer) is built, backed by 419 passing tests (including a CI repo-hygiene
+PII/secret leak-check guardrail). Zero real removal submissions have
+completed end to end yet. See
 [docs/ROADMAP.md](docs/ROADMAP.md) for the honest current state and
 priorities, and the [wiki's Project Status & MVP page](https://github.com/OptOutOS/optoutos/wiki/Project-Status-and-MVP)
 for a human-readable summary.

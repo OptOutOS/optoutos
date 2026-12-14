@@ -1507,6 +1507,79 @@ input:focus, textarea:focus, select:focus {
   flex-wrap: wrap;
 }
 
+/* ==================== EMAIL DELETION LETTER & FOLLOW-UP ==================== */
+.email-review-section { scroll-margin-top: 1.25rem; }
+.email-contact-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.email-contact-item {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.email-contact-label, .email-contact-value { overflow-wrap: anywhere; }
+.email-contact-label, .email-lifecycle-details { color: var(--muted); font-size: 0.74rem; }
+.email-contact-value { color: var(--text); font-size: 0.82rem; font-weight: 600; }
+.email-jurisdiction-field { display: grid; gap: 0.38rem; color: var(--muted); font-size: 0.78rem; font-weight: 700; }
+.email-jurisdiction-field select { width: 100%; }
+.email-lifecycle-banner, .email-triage-panel, .email-letter-preview, .email-classification-card {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.email-lifecycle-banner.overdue { border-color: var(--amber-border); background: var(--amber-soft); }
+.email-contact-grid {
+  align-items: stretch;
+}
+#email-deletion-section .disclosure-grid {
+  align-items: start;
+}
+.email-lifecycle-head, .email-preview-line, .email-draft-actions, .email-followup-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.email-lifecycle-head { justify-content: space-between; }
+.email-lifecycle-head code { overflow-wrap: anywhere; }
+.email-lifecycle-details { line-height: 1.5; }
+.email-followup-actions { padding: 0.1rem 0; }
+.email-reply-input { min-height: 7rem; resize: vertical; font-family: var(--font-sans); }
+.email-preview-line { justify-content: space-between; color: var(--text-secondary); font-size: 0.82rem; }
+.email-preview-line > span { min-width: 0; overflow-wrap: anywhere; }
+.email-draft-body {
+  max-height: 19rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: 0.8rem/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.broker-status-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; min-width: 0; }
+.email-status-pill { display: inline-flex; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.broker-status-col { min-width: 0; }
+@media (max-width: 680px) {
+  .email-contact-grid { grid-template-columns: 1fr; }
+  .disclosure-grid { grid-template-columns: 1fr; }
+  .email-preview-line { align-items: flex-start; }
+  .email-status-pill { font-size: 0.62rem; }
+}
+
 .takedown-confirm-box {
   background: var(--danger-soft);
   border: 1px solid var(--danger-border);

@@ -5,30 +5,22 @@ import type { PiiProfile } from "../pii.js";
 /**
  * Radaris opt-out adapter.
  *
- * Verified against the live Radaris privacy instructions at
+ * CURRENT STATUS (verified live 2026-12-14): radaris.com was transferred by
+ * New Jersey Superior Court default judgment on 2026-08-27 in *Atlas Data
+ * Privacy Corp v. Radaris.com* (Daniel's Law). It is no longer operated as a
+ * live people-search broker; this adapter therefore exposes no compliance
+ * email and does not present its former removal flow as currently available.
+ *
+ * Historical verification (2026-09-09) found instructions at
  * https://radaris.com/page/how-to-remove and the linked flow description at
- * https://radaris.com/control-privacy on 2026-09-09. The instructions say to
- * open Remove My Info / control-privacy, identify a personal Radaris page by
- * selecting a search result or entering that page URL, click through a
- * "Start Removing" step, enter an email address, and submit. Radaris then
- * sends a verification link and confirmation code by email; the requester
- * must click the email link to complete removal. The instructions say one
- * record is removable through the online flow and that multiple records must
- * be handled through customer service.
+ * https://radaris.com/control-privacy. Those instructions described selecting
+ * a personal Radaris page, starting removal, entering an email address, and
+ * completing emailed verification. That historical process is no longer a
+ * verified live opt-out path after the court-ordered transfer.
  *
- * This is not a simple unattended form submission: the flow requires the
- * user's specific profile URL (or an interactive search-and-select step),
- * identity confirmation, and an out-of-band email confirmation. The live
- * page also states Radaris may request additional name, email, and phone
- * information when site authentication cannot establish identity. No API was
- * documented. Per the adapter anti-bot/manual-verification policy, this
- * adapter does not guess selectors, submit a removal request, or attempt to
- * automate the email confirmation. It fails closed with
- * "requires_manual_verification" and gives the user the verified next steps.
- *
- * No stable form selectors are claimed here: the rendered flow was verified
- * by its visible step text and linked URLs, not by selectors suitable for
- * automated submission.
+ * No stable form selectors are claimed here. The adapter does not guess
+ * selectors or submit a removal request for a site that is no longer operated
+ * as a live people-search broker.
  */
 export class RadarisAdapter implements BrokerAdapter {
   readonly brokerId = "radaris";
@@ -39,12 +31,12 @@ export class RadarisAdapter implements BrokerAdapter {
   readonly requiredFields = ["firstName", "lastName", "addresses", "emails", "phones"] as const;
   readonly searchCapability = "blocked_manual" as const;
   readonly searchCapabilityReason =
-    "Protected by Cloudflare JS challenge; no automated search parser verified yet — search manually at radaris.com.";
-  readonly optOutCapability = "manual_email" as const;
+    "No longer operating as a people-search broker (2026-08-27 NJ court-ordered transfer).";
+  readonly optOutCapability = "unavailable" as const;
   readonly optOutCapabilityReason =
-    "Radaris requires selecting your profile at radaris.com/control-privacy and clicking an emailed confirmation code.";
+    "Domain transferred by NJ court order (2026-08-27); former removal flow is no longer active.";
 
-  async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
+  async optOut(_page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
     const timestamp = new Date().toISOString();
 
     if (!profile.firstName || !profile.lastName) {
@@ -56,20 +48,18 @@ export class RadarisAdapter implements BrokerAdapter {
       return this.fail(timestamp, "Missing email required for Radaris verification");
     }
 
-    // Navigate only so callers can continue the verified manual flow in a real
-    // browser. Do not fill or submit: the profile URL/search selection and the
-    // email confirmation are intentionally user-controlled steps.
-    await page.goto(this.optOutUrl, { waitUntil: "domcontentloaded" });
-
+    // Do not navigate to radaris.com: the domain was transferred by NJ Superior
+    // Court default judgment on 2026-08-27 (Atlas Data Privacy Corp v. Radaris.com)
+    // and is no longer operated as a live people-search broker.
     return {
       broker: this.brokerId,
       status: "requires_manual_verification",
       timestamp,
       evidence: {
         dryRun: true,
-        nextStep: "Identify one personal Radaris profile, choose Start Removing, enter the user's email, submit, then click Radaris's verification link and confirmation code from email",
+        unavailable: true,
+        nextStep: "radaris.com was transferred by court order on 2026-08-27 (Atlas Data Privacy Corp v. Radaris.com, NJ Daniel's Law) and is no longer operating as a live people-search broker.",
         optOutUrl: this.optOutUrl,
-        verification: "Radaris requires out-of-band email confirmation; additional identity information may be requested",
       },
     };
   }

@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { PiiProfile } from "../pii.js";
 import type { PeopleStore } from "./store.js";
-import type { Household, PersonRecord, RelationshipEdge, RelationshipType } from "./types.js";
+import type {
+  BrokerEmailRequest,
+  Household,
+  PersonRecord,
+  RelationshipEdge,
+  RelationshipType,
+} from "./types.js";
 
 /**
  * Fields accepted for creating/editing a PersonRecord — shared by both the
@@ -150,6 +156,36 @@ export async function unlinkPeople(
   }
 
   await store.save({ ...household, relationships: remaining });
+}
+
+export async function saveBrokerEmailRequest(
+  store: PeopleStore,
+  personId: string,
+  brokerId: string,
+  emailRequest: BrokerEmailRequest,
+): Promise<PersonRecord> {
+  const household = await store.load();
+  const existing = household.people.find((p) => p.id === personId);
+  if (!existing) {
+    throw new Error(`Person not found: ${personId}`);
+  }
+
+  const prevHistory = existing.brokerRunHistory[brokerId];
+  const updated: PersonRecord = {
+    ...existing,
+    brokerRunHistory: {
+      ...existing.brokerRunHistory,
+      [brokerId]: {
+        lastRunAt: prevHistory?.lastRunAt ?? emailRequest.lastUpdatedAt,
+        lastStatus: prevHistory?.lastStatus ?? "dry_run_match_found",
+        emailRequest,
+      },
+    },
+  };
+
+  const people = household.people.map((p) => (p.id === personId ? updated : p));
+  await store.save({ ...household, people });
+  return updated;
 }
 
 /**

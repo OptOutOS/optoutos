@@ -201,6 +201,38 @@ describe("runBrokersForPerson", () => {
     ]);
   });
 
+  it("preserves existing emailRequest metadata in brokerRunHistory across re-runs", async () => {
+    const emailRequest = {
+      ref: "req-deadbeef",
+      state: "sent" as const,
+      sentAt: "2026-12-01T00:00:00.000Z",
+      dueAt: "2027-01-15T00:00:00.000Z",
+      refusalCount: 0,
+      lastUpdatedAt: "2026-12-01T00:00:00.000Z",
+    };
+    const person = makePerson({
+      brokerRunHistory: {
+        usphonebook: {
+          lastRunAt: "2026-12-01T00:00:00.000Z",
+          lastStatus: "dry_run_match_found",
+          emailRequest,
+        },
+      },
+    });
+    const store = makeFakeStore({ people: [person], relationships: [] });
+    const adapter = makeAdapter("usphonebook", []);
+
+    await runBrokersForPerson({
+      store,
+      personId: person.id,
+      adapters: [adapter],
+      page: fakePage,
+    });
+
+    expect(store.current.people[0].brokerRunHistory.usphonebook.lastStatus).toBe("no_match_found");
+    expect(store.current.people[0].brokerRunHistory.usphonebook.emailRequest).toEqual(emailRequest);
+  });
+
   it("throws when personId does not exist in the store", async () => {
     const store = makeFakeStore({ people: [], relationships: [] });
     const adapter = makeAdapter("usphonebook", []);

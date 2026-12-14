@@ -6,7 +6,7 @@ import type { BrokerAdapter, RemovalResult } from "./types.js";
  * PublicDataUSA opt-out adapter placeholder.
  *
  * DNS verification performed on 2026-09-09 with fresh queries against the
- * configured resolver (192.168.1.1) and Cloudflare DNS (1.1.1.1): both
+ * configured local resolver and Cloudflare DNS (1.1.1.1): both
  * returned SERVFAIL for publicdatausa.com and no address. Because the domain
  * could not be resolved, https://publicdatausa.com/remove.php was not opened,
  * its form was not inspected, and no selectors, fields, anti-bot behavior, or

@@ -15,6 +15,35 @@ import { z } from "zod";
 
 const uuidSchema = z.string().uuid();
 
+export const EmailRequestStateSchema = z.enum([
+  "sent",
+  "received",
+  "wants_id",
+  "wants_details",
+  "use_form",
+  "click_link",
+  "refused",
+  "final_notice_sent",
+  "escalated",
+  "done_claimed",
+  "no_record",
+  "bounced",
+]);
+
+export type EmailRequestState = z.infer<typeof EmailRequestStateSchema>;
+
+export const BrokerEmailRequestSchema = z.object({
+  ref: z.string().regex(/^req-[0-9a-f]{8}$/),
+  state: EmailRequestStateSchema,
+  sentAt: z.string().datetime(), // ISO 8601
+  dueAt: z.string().datetime(), // ISO 8601
+  brokerTicketId: z.string().max(80).optional(),
+  refusalCount: z.number().int().nonnegative().default(0),
+  lastUpdatedAt: z.string().datetime(), // ISO 8601
+});
+
+export type BrokerEmailRequest = z.infer<typeof BrokerEmailRequestSchema>;
+
 export const PersonRecordSchema = z.object({
   id: uuidSchema,
   firstName: z.string(),
@@ -55,6 +84,7 @@ export const PersonRecordSchema = z.object({
       z.object({
         lastRunAt: z.string(), // ISO 8601
         lastStatus: z.string(),
+        emailRequest: BrokerEmailRequestSchema.optional(),
       }),
     )
     .default({}),

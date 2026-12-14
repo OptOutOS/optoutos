@@ -32,6 +32,13 @@ import { hasAntiBotMarkerOnPage } from "./detection.js";
 export class WhitepagesAdapter implements BrokerAdapter {
   readonly brokerId = "whitepages";
   readonly brokerName = "Whitepages";
+  readonly complianceEmail = "support@whitepages.com";
+  readonly legalEntityName = "Whitepages, Inc.";
+  readonly complianceSource = "whitepages.com/privacy (updated 2026-12-02), verified 2026-12-14";
+  readonly sharedPortalFamily = {
+    portalName: "Whitepages Family",
+    relatedBrands: ["Whitepages", "411.com", "PeopleSearch.com"],
+  } as const;
   readonly method = "form" as const;
   readonly searchUrl = "https://whitepages.com/";
   readonly optOutUrl = "https://whitepages.com/suppression_requests";

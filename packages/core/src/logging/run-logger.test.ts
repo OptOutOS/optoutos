@@ -40,6 +40,58 @@ describe("JsonlRunLogger", () => {
     expect(entry.timestamp).toBe("2026-09-09T00:00:00.000Z");
   });
 
+  it("strips email and disclosure PII-shaped evidence while preserving safe fields", async () => {
+    const logger = new JsonlRunLogger(logPath);
+    const sensitiveKeys = [
+      "body",
+      "subject",
+      "to",
+      "replyText",
+      "mailtoUrl",
+      "valuesIncluded",
+      "valuesSent",
+      "valuesWouldSend",
+    ];
+    const evidence = Object.fromEntries([
+      ...sensitiveKeys.map((key) => [key, `sensitive-${key}`]),
+      ["ref", "req-1234abcd"],
+      ["replyClass", "wants_details"],
+      ["emailMarkedSent", true],
+    ]) as RemovalResult["evidence"];
+
+    await logger.record({ personId: "person-1", result: { ...dummyResult, evidence } });
+
+    const raw = await readFile(logPath, "utf-8");
+    const entry = JSON.parse(raw.trim());
+    for (const key of sensitiveKeys) {
+      expect(entry.evidence).not.toHaveProperty(key);
+    }
+    expect(entry.evidence).toMatchObject({
+      ref: "req-1234abcd",
+      replyClass: "wants_details",
+      emailMarkedSent: true,
+    });
+  });
+
+  it("scrubs emails, URLs, and local filesystem paths from error text before writing to disk", async () => {
+    const logger = new JsonlRunLogger(logPath);
+    const localPath = "C:\\" + "Users\\alice\\vault.enc.json";
+    const contaminatedError =
+      `Failed sending mailto:alice@example.com for https://www.spokeo.com/John-Smith/Seattle-WA?email=alice@example.com from ${localPath}`;
+    await logger.record({
+      personId: "person-1",
+      result: { ...dummyResult, status: "failed", error: contaminatedError },
+    });
+
+    const raw = await readFile(logPath, "utf-8");
+    expect(raw).not.toContain("alice@example.com");
+    expect(raw).not.toContain("John-Smith");
+    expect(raw).not.toContain("Users\\\\alice");
+    const entry = JSON.parse(raw.trim());
+    expect(entry.error).toContain("[redacted-url]");
+    expect(entry.error).toContain("[redacted-path]");
+  });
+
   it("never persists raw name/email/address fields even if accidentally present in evidence", async () => {
     const logger = new JsonlRunLogger(logPath);
     const contaminated: RemovalResult = {

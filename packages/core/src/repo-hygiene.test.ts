@@ -1,0 +1,159 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, extname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const ALLOWLISTED_PUBLIC_EMAILS = new Set([
+  "privacy@spokeo.com",
+  "customercare@usphonebook.com",
+  "privacy@intelius.com",
+  "privacy@mtalley.zendesk.com",
+  "privacy@beenverified.com",
+  "support@checkpeople.com",
+  "privacy@infotracer.com",
+  "support@whitepages.com",
+]);
+const MASKED_PLACEHOLDER_EMAIL = /^x{6,}@/i;
+const BINARY_EXTENSIONS = new Set([
+  ".ico",
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".woff2",
+]);
+const LEAK_PATTERNS: Array<[string, RegExp]> = [
+  [
+    "local user filesystem path",
+    /[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s<"'`]+|\/(?:home|Users)\/(?!runner\/)[a-z][a-z0-9_.-]+\/|AppData\\Local/g,
+  ],
+  [
+    "private RFC1918 IP address",
+    /\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/g,
+  ],
+  [
+    "secret token or PEM private key",
+    /gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9_-]{24,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
+  ],
+  [
+    "hardcoded secret assignment",
+    /\b(?:BWS_ACCESS_TOKEN|password|passwd|api[_-]?key)\b\s*[:=]\s*["'][^"'\s]{12,}["']/gi,
+  ],
+];
+const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi;
+const SYNTHETIC_EMAIL_DOMAIN = /@(?:[a-z0-9-]+\.)*example(?:\.(?:com|org|net))?$/i;
+const GITHUB_NOREPLY_DOMAIN = /@users\.noreply\.github\.com$/i;
+
+export function scanTextForLeaks(relPath: string, content: string): string[] {
+  const findings: string[] = [];
+  const lines = content.split(/\r?\n/);
+
+  lines.forEach((line, index) => {
+    for (const [category, pattern] of LEAK_PATTERNS) {
+      pattern.lastIndex = 0;
+      if (pattern.test(line)) {
+        findings.push(`${relPath}:${index + 1}: ${category}`);
+      }
+    }
+
+    for (const email of line.matchAll(EMAIL_PATTERN)) {
+      const address = email[0];
+      const domain = address.slice(address.indexOf("@"));
+      if (
+        !SYNTHETIC_EMAIL_DOMAIN.test(domain) &&
+        !GITHUB_NOREPLY_DOMAIN.test(domain) &&
+        !MASKED_PLACEHOLDER_EMAIL.test(address) &&
+        !ALLOWLISTED_PUBLIC_EMAILS.has(address.toLowerCase())
+      ) {
+        findings.push(`${relPath}:${index + 1}: non-synthetic email address`);
+      }
+    }
+  });
+
+  return findings;
+}
+
+function trackedFilesWithLeaks(): string[] {
+  const repositoryRoot = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../..",
+  );
+  const trackedFiles = execFileSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard"],
+    {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+    },
+  )
+    .split(/\r?\n/)
+    .filter(Boolean);
+  const findings: string[] = [];
+
+  for (const relPath of trackedFiles) {
+    if (
+      relPath === "package-lock.json" ||
+      BINARY_EXTENSIONS.has(extname(relPath).toLowerCase())
+    ) {
+      continue;
+    }
+
+    const content = readFileSync(resolve(repositoryRoot, relPath), "utf8");
+    findings.push(...scanTextForLeaks(relPath, content));
+  }
+
+  return findings;
+}
+
+describe("repository leak scanner", () => {
+  it("detects local filesystem paths", () => {
+    expect(
+      scanTextForLeaks("fixture.txt", "C:\\" + "Users\\alice\\secret.json"),
+    ).toContain("fixture.txt:1: local user filesystem path");
+    expect(
+      scanTextForLeaks("fixture.txt", "/home/" + "alice/private/notes"),
+    ).toContain("fixture.txt:1: local user filesystem path");
+  });
+
+  it("detects private RFC1918 addresses", () => {
+    expect(scanTextForLeaks("fixture.txt", "192." + "168.1.50")).toContain(
+      "fixture.txt:1: private RFC1918 IP address",
+    );
+  });
+
+  it("detects secret tokens and PEM private keys", () => {
+    expect(scanTextForLeaks("fixture.txt", "ghp_" + "a".repeat(36))).toContain(
+      "fixture.txt:1: secret token or PEM private key",
+    );
+    expect(
+      scanTextForLeaks("fixture.txt", "-----BEGIN RSA " + "PRIVATE KEY-----"),
+    ).toContain("fixture.txt:1: secret token or PEM private key");
+  });
+
+  it("detects hardcoded password or secret assignments", () => {
+    expect(
+      scanTextForLeaks("fixture.txt", 'password="' + "longsecretvalue" + '"'),
+    ).toContain("fixture.txt:1: hardcoded secret assignment");
+  });
+
+  it("detects non-synthetic email addresses and permits synthetic ones", () => {
+    expect(
+      scanTextForLeaks("fixture.txt", "alice@" + "realdomain.org"),
+    ).toContain("fixture.txt:1: non-synthetic email address");
+    expect(scanTextForLeaks("fixture.txt", "alice@example.com")).toEqual([]);
+    expect(
+      scanTextForLeaks("fixture.txt", "123@users.noreply.github.com"),
+    ).toEqual([]);
+  });
+
+  it("reports line numbers and finds multiple leak categories", () => {
+    expect(
+      scanTextForLeaks("fixture.txt", "safe text\n" + "10." + "0.0.1"),
+    ).toContain("fixture.txt:2: private RFC1918 IP address");
+  });
+
+  it("has no PII or secret leaks in tracked repository files", () => {
+    const findings = trackedFilesWithLeaks();
+    expect(findings, findings.join("\n")).toEqual([]);
+  });
+});

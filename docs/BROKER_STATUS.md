@@ -474,7 +474,7 @@ smoke-tested the CLI (`list-brokers`); CI and CodeQL both green on `main`.
 (2026-09-09)
 
 Re-ran live DNS verification for `publicdatausa.com` against three
-independent resolvers: the local UDM Pro resolver (192.168.1.1), Cloudflare
+independent resolvers: the local network resolver, Cloudflare
 (1.1.1.1), and Google (8.8.8.8). All three still return `SERVFAIL` with no
 address; a direct `curl` also fails to resolve the host. This confirms the
 Round-prior finding still holds — the domain has not come back — so no
@@ -705,3 +705,55 @@ in the request?").
   modal displaying exact sent vs withheld PII fields, all candidate records
   with match-signal chips and listing links, and an inline per-record takedown
   confirmation box.
+
+## Round 15 — Verified Compliance Contacts, Radaris Court Transfer, CI Leak-Check Guardrail, and Match-Gated Email Deletion Workflow (2026-12-14)
+
+Verified live privacy policies and legal entities across all 11 registered
+brokers and shipped issue #9 (match-gated email deletion letters, reply
+triage, and encrypted request lifecycle) plus a CI repo-hygiene PII/secret
+leak-check guardrail (`packages/core/src/repo-hygiene.test.ts`).
+
+### Live-verified broker compliance contacts (2026-12-14)
+| Broker | Verified Compliance Email | Legal Entity | Shared-Portal Family (Informational) |
+|---|---|---|---|
+| **Spokeo** | `privacy@spokeo.com` | Spokeo, Inc. | — |
+| **Intelius** | `privacy@intelius.com` | Intelius, LLC | PeopleConnect Suppression Center (`suppression.peopleconnect.us`, excludes Classmates.com) |
+| **US Phone Book** | `privacy@mtalley.zendesk.com` | Mississippi Tornado Alley, LLC | Mississippi Tornado Alley Privacy Inbox |
+| **Advanced Background Checks** | `privacy@mtalley.zendesk.com` | Mississippi Tornado Alley, LLC | Mississippi Tornado Alley Privacy Inbox |
+| **BeenVerified** | `privacy@beenverified.com` | BeenVerified, LLC (The Lifetime Value Co. LLC) | BeenVerified Family |
+| **CheckPeople** | `support@checkpeople.com` | CheckPeople, LLC | — |
+| **InfoTracer** | `privacy@infotracer.com` | InfoPay, Inc. | InfoPay / InfoTracer |
+| **That'sThem** | `privacy@spokeo.com` | Spokeo, Inc. | — |
+| **Whitepages** | `support@whitepages.com` | Whitepages, Inc. | Whitepages Family |
+| **PublicDataUSA** | *None (undefined)* | — | Domain unreachable (DNS SERVFAIL) |
+| **Radaris** | *None (undefined)* | — | No longer operating as a live people-search broker: `radaris.com` was transferred by NJ Superior Court default judgment on 2026-08-27 (*Atlas Data Privacy Corp v. Radaris.com*, Daniel's Law). Adapter `optOut()` now fails closed without navigating to the former domain while keeping `searchCapability: "blocked_manual"` and `optOutCapability: "unavailable"` for compatibility. |
+
+### Key privacy and verification guarantees shipped in Round 15
+- **Match-gated drafting (`≥ 0.6`):** `draftRemovalEmail()` throws
+  `MatchThresholdError` below `MATCH_CONFIDENCE_THRESHOLD`, omits untrusted
+  `profileUrl` hosts via `allowedProfileHosts` (failing closed on an empty
+  allowlist), and withholds `dateOfBirth`, `phones`, street address, ZIP,
+  `middleName`, and linked relatives from every email.
+- **Zero SMTP/IMAP credentials:** letters open via RFC 6068 `mailto:` (with
+  `%20` encoding and an 1800-char ceiling) or Copy buttons so the user sends
+  from their own mail client.
+- **25 privacy-law jurisdictions + California DROP:** auto-inferred from the
+  person's US state address (20 comprehensive state privacy laws, EU/UK
+  GDPR, Canada PIPEDA, Brazil LGPD, and US general fallback) with verified
+  statutory citations, response deadlines, and regulator complaint URLs.
+- **Deterministic local Paste Broker Reply triage:** classifies broker
+  replies locally across 10 categories with per-sentence negation guards,
+  shared-domain redirect verification (`gmail.com`, `zendesk.com`, etc.
+  flagged for manual verification), and ticket ID extraction; reply text is
+  never persisted to the encrypted store or `.runs.jsonl`.
+- **Encrypted lifecycle + scrubbed audit log:** `BrokerEmailRequestSchema`
+  persists strictly inside the encrypted `PersonRecord` (`ref`, `state`,
+  `sentAt`, `dueAt`, `brokerTicketId`, `refusalCount`, `lastUpdatedAt`),
+  preserved across interactive and scheduled broker re-runs; `JsonlRunLogger`
+  scrubs URLs, emails, and local paths from error strings and never logs
+  draft content or reply text.
+- **Live Playwright visual QA verified (2026-12-14):** full Review Modal
+  Section 4 flow (initial draft, California DROP switching, Mark as Sent,
+  `wants_id` ticket extraction, `refuse_id` follow-up, 2nd refusal regulator
+  escalation, and dashboard pill row-height uniformity) verified live in
+  Chromium against an isolated synthetic store, then cleaned up.

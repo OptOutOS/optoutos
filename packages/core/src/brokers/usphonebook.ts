@@ -204,6 +204,13 @@ export function parseUsPhonebookResults(html: string): SearchCandidate[] {
 export class UsPhonebookAdapter implements BrokerAdapter {
   readonly brokerId = "usphonebook";
   readonly brokerName = "US Phone Book";
+  readonly complianceEmail = "privacy@mtalley.zendesk.com";
+  readonly legalEntityName = "Mississippi Tornado Alley, LLC";
+  readonly complianceSource = "CA CPPA / OR / TX Data Broker Registry, verified 2026-12-14";
+  readonly sharedPortalFamily = {
+    portalName: "Mississippi Tornado Alley Privacy Inbox",
+    relatedBrands: ["US Phone Book", "Advanced Background Checks", "FastPeopleSearch"],
+  } as const;
   readonly method = "form" as const;
   readonly searchUrl = "https://www.usphonebook.com/";
   readonly optOutUrl = "https://usphonebook.com/opt-out";

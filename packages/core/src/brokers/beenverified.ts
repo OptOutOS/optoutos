@@ -33,6 +33,13 @@ import { hasAntiBotMarkerOnPage } from "./detection.js";
 export class BeenVerifiedAdapter implements BrokerAdapter {
   readonly brokerId = "beenverified";
   readonly brokerName = "BeenVerified";
+  readonly complianceEmail = "privacy@beenverified.com";
+  readonly legalEntityName = "BeenVerified, LLC (The Lifetime Value Co. LLC)";
+  readonly complianceSource = "beenverified.com/faq/privacy/ (updated 2026-09-09), verified 2026-12-14";
+  readonly sharedPortalFamily = {
+    portalName: "BeenVerified Family",
+    relatedBrands: ["BeenVerified", "NumberGuru", "PeopleSmart", "Bumper"],
+  } as const;
   readonly method = "form" as const;
   readonly searchUrl = "https://beenverified.com/app/optout/search";
   readonly optOutUrl = "https://beenverified.com/app/optout/address-search";

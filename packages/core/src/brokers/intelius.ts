@@ -126,6 +126,15 @@ export function parseInteliusResults(html: string): SearchCandidate[] {
 export class InteliusAdapter implements BrokerAdapter {
   readonly brokerId = "intelius";
   readonly brokerName = "Intelius";
+  readonly complianceEmail = "privacy@intelius.com";
+  readonly legalEntityName = "Intelius, LLC";
+  readonly complianceSource = "intelius.com/privacy-policy (revised 2026-09-29), verified 2026-12-14";
+  readonly sharedPortalFamily = {
+    portalName: "PeopleConnect Suppression Center",
+    portalUrl: "https://suppression.peopleconnect.us/",
+    relatedBrands: ["Intelius", "InstantCheckmate", "TruthFinder", "AnyWho", "ZabaSearch", "US Search"],
+    exclusions: ["Classmates.com"],
+  } as const;
   readonly method = "form" as const;
   readonly searchUrl = "https://www.intelius.com/people-search/";
   readonly optOutUrl = "https://suppression.peopleconnect.us/login";

@@ -49,6 +49,9 @@ import { TurnstileSolverError } from "../turnstile-solver.js";
 export class ThatsThemAdapter implements BrokerAdapter {
   readonly brokerId = "thatsthem";
   readonly brokerName = "That'sThem";
+  readonly complianceEmail = "privacy@spokeo.com";
+  readonly legalEntityName = "Spokeo, Inc.";
+  readonly complianceSource = "thatsthem.com/privacy-policy -> spokeo.com/privacy-policy (revised 2026-10-20), verified 2026-12-14";
   readonly method = "form" as const;
   readonly searchUrl = "https://thatsthem.com/";
   readonly optOutUrl = "https://thatsthem.com/optout";

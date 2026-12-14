@@ -148,6 +148,13 @@ export function parseAdvancedBackgroundChecksResults(html: string): SearchCandid
 export class AdvancedBackgroundChecksAdapter implements BrokerAdapter {
   readonly brokerId = "advancedbackgroundchecks";
   readonly brokerName = "Advanced Background Checks";
+  readonly complianceEmail = "privacy@mtalley.zendesk.com";
+  readonly legalEntityName = "Mississippi Tornado Alley, LLC";
+  readonly complianceSource = "CA CPPA / OR / TX Data Broker Registry, verified 2026-12-14";
+  readonly sharedPortalFamily = {
+    portalName: "Mississippi Tornado Alley Privacy Inbox",
+    relatedBrands: ["Advanced Background Checks", "US Phone Book", "FastPeopleSearch"],
+  } as const;
   readonly method = "form" as const;
   readonly searchUrl = "https://advancedbackgroundchecks.com/";
   readonly optOutUrl = "https://www.advancedbackgroundchecks.com/opt-out";
