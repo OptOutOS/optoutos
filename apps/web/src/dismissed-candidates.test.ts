@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Page } from "playwright";
 import type { BrokerAdapter, SearchCandidate } from "@optoutos/core";
-import { buildServer } from "./server.js";
+import { buildServer as rawBuildServer } from "./server.js";
+import { withCookieJar } from "./test-cookie-jar.js";
+
+const buildServer: typeof rawBuildServer = (options) => withCookieJar(rawBuildServer(options));
 
 const fakePage = {} as Page;
 
