@@ -2,7 +2,15 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { HouseholdSchema, type Household } from "./types.js";
-import { encryptJson, decryptJson, deriveKeyFromPassphrase, type EncryptedEnvelope } from "./crypto.js";
+import {
+  DEFAULT_SCRYPT_PARAMS,
+  LEGACY_SCRYPT_PARAMS,
+  encryptJson,
+  decryptJson,
+  deriveKeyFromPassphrase,
+  type EncryptedEnvelope,
+  type ScryptKdfParams,
+} from "./crypto.js";
 import type { PeopleStore } from "./store.js";
 
 const SALT_LENGTH = 16;
@@ -14,6 +22,8 @@ interface OnDiskFormat {
    * on its own — scrypt's cost makes brute-forcing the passphrase from a
    * known salt expensive, not the salt's secrecy. */
   salt: string;
+  /** KDF parameters used for key derivation. Absent in legacy v1 files (N=16384). */
+  kdf?: ScryptKdfParams;
   envelope: EncryptedEnvelope;
 }
 
@@ -49,7 +59,8 @@ export class LocalEncryptedFileStore implements PeopleStore {
 
     const onDisk = JSON.parse(raw) as OnDiskFormat;
     const salt = Buffer.from(onDisk.salt, "base64");
-    const key = await deriveKeyFromPassphrase(this.passphrase, salt);
+    const kdfParams = onDisk.kdf ?? LEGACY_SCRYPT_PARAMS;
+    const key = await deriveKeyFromPassphrase(this.passphrase, salt, kdfParams);
     const decrypted = decryptJson<unknown>(onDisk.envelope, key);
     return HouseholdSchema.parse(decrypted);
   }
@@ -61,12 +72,14 @@ export class LocalEncryptedFileStore implements PeopleStore {
     const validated = HouseholdSchema.parse(household);
 
     const salt = randomBytes(SALT_LENGTH);
-    const key = await deriveKeyFromPassphrase(this.passphrase, salt);
+    const kdf: ScryptKdfParams = { ...DEFAULT_SCRYPT_PARAMS };
+    const key = await deriveKeyFromPassphrase(this.passphrase, salt, kdf);
     const envelope = encryptJson(validated, key);
 
     const onDisk: OnDiskFormat = {
       formatVersion: 1,
       salt: salt.toString("base64"),
+      kdf,
       envelope,
     };
 

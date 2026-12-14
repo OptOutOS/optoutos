@@ -26,7 +26,9 @@ Environment:
   OPTOUTOS_TLS_CERT + OPTOUTOS_TLS_KEY        Optional PEM paths (e.g. Let's Encrypt DNS-01 or local CA)
   OPTOUTOS_TLS_DIR                            Directory for persisted auto-generated cert/key (default: <store-dir>/tls)
   OPTOUTOS_TLS_SANS                           Optional comma-separated extra hostnames/IPs for auto cert SANs
-  FLARESOLVERR_URL                            FlareSolverr endpoint (e.g. http://127.0.0.1:8191)
+  OPTOUTOS_SESSION_IDLE_MINUTES               Auto-lock idle timeout in minutes (default: 15; 0 disables)
+  FLARESOLVERR_URL                            FlareSolverr / Byparr endpoint (e.g. http://127.0.0.1:8191)
+  FLARESOLVERR_TIMEOUT_MS                     Solver timeout in ms (default: 90000)
   TURNSTILE_SOLVER_URL                        Self-hosted Turnstile solver endpoint
   OPTOUTOS_ALLOW_PAYWALL_BYPASS               Set to 1 or true to opt in to free paywall bypass
 `;
@@ -65,7 +67,12 @@ if (unlockSource.kind === "passphrase-prompt" && parsed.storePath) {
   process.env.OPTOUTOS_WEB_STORE_PATH = parsed.storePath;
 }
 
-const server = start(parsed.port, { allowedOrigin }, parsed.host, tlsMaterial);
+const server = start(
+  parsed.port,
+  { allowedOrigin, sessionIdleTimeoutMs: parsed.sessionIdleMinutes * 60_000 },
+  parsed.host,
+  tlsMaterial,
+);
 const scheme = tlsMaterial?.enabled ? "https" : "http";
 
 console.log(

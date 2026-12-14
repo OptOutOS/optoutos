@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type { Household } from "@optoutos/core";
-import { buildServer } from "./server.js";
+import { buildServer as rawBuildServer } from "./server.js";
+import { withCookieJar } from "./test-cookie-jar.js";
+
+const buildServer: typeof rawBuildServer = (options) => withCookieJar(rawBuildServer(options));
 import type { Hono } from "hono";
 
 /**

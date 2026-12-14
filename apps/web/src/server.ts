@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { serve, type ServerType } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer as createHttpsServer } from "node:https";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
@@ -55,13 +55,52 @@ import {
   type PersonFieldsInput,
   type RelationshipType,
 } from "@optoutos/core";
-import { DEFAULT_WEB_HOST, parseAllowedOrigin } from "./cli-args.js";
+import {
+  DEFAULT_SESSION_IDLE_MINUTES,
+  DEFAULT_WEB_HOST,
+  parseAllowedOrigin,
+  parseSessionIdleMinutes,
+} from "./cli-args.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // dist/server.js -> ../public (public/ sits next to src/ at the package root).
 const PUBLIC_DIR = join(__dirname, "..", "public");
 
 const LOCALHOST_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
+const SESSION_COOKIE_NAME = "optoutos_session";
+const SECURITY_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
+function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      return part.slice(idx + 1).trim();
+    }
+  }
+  return undefined;
+}
+
+function tokensEqual(a: string | undefined, b: string | null): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
 
 export type RunMode = "search-only" | "execute";
 
@@ -106,6 +145,15 @@ export interface WebServerOptions {
    * local/LAN users on cert rotation).
    */
   enableHsts?: boolean;
+  /** True when served over HTTPS; adds the Secure attribute to the session cookie. */
+  tlsEnabled?: boolean;
+  /**
+   * Inactivity auto-lock timeout in milliseconds (DISA ASD STIG V-222389).
+   * Defaults to OPTOUTOS_SESSION_IDLE_MINUTES (15 minutes). Set to 0 to disable.
+   */
+  sessionIdleTimeoutMs?: number;
+  /** Clock provider for deterministic idle-timeout testing (defaults to Date.now). */
+  now?: () => number;
 }
 
 function isZodError(err: unknown): err is { issues: Array<{ path?: unknown[]; message?: string }> } {
@@ -153,8 +201,10 @@ async function probeFlareSolverr(url: string): Promise<boolean> {
   const timer = setTimeout(() => controller.abort(), 2000);
   try {
     const base = url.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
-    const res = await fetch(`${base}/health`, { signal: controller.signal });
-    return res.ok;
+    const healthRes = await fetch(`${base}/health`, { signal: controller.signal });
+    if (healthRes.ok) return true;
+    const rootRes = await fetch(`${base}/`, { signal: controller.signal });
+    return rootRes.ok;
   } catch {
     return false;
   } finally {
@@ -192,9 +242,64 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   const app = new Hono();
   const passphraseSession = new InMemoryPassphraseSession();
   let bwsUnlocked = false;
+  let sessionToken: string | null = null;
+  let lastActivityAt: number | null = null;
   const runJobs = new Map<string, RunJobRecord>();
   const emailStatusQueues = new Map<string, Promise<unknown>>();
   let activeRunId: string | null = null;
+
+  const now = options.now ?? (() => Date.now());
+  const sessionIdleTimeoutMs =
+    options.sessionIdleTimeoutMs ??
+    parseSessionIdleMinutes(process.env.OPTOUTOS_SESSION_IDLE_MINUTES) * 60_000;
+  const idleTimeoutMinutes =
+    sessionIdleTimeoutMs > 0
+      ? Math.round(sessionIdleTimeoutMs / 60_000)
+      : 0;
+
+  function isSessionUnlocked(): boolean {
+    const source = resolveUnlockSource();
+    return source.kind === "bws" ? bwsUnlocked : passphraseSession.hasPassphrase();
+  }
+
+  function lockSession(reason: "manual" | "idle_timeout"): void {
+    const wasUnlocked = isSessionUnlocked();
+    passphraseSession.lock();
+    bwsUnlocked = false;
+    sessionToken = null;
+    lastActivityAt = null;
+    runJobs.clear();
+    if (reason === "idle_timeout" && wasUnlocked) {
+      // DISA ASD STIG V-222445: non-PII session timeout audit notice.
+      console.warn(
+        `[optoutos] Session auto-locked after ${idleTimeoutMinutes || DEFAULT_SESSION_IDLE_MINUTES}m of inactivity.`,
+      );
+    }
+  }
+
+  function checkIdleTimeout(): void {
+    if (!isSessionUnlocked() || sessionIdleTimeoutMs <= 0) return;
+    // Pause inactivity expiration while a broker run is actively executing.
+    if (activeRunId !== null) {
+      lastActivityAt = now();
+      return;
+    }
+    if (lastActivityAt !== null && now() - lastActivityAt >= sessionIdleTimeoutMs) {
+      lockSession("idle_timeout");
+    }
+  }
+
+  function buildSessionCookieHeader(value: string, secure: boolean, clear = false): string {
+    const attrs = [
+      `${SESSION_COOKIE_NAME}=${value}`,
+      "HttpOnly",
+      "SameSite=Strict",
+      "Path=/api",
+    ];
+    if (secure) attrs.push("Secure");
+    if (clear) attrs.push("Max-Age=0");
+    return attrs.join("; ");
+  }
 
   function serializeEmailStatus<T>(key: string, task: () => Promise<T>): Promise<T> {
     const previous = emailStatusQueues.get(key) ?? Promise.resolve();
@@ -214,10 +319,16 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     options.allowedOrigin ?? process.env.OPTOUTOS_ALLOWED_ORIGIN,
   );
 
-  // Localhost API hardening: never cache decrypted PII responses, and block
-  // cross-origin state-changing requests from arbitrary browser tabs.
+  // Hardened response headers (DISA ASD STIG V-222602, V-222609, V-222606, V-222600).
   app.use("/*", async (c, next) => {
     await next();
+    c.header("Content-Security-Policy", SECURITY_CSP);
+    c.header("X-Frame-Options", "DENY");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("Permissions-Policy", "camera=(), geolocation=(), microphone=(), payment=(), usb=()");
+    c.header("Cross-Origin-Opener-Policy", "same-origin");
+    c.header("Cross-Origin-Resource-Policy", "same-origin");
     if (options?.enableHsts) {
       c.header("Strict-Transport-Security", "max-age=31536000");
     }
@@ -225,8 +336,15 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
   app.use("/api/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
+    checkIdleTimeout();
+
     const method = c.req.method.toUpperCase();
     if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+      const secFetchSite = c.req.header("sec-fetch-site")?.toLowerCase();
+      if (secFetchSite === "cross-site") {
+        return c.json({ error: "Cross-site requests are not allowed." }, 403);
+      }
+
       const origin = c.req.header("origin");
       if (origin && !LOCALHOST_ORIGIN_RE.test(origin) && origin !== allowedOrigin) {
         return c.json(
@@ -237,7 +355,36 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           403,
         );
       }
+      // On LAN/NAS/reverse-proxy deployments (where OPTOUTOS_ALLOWED_ORIGIN is set),
+      // reject state-changing API calls that omit the Origin header so unauthenticated
+      // scripts/containers on the same network cannot drive the API.
+      if (allowedOrigin && !origin) {
+        return c.json(
+          { error: "Missing Origin header. Requests must originate from the allowed Web UI origin." },
+          403,
+        );
+      }
     }
+
+    // DISA ASD STIG V-222576 / V-222582: enforce per-unlock HttpOnly SameSite=Strict
+    // session cookie on all unlocked API endpoints so other LAN devices or containers
+    // sharing the host network cannot access an unlocked session.
+    const path = c.req.path;
+    const isPublicEndpoint =
+      path === "/api/unlock" ||
+      path === "/api/unlock/status" ||
+      path === "/api/system/status";
+    if (!isPublicEndpoint && isSessionUnlocked()) {
+      const provided = parseCookieValue(c.req.header("cookie"), SESSION_COOKIE_NAME);
+      if (!tokensEqual(provided, sessionToken)) {
+        return c.json(
+          { error: "Session authentication required. Unlock OptOutOS in your browser to continue." },
+          401,
+        );
+      }
+      lastActivityAt = now();
+    }
+
     await next();
     c.header("Cache-Control", "no-store");
   });
@@ -288,28 +435,39 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   });
 
   app.get("/api/unlock/status", async (c) => {
+    checkIdleTimeout();
     const source = resolveUnlockSource();
+    const locked = !isSessionUnlocked();
+    const expiresAt =
+      !locked && sessionIdleTimeoutMs > 0 && lastActivityAt !== null
+        ? new Date(lastActivityAt + sessionIdleTimeoutMs).toISOString()
+        : null;
     if (source.kind === "bws") {
       return c.json({
         source: source.kind,
-        locked: !bwsUnlocked,
+        locked,
         storeConfigured: true,
         storeExists: true,
         storeLabel: `Bitwarden Secrets Manager (${source.secretId.slice(0, 8)}...)`,
+        idleTimeoutMinutes,
+        expiresAt,
       });
     }
     const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
     return c.json({
       source: source.kind,
-      locked: !passphraseSession.hasPassphrase(),
+      locked,
       storeConfigured: Boolean(storePath),
       storeExists: await storeExists(),
       storeLabel: storePath ?? null,
+      idleTimeoutMinutes,
+      expiresAt,
     });
   });
 
   app.post("/api/unlock", async (c) => {
     const source = resolveUnlockSource();
+    const isSecureCookie = Boolean(options.tlsEnabled) || c.req.url.startsWith("https://");
     const body = await c
       .req.json<{ passphrase?: string; confirmPassphrase?: string }>()
       .catch(() => ({}) as { passphrase?: string; confirmPassphrase?: string });
@@ -339,6 +497,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
 
       bwsUnlocked = true;
+      sessionToken = randomBytes(32).toString("base64url");
+      lastActivityAt = now();
+      c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, isSecureCookie));
       return c.json({ locked: false });
     }
 
@@ -366,15 +527,16 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     }
 
     passphraseSession.unlock(passphrase);
+    sessionToken = randomBytes(32).toString("base64url");
+    lastActivityAt = now();
+    c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, isSecureCookie));
     return c.json({ locked: false });
   });
 
   app.post("/api/lock", (c) => {
-    passphraseSession.lock();
-    bwsUnlocked = false;
-    // Clear in-memory run job snapshots on lock so no match details linger in
-    // memory once the user locks the UI.
-    runJobs.clear();
+    const isSecureCookie = Boolean(options.tlsEnabled) || c.req.url.startsWith("https://");
+    lockSession("manual");
+    c.header("Set-Cookie", buildSessionCookieHeader("", isSecureCookie, true));
     return c.json({ locked: true });
   });
 
@@ -1217,7 +1379,8 @@ export function start(
   tls?: TlsMaterial,
 ): ServerType {
   const enableHsts = options?.enableHsts ?? Boolean(tls?.enabled && tls.source === "custom");
-  const app = buildServer({ ...options, enableHsts });
+  const tlsEnabled = options?.tlsEnabled ?? Boolean(tls?.enabled);
+  const app = buildServer({ ...options, enableHsts, tlsEnabled });
   if (tls?.enabled) {
     return serve({
       fetch: app.fetch,

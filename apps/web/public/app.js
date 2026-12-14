@@ -311,12 +311,17 @@ let emailStatusInFlight = false;
 
 // ==================== API HELPER ====================
 async function api(path, options) {
+  const opts = options || {};
   const res = await fetch(path, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(options && options.headers) },
+    credentials: "same-origin",
+    ...opts,
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if ((res.status === 401 || res.status === 423) && path !== "/api/unlock" && path !== "/api/unlock/status") {
+      void refreshUnlockStatus();
+    }
     const err = new Error(body.error || `Request failed (${res.status})`);
     err.status = res.status;
     throw err;
