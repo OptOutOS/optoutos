@@ -4,7 +4,7 @@ OptOutOS ships a multi-stage `Dockerfile` and `compose.yml` designed for
 single-host self-hosting on **Rancher Desktop**, **Docker Desktop**, Linux
 Docker hosts, or **Synology Container Manager**.
 
-The image is built on `mcr.microsoft.com/playwright:v1.65.2-noble`
+The image is built on `mcr.microsoft.com/playwright:v1.66.0-noble`
 (multi-arch `amd64` and `arm64`), includes the matching Playwright Chromium
 binary and the SHA-256-verified Bitwarden Secrets Manager CLI (`bws` v2.1.0),
 and runs strictly as the non-root `pwuser` with Chromium's sandbox intact.
