@@ -66,6 +66,39 @@ describe("LocalEncryptedFileStore", () => {
     await expect(store2.load()).rejects.toThrow();
   });
 
+  it("round-trips brokerRunHistory.emailRequest encrypted on disk", async () => {
+    const personWithEmail: PersonRecord = {
+      ...personA,
+      brokerRunHistory: {
+        spokeo: {
+          lastRunAt: "2026-12-14T00:00:00.000Z",
+          lastStatus: "dry_run_match_found",
+          emailRequest: {
+            ref: "req-cafebabe",
+            state: "received",
+            sentAt: "2026-12-14T00:00:00.000Z",
+            dueAt: "2027-01-28T00:00:00.000Z",
+            brokerTicketId: "SPK-998877",
+            refusalCount: 0,
+            lastUpdatedAt: "2026-12-14T01:00:00.000Z",
+          },
+        },
+      },
+    };
+    const store1 = new LocalEncryptedFileStore(filePath, "test-passphrase");
+    await store1.save({ people: [personWithEmail], relationships: [] });
+
+    const raw = await readFile(filePath, "utf-8");
+    expect(raw).not.toContain("req-cafebabe");
+    expect(raw).not.toContain("SPK-998877");
+
+    const store2 = new LocalEncryptedFileStore(filePath, "test-passphrase");
+    const loaded = await store2.load();
+    expect(loaded.people[0].brokerRunHistory.spokeo.emailRequest).toEqual(
+      personWithEmail.brokerRunHistory.spokeo.emailRequest,
+    );
+  });
+
   it("rejects saving a household that fails schema validation", async () => {
     const store = new LocalEncryptedFileStore(filePath, "test-passphrase");
 

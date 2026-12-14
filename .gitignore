@@ -13,3 +13,4 @@ dist/
 .terraform.lock.hcl
 .worktrees/
 .git-commit-msg.txt
+.hermes/

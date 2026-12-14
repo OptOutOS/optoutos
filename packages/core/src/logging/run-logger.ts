@@ -69,6 +69,14 @@ const PII_SHAPED_EVIDENCE_KEYS = new Set([
   "address",
   "addresses",
   "dateOfBirth",
+  "body",
+  "subject",
+  "to",
+  "replyText",
+  "mailtoUrl",
+  "valuesIncluded",
+  "valuesSent",
+  "valuesWouldSend",
 ]);
 
 function sanitizeEvidence(
@@ -80,6 +88,13 @@ function sanitizeEvidence(
     clean[key] = value;
   }
   return clean;
+}
+
+function sanitizeErrorText(error: string): string {
+  return error
+    .replace(/\b(?:https?|mailto):[^\s"'<>]+/gi, "[redacted-url]")
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[redacted-email]")
+    .replace(/[A-Za-z]:\\{1,2}[^\s"'<>]+|\/(?:Users|home)\/[^\s"'<>]+/g, "[redacted-path]");
 }
 
 /**
@@ -98,7 +113,7 @@ export class JsonlRunLogger {
       status: input.result.status,
       timestamp: input.result.timestamp,
       evidence: sanitizeEvidence(input.result.evidence),
-      ...(input.result.error ? { error: input.result.error } : {}),
+      ...(input.result.error ? { error: sanitizeErrorText(input.result.error) } : {}),
     };
 
     await mkdir(dirname(this.path), { recursive: true });

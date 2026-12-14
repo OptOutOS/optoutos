@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { PersonRecordSchema, RelationshipEdgeSchema, HouseholdSchema, RelationshipType } from "./types.js";
+import {
+  PersonRecordSchema,
+  RelationshipEdgeSchema,
+  HouseholdSchema,
+  RelationshipType,
+  BrokerEmailRequestSchema,
+} from "./types.js";
 
 describe("PersonRecordSchema", () => {
   it("accepts a minimal valid person (just names)", () => {
@@ -32,6 +38,88 @@ describe("PersonRecordSchema", () => {
     });
 
     expect(parsed.brokerRunHistory).toEqual({});
+  });
+
+  it("accepts legacy brokerRunHistory entries without emailRequest", () => {
+    const parsed = PersonRecordSchema.parse({
+      id: "11111111-1111-4111-8111-111111111111",
+      firstName: "John",
+      lastName: "Smith",
+      brokerRunHistory: {
+        spokeo: { lastRunAt: "2026-09-09T00:00:00.000Z", lastStatus: "submitted" },
+      },
+    });
+
+    expect(parsed.brokerRunHistory.spokeo).toEqual({
+      lastRunAt: "2026-09-09T00:00:00.000Z",
+      lastStatus: "submitted",
+    });
+  });
+
+  it("accepts and defaults a valid broker email request", () => {
+    const parsed = PersonRecordSchema.parse({
+      id: "11111111-1111-4111-8111-111111111111",
+      firstName: "John",
+      lastName: "Smith",
+      brokerRunHistory: {
+        spokeo: {
+          lastRunAt: "2026-09-09T00:00:00.000Z",
+          lastStatus: "submitted",
+          emailRequest: {
+            ref: "req-1234abcd",
+            state: "sent",
+            sentAt: "2026-09-09T00:00:00.000Z",
+            dueAt: "2026-09-16T00:00:00.000Z",
+            lastUpdatedAt: "2026-09-09T00:00:00.000Z",
+          },
+        },
+      },
+    });
+
+    expect(parsed.brokerRunHistory.spokeo.emailRequest).toEqual({
+      ref: "req-1234abcd",
+      state: "sent",
+      sentAt: "2026-09-09T00:00:00.000Z",
+      dueAt: "2026-09-16T00:00:00.000Z",
+      refusalCount: 0,
+      lastUpdatedAt: "2026-09-09T00:00:00.000Z",
+    });
+  });
+
+  it("rejects an invalid broker email request ref", () => {
+    expect(
+      BrokerEmailRequestSchema.safeParse({
+        ref: "bad-ref",
+        state: "sent",
+        sentAt: "2026-09-09T00:00:00.000Z",
+        dueAt: "2026-09-16T00:00:00.000Z",
+        lastUpdatedAt: "2026-09-09T00:00:00.000Z",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects an invalid broker email request state", () => {
+    expect(
+      BrokerEmailRequestSchema.safeParse({
+        ref: "req-1234abcd",
+        state: "unknown",
+        sentAt: "2026-09-09T00:00:00.000Z",
+        dueAt: "2026-09-16T00:00:00.000Z",
+        lastUpdatedAt: "2026-09-09T00:00:00.000Z",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects malformed ISO 8601 timestamps on BrokerEmailRequestSchema", () => {
+    expect(
+      BrokerEmailRequestSchema.safeParse({
+        ref: "req-1234abcd",
+        state: "sent",
+        sentAt: "not-a-date",
+        dueAt: "2026-09-16T00:00:00.000Z",
+        lastUpdatedAt: "2026-09-09T00:00:00.000Z",
+      }).success,
+    ).toBe(false);
   });
 
   it("accepts a person with an existing brokerRunHistory rollup", () => {

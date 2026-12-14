@@ -26,6 +26,13 @@ import type { SearchCandidate } from "./matching.js";
 export class InfoTracerAdapter implements BrokerAdapter {
   readonly brokerId = "infotracer";
   readonly brokerName = "InfoTracer";
+  readonly complianceEmail = "privacy@infotracer.com";
+  readonly legalEntityName = "InfoPay, Inc.";
+  readonly complianceSource = "infotracer.com/privacy/ (effective 2026-08-19), verified 2026-12-14";
+  readonly sharedPortalFamily = {
+    portalName: "InfoPay / InfoTracer",
+    relatedBrands: ["InfoTracer", "StateRecords.org"],
+  } as const;
   readonly method = "form" as const;
   readonly searchUrl = "https://infotracer.com/";
   readonly optOutUrl = "https://infotracer.com/optout";

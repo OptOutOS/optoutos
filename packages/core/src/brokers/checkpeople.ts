@@ -86,6 +86,9 @@ export function checkPeopleHasNoMatch(_html: string): boolean {
 export class CheckPeopleAdapter implements BrokerAdapter {
   readonly brokerId = "checkpeople";
   readonly brokerName = "CheckPeople";
+  readonly complianceEmail = "support@checkpeople.com";
+  readonly legalEntityName = "CheckPeople, LLC";
+  readonly complianceSource = "checkpeople.com/privacy-policy, verified 2026-12-14";
   readonly method = "form" as const;
   readonly searchUrl = "https://checkpeople.com/";
   readonly optOutUrl = "https://checkpeople.com/opt-out";

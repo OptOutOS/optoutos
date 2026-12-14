@@ -340,10 +340,34 @@ tool.
   `targetUrl`, `transport`, `valuesSent`, `fieldsWithheld`, and
   `optOutPreview`). Both fields live strictly in localhost RAM for the Web
   UI and are stripped by `JsonlRunLogger` before writing to disk.
+- **Email deletion letters, reply triage, and encrypted lifecycle (issue
+  #9, shipped 2026-12-14):**
+  `packages/core/src/email/` (`jurisdictions.ts`, `letter-generator.ts`,
+  `reply-classifier.ts`) provides 25 verified privacy-law jurisdictions plus
+  California's DROP portal note, `≥ 0.6` match-gated initial and follow-up
+  deletion letters (`refuse_id`, `overdue_reminder`, `final_notice`) with
+  fail-closed `allowedProfileHosts` profile-link validation and strict PII
+  withholding (never including DOB, phone numbers, street, ZIP, middle
+  name, or relatives), and a deterministic local broker-reply classifier
+  with per-sentence negation and shared-domain redirect verification.
+  OptOutOS never asks for SMTP or IMAP credentials: users send via RFC 6068
+  `mailto:` or Copy buttons from their own email client. `apps/web` exposes
+  `GET /api/jurisdictions`, `GET /api/dashboard`,
+  `POST /api/people/:id/brokers/:brokerId/email-draft`, and serialized
+  `POST /api/people/:id/brokers/:brokerId/email-status` routes, persisting
+  only non-content `BrokerEmailRequestSchema` metadata inside the encrypted
+  store while keeping drafts and pasted replies strictly in transient RAM.
+- **CI repo-hygiene leak-check guardrail (2026-12-14):**
+  `packages/core/src/repo-hygiene.test.ts` scans all tracked and untracked
+  non-ignored repository files for local filesystem paths, RFC1918 IPs,
+  tokens/PEM blocks, hardcoded secrets, and non-synthetic emails (with an
+  explicit allowlist limited to verified public broker compliance emails),
+  failing CI if real PII or credentials ever enter the tree.
 - Zero-CDN, XSS-safe vanilla HTML/CSS/JS frontend (`public/index.html`,
   `app.js`, `app.css`) with dark/light theme, honest broker capability
-  badges, Review & Request Transparency modal, live progress polling,
-  manual opt-out links, and audit log viewer.
+  badges, Review & Request Transparency modal (including Section 4 Email
+  Deletion Letter & Follow-Up), live progress polling, manual opt-out
+  links, and audit log viewer.
 
 ## Storage backends
 

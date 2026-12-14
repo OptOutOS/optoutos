@@ -6,6 +6,13 @@ export type RemovalMethod = "api" | "form" | "email";
 
 export type SearchCapability = "working" | "requires_flaresolverr" | "blocked_manual";
 
+export interface SharedPortalFamily {
+  readonly portalName: string;
+  readonly portalUrl?: string;
+  readonly relatedBrands: readonly string[];
+  readonly exclusions?: readonly string[];
+}
+
 export type OptOutCapability =
   | "automated"
   | "manual_captcha"
@@ -132,6 +139,18 @@ export interface RemovalResult {
 export interface BrokerAdapter {
   readonly brokerId: string;
   readonly brokerName: string;
+  /** Verified public compliance/privacy email from broker privacy policy or state data-broker registry. */
+  readonly complianceEmail?: string;
+  /** Registered legal entity name for formal deletion correspondence. */
+  readonly legalEntityName?: string;
+  /** Primary source and verification date for complianceEmail. */
+  readonly complianceSource?: string;
+  /**
+   * Optional shared-portal / sister-brand note shown in the Review modal.
+   * Informational only — sharing a portal shows a shared entry point, not proof
+   * that one request suppresses every listed brand without broker confirmation.
+   */
+  readonly sharedPortalFamily?: SharedPortalFamily;
   readonly method: RemovalMethod;
   readonly searchUrl: string;
   readonly optOutUrl: string;

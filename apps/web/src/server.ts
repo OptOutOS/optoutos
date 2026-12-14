@@ -20,6 +20,20 @@ import {
   unlinkPeople,
   RELATIONSHIP_TYPES,
   listBrokerIds,
+  listJurisdictions,
+  getJurisdiction,
+  resolveJurisdiction,
+  draftRemovalEmail,
+  draftFollowUpEmail,
+  type FollowUpEmailKind,
+  MatchThresholdError,
+  classifyBrokerReply,
+  MAX_REPLY_CHARS,
+  MATCH_CONFIDENCE_THRESHOLD,
+  saveBrokerEmailRequest,
+  personToPiiProfile,
+  type BrokerEmailRequest,
+  type EmailRequestState,
   getBrokerAdapter,
   runBrokersForPerson,
   readAllowPaywallBypassFromEnv,
@@ -155,7 +169,18 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   const passphraseSession = new InMemoryPassphraseSession();
   let bwsUnlocked = false;
   const runJobs = new Map<string, RunJobRecord>();
+  const emailStatusQueues = new Map<string, Promise<unknown>>();
   let activeRunId: string | null = null;
+
+  function serializeEmailStatus<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const previous = emailStatusQueues.get(key) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(task);
+    const cleanup = run.finally(() => {
+      if (emailStatusQueues.get(key) === cleanup) emailStatusQueues.delete(key);
+    });
+    emailStatusQueues.set(key, cleanup);
+    return run;
+  }
 
   const createBwsStore =
     options.createBwsStore ?? ((secretId: string) => new BitwardenSecretsPeopleStore(secretId));
@@ -165,6 +190,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   // Localhost API hardening: never cache decrypted PII responses, and block
   // cross-origin state-changing requests from arbitrary browser tabs.
   app.use("/api/*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
     const method = c.req.method.toUpperCase();
     if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
       const origin = c.req.header("origin");
@@ -453,6 +479,48 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     }
   });
 
+  app.get("/api/jurisdictions", (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    return c.json({ jurisdictions: listJurisdictions() });
+  });
+
+  app.get("/api/dashboard", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const household = await ctx.store.load();
+    const now = new Date();
+    const brokers = listBrokerIds().map((brokerId) => {
+      const adapter = resolveAdapter(brokerId);
+      return {
+        brokerId,
+        brokerName: adapter?.brokerName ?? brokerId,
+        complianceEmail: adapter?.complianceEmail ?? null,
+        legalEntityName: adapter?.legalEntityName ?? null,
+        complianceSource: adapter?.complianceSource ?? null,
+        sharedPortalFamily: adapter?.sharedPortalFamily ?? null,
+      };
+    });
+    const people = household.people.map((person) => ({
+      id: person.id,
+      firstName: person.firstName,
+      lastName: person.lastName,
+      brokers: listBrokerIds().map((brokerId) => {
+        const history = person.brokerRunHistory[brokerId];
+        return {
+          brokerId,
+          lastRunAt: history?.lastRunAt ?? null,
+          lastStatus: history?.lastStatus ?? null,
+          emailRequest: history?.emailRequest ?? null,
+          isDue: isDue(person, brokerId, now),
+          recheckIntervalDays: getRecheckIntervalDays(brokerId),
+        };
+      }),
+    }));
+    return c.json({ brokers, people, jurisdictions: listJurisdictions() });
+  });
+
   app.get("/api/people/:id/dashboard", async (c) => {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
@@ -487,13 +555,275 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           "Check the broker opt-out page for CAPTCHA, email, or login verification.",
         requiredFields: adapter?.requiredFields ?? [],
         searchFields: adapter?.searchFields ?? [],
+        complianceEmail: adapter?.complianceEmail ?? null,
+        legalEntityName: adapter?.legalEntityName ?? null,
+        complianceSource: adapter?.complianceSource ?? null,
+        sharedPortalFamily: adapter?.sharedPortalFamily ?? null,
         lastRunAt: history?.lastRunAt ?? null,
         lastStatus: history?.lastStatus ?? null,
+        emailRequest: history?.emailRequest ?? null,
         isDue: isDue(person, brokerId, now),
         recheckIntervalDays: getRecheckIntervalDays(brokerId),
       };
     });
     return c.json(rows);
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/email-draft", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const parsedBody = await c.req.json<unknown>().catch(() => undefined);
+    if (parsedBody === undefined || typeof parsedBody !== "object" || parsedBody === null || Array.isArray(parsedBody)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsedBody as Record<string, unknown>;
+    const kind = body.kind ?? "initial";
+    if (!(["initial", "refuse_id", "overdue_reminder", "final_notice"] as unknown[]).includes(kind)) {
+      return c.json({ error: "Invalid email draft kind." }, 400);
+    }
+
+    const brokerId = c.req.param("brokerId");
+    const adapter = resolveAdapter(brokerId);
+    if (!adapter) return c.json({ error: "Broker not found." }, 404);
+    if (!adapter.complianceEmail) return c.json({ error: "This broker has no verified compliance email." }, 400);
+
+    const household = await ctx.store.load();
+    const person = household.people.find((entry) => entry.id === c.req.param("id"));
+    if (!person) return c.json({ error: "Person not found" }, 404);
+    if (person.emails.length === 0) {
+      return c.json({ error: "This person needs an email address for broker replies." }, 400);
+    }
+
+    if (body.jurisdictionId !== undefined) {
+      if (typeof body.jurisdictionId !== "string" || !getJurisdiction(body.jurisdictionId)) {
+        return c.json({ error: "Unknown jurisdictionId." }, 400);
+      }
+    }
+
+    const allowedProfileHosts: string[] = [];
+    try {
+      const optOutHost = new URL(adapter.optOutUrl).hostname.toLowerCase().replace(/^www\./, "");
+      if (optOutHost) allowedProfileHosts.push(optOutHost);
+    } catch {
+      // Ignore malformed adapter optOutUrl; letter-generator falls back cleanly.
+    }
+
+    const existing = person.brokerRunHistory[brokerId]?.emailRequest;
+    let draft;
+    try {
+      if (kind === "initial") {
+        if (typeof body.candidateId !== "string" || body.candidateId.trim().length === 0) {
+          return c.json({ error: "candidateId is required for an initial email draft." }, 400);
+        }
+        const latestJob = Array.from(runJobs.values())
+          .filter((job) => job.personId === person.id)
+          .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+          .find((job) => job.results.some((result) =>
+            result.broker === brokerId && result.scoredCandidates?.some((candidate) =>
+              candidate.candidate.candidateId === body.candidateId,
+            ),
+          ));
+        const match = latestJob?.results
+          .filter((result) => result.broker === brokerId)
+          .flatMap((result) => result.scoredCandidates ?? [])
+          .find((candidate) => candidate.candidate.candidateId === body.candidateId);
+        if (!match) {
+          return c.json({ error: "No in-memory scored candidate found for this broker. Run a search first." }, 400);
+        }
+        draft = draftRemovalEmail({
+          brokerId,
+          brokerName: adapter.brokerName,
+          legalEntityName: adapter.legalEntityName,
+          complianceEmail: adapter.complianceEmail,
+          person: personToPiiProfile(person, household),
+          match,
+          jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+          referenceId: existing?.ref,
+          allowedProfileHosts,
+        });
+      } else {
+        if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
+        let profileUrl: string | undefined;
+        if (typeof body.profileUrl === "string") {
+          try {
+            const parsed = new URL(body.profileUrl);
+            if (parsed.protocol === "https:" && !parsed.username && !parsed.password) profileUrl = parsed.toString();
+          } catch {
+            // Ignore invalid caller-provided URLs and fall back to a confirmed in-memory match.
+          }
+        }
+        if (!profileUrl) {
+          const latestConfirmed = Array.from(runJobs.values())
+            .filter((job) => job.personId === person.id)
+            .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+            .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+            .flatMap((result) => result.scoredCandidates ?? [])
+            .find((candidate) => candidate.score >= MATCH_CONFIDENCE_THRESHOLD && candidate.candidate.profileUrl);
+          profileUrl = latestConfirmed?.candidate.profileUrl;
+        }
+        draft = draftFollowUpEmail({
+          kind: kind as FollowUpEmailKind,
+          brokerId,
+          brokerName: adapter.brokerName,
+          legalEntityName: adapter.legalEntityName,
+          complianceEmail: adapter.complianceEmail,
+          person: personToPiiProfile(person, household),
+          referenceId: existing.ref,
+          originalSentAt: existing.sentAt,
+          brokerTicketId: existing.brokerTicketId,
+          profileUrl,
+          jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+          allowedProfileHosts,
+        });
+      }
+    } catch (err) {
+      if (err instanceof MatchThresholdError) return c.json({ error: err.message }, 400);
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+
+    return c.json({
+      draft,
+      broker: {
+        brokerId: adapter.brokerId,
+        brokerName: adapter.brokerName,
+        legalEntityName: adapter.legalEntityName ?? null,
+        complianceEmail: adapter.complianceEmail,
+        complianceSource: adapter.complianceSource ?? null,
+        sharedPortalFamily: adapter.sharedPortalFamily ?? null,
+      },
+      existingEmailRequest: existing ?? null,
+    });
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/email-status", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const parsedBody = await c.req.json<unknown>().catch(() => undefined);
+    if (parsedBody === undefined || typeof parsedBody !== "object" || parsedBody === null || Array.isArray(parsedBody)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsedBody as Record<string, unknown>;
+    const action = body.action;
+    if (!(["mark_sent", "mark_final_notice_sent", "mark_escalated", "classify_reply"] as unknown[]).includes(action)) {
+      return c.json({ error: "Unknown email status action." }, 400);
+    }
+
+    const brokerId = c.req.param("brokerId");
+    const personId = c.req.param("id");
+    const adapter = resolveAdapter(brokerId);
+    if (!adapter) return c.json({ error: "Broker not found." }, 404);
+
+    if (action === "mark_sent") {
+      if (typeof body.referenceId !== "string" || !/^req-[0-9a-f]{8}$/.test(body.referenceId)) {
+        return c.json({ error: "referenceId must match req- followed by eight lowercase hexadecimal characters." }, 400);
+      }
+      if (body.responseDeadlineDays !== undefined) {
+        if (typeof body.responseDeadlineDays !== "number" || !Number.isInteger(body.responseDeadlineDays) || body.responseDeadlineDays < 1 || body.responseDeadlineDays > 120) {
+          return c.json({ error: "responseDeadlineDays must be an integer from 1 to 120." }, 400);
+        }
+      }
+      if (body.jurisdictionId !== undefined) {
+        if (typeof body.jurisdictionId !== "string" || !getJurisdiction(body.jurisdictionId)) {
+          return c.json({ error: "Unknown jurisdictionId." }, 400);
+        }
+      }
+    }
+
+    if (action === "classify_reply") {
+      if (typeof body.replyText !== "string" || body.replyText.trim().length === 0) {
+        return c.json({ error: "replyText is required and must not be empty." }, 400);
+      }
+      if (body.replyText.length > MAX_REPLY_CHARS) {
+        return c.json({ error: `replyText exceeds the maximum length of ${MAX_REPLY_CHARS} characters.` }, 400);
+      }
+    }
+
+    return serializeEmailStatus(`${personId}:${brokerId}`, async () => {
+      const household = await ctx.store.load();
+      const person = household.people.find((entry) => entry.id === personId);
+      if (!person) return c.json({ error: "Person not found" }, 404);
+      const existing = person.brokerRunHistory[brokerId]?.emailRequest;
+      const logger = new JsonlRunLogger(ctx.logPath);
+      const now = new Date().toISOString();
+      const record = async (status: BrokerRunResult["status"], evidence: Record<string, string | number | boolean>) => {
+        try {
+          await logger.record({
+            personId: person.id,
+            result: { broker: brokerId, status, timestamp: now, evidence },
+          });
+        } catch {
+          // Audit log failure must not fail an already-persisted encrypted store update.
+        }
+      };
+
+      if (action === "mark_sent") {
+        const responseDeadlineDays =
+          typeof body.responseDeadlineDays === "number"
+            ? body.responseDeadlineDays
+            : resolveJurisdiction(
+                typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+                person.addresses,
+              ).responseDeadlineDays;
+        const dueAt = new Date(Date.now() + responseDeadlineDays * 86_400_000).toISOString();
+        const emailRequest: BrokerEmailRequest = {
+          ref: body.referenceId as string,
+          state: "sent",
+          sentAt: now,
+          dueAt,
+          brokerTicketId: existing?.brokerTicketId,
+          refusalCount: existing?.refusalCount ?? 0,
+          lastUpdatedAt: now,
+        };
+        await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
+        await record("submitted", { method: "email", emailMarkedSent: true, ref: emailRequest.ref });
+        return c.json({ emailRequest });
+      }
+
+      if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
+
+      if (action === "mark_final_notice_sent") {
+        const emailRequest: BrokerEmailRequest = {
+          ...existing,
+          state: "final_notice_sent",
+          dueAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+          lastUpdatedAt: now,
+        };
+        await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
+        await record("submitted", { method: "email", emailState: "final_notice_sent", ref: existing.ref });
+        return c.json({ emailRequest });
+      }
+
+      if (action === "mark_escalated") {
+        const emailRequest: BrokerEmailRequest = {
+          ...existing,
+          state: "escalated",
+          lastUpdatedAt: now,
+        };
+        await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
+        await record("submitted", { method: "email", emailState: "escalated", ref: existing.ref });
+        return c.json({ emailRequest });
+      }
+
+      const classification = classifyBrokerReply(body.replyText as string, {
+        brokerComplianceEmail: adapter.complianceEmail,
+        priorRefusalCount: existing.refusalCount,
+      });
+      const state: EmailRequestState = classification.category === "unclear" || classification.category === "moved"
+        ? existing.state
+        : classification.category;
+      const emailRequest: BrokerEmailRequest = {
+        ...existing,
+        state,
+        ...(classification.brokerTicketId ? { brokerTicketId: classification.brokerTicketId } : {}),
+        refusalCount: existing.refusalCount + (classification.isRefusalOrPushback ? 1 : 0),
+        lastUpdatedAt: now,
+      };
+      await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
+      await record("submitted", { method: "email", replyClass: classification.category, ref: existing.ref });
+      return c.json({ classification, emailRequest });
+    });
   });
 
   app.get("/api/people/:id/logs", async (c) => {

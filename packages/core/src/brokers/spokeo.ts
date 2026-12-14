@@ -160,6 +160,9 @@ export function parseSpokeoResults(html: string): SearchCandidate[] {
 export class SpokeoAdapter implements BrokerAdapter {
   readonly brokerId = "spokeo";
   readonly brokerName = "Spokeo";
+  readonly complianceEmail = "privacy@spokeo.com";
+  readonly legalEntityName = "Spokeo, Inc.";
+  readonly complianceSource = "spokeo.com/privacy-policy (revised 2026-10-20), verified 2026-12-14";
   readonly method = "form" as const;
   readonly searchUrl = "https://www.spokeo.com";
   readonly optOutUrl = "https://spokeo.com/optout";

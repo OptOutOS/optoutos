@@ -133,13 +133,18 @@ export async function runBrokersForPerson(
     }
 
     person.brokerRunHistory[adapter.brokerId] = {
+      ...person.brokerRunHistory[adapter.brokerId],
       lastRunAt: result.timestamp,
       lastStatus: result.status,
     };
     results.push(result);
 
     if (logger) {
-      await logger.record({ personId: person.id, result });
+      try {
+        await logger.record({ personId: person.id, result });
+      } catch {
+        // Audit log failure must not drop persisted broker outcomes or abort remaining brokers.
+      }
     }
 
     onProgress?.({

@@ -17,6 +17,52 @@ describe("broker registry", () => {
     expect(adapter?.brokerId).toBe("thatsthem");
   });
 
+  it("provides verified compliance contacts for registered brokers", () => {
+    const brokerIds = [
+      "spokeo",
+      "intelius",
+      "usphonebook",
+      "advancedbackgroundchecks",
+      "beenverified",
+      "checkpeople",
+      "infotracer",
+      "thatsthem",
+      "whitepages",
+    ];
+
+    for (const brokerId of brokerIds) {
+      const adapter = getBrokerAdapter(brokerId);
+
+      expect(adapter, brokerId).toBeDefined();
+      expect(adapter?.complianceEmail, brokerId).toMatch(/^[^\s@]+@[^\s@]+\.[^\s@]+$/);
+      expect(adapter?.legalEntityName, brokerId).toBeTruthy();
+      expect(adapter?.complianceSource, brokerId).toBeTruthy();
+    }
+  });
+
+  it("requires legal entity and primary source for every compliance email", () => {
+    for (const brokerId of listBrokerIds()) {
+      const adapter = getBrokerAdapter(brokerId);
+      if (!adapter?.complianceEmail) continue;
+
+      expect(adapter.complianceEmail).toMatch(/^[^\s@]+@[^\s@]+\.[^\s@]+$/);
+      expect(adapter.legalEntityName).toBeTruthy();
+      expect(adapter.complianceSource).toBeTruthy();
+    }
+  });
+
+  it("leaves unverified public compliance emails unset", () => {
+    expect(getBrokerAdapter("publicdatausa")?.complianceEmail).toBeUndefined();
+    expect(getBrokerAdapter("radaris")?.complianceEmail).toBeUndefined();
+  });
+
+  it("documents Intelius's shared suppression portal and exclusion", () => {
+    const sharedPortalFamily = getBrokerAdapter("intelius")?.sharedPortalFamily;
+
+    expect(sharedPortalFamily).toBeDefined();
+    expect(sharedPortalFamily?.exclusions).toContain("Classmates.com");
+  });
+
   it("returns undefined for an unknown broker id", () => {
     const adapter = getBrokerAdapter("not-a-real-broker");
 

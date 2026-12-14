@@ -1,9 +1,11 @@
 # Roadmap
 
-Where OptOutOS actually stands, and what's next. Updated 2026-09-09 (Round
-8 — post Rslint migration + scheduling/logging). This is an honesty
-document, not a marketing one — see "MVP definition" below for why this
-project is **not yet an MVP**, despite substantial working infrastructure.
+Where OptOutOS actually stands, and what's next. Updated 2026-12-14 (Round
+15 — CI repo-hygiene leak check, verified broker compliance contacts, and
+match-gated Email Deletion Letter & Reply Triage workflow). This is an
+honesty document, not a marketing one — see "MVP definition" below for why
+this project is **not yet an MVP**, despite substantial working
+infrastructure.
 
 ## MVP definition (what "done" looks like for v0.1)
 
@@ -13,15 +15,24 @@ data from a meaningful fraction of the 12 target brokers, unattended,
 repeatably. Concretely:
 
 - [ ] Real working `search()` for **at least half** (6+/12) of the target
-      brokers (currently: **3/12** — `advancedbackgroundchecks`, `spokeo`,
-      `usphonebook`).
+      brokers (currently: **3/12 direct** — `intelius`, `spokeo`,
+      `usphonebook` — plus `advancedbackgroundchecks` with local
+      FlareSolverr).
 - [ ] At least one **successful, verified, real removal submission** end to
-      end (currently: **zero** — every path either has no confirmed match to
-      gate on, or correctly refuses at an active CAPTCHA/reCAPTCHA/account-
-      gate step).
-- [ ] Email-based removal path built (currently: not started) — demoted to
-      last resort per the revised anti-bot policy (see below), since a
-      real-browser solver now covers most Cloudflare/Turnstile blocks.
+      end (currently: **zero** — automated web paths either require a live
+      confirmed match or fail closed on active CAPTCHA/account gates, and
+      the new email deletion workflow has been live-tested through drafting,
+      reply triage, and escalation on synthetic data rather than a real
+      confirmed removal).
+- [x] Email-based removal path built — ✅ done (2026-12-14, Round 15, issue
+      #9). Implemented as a local-first, zero-SMTP-credential workflow:
+      verified compliance emails on 9/11 registered adapters, 25
+      privacy-law jurisdictions + California DROP, ≥60% match-gated
+      deletion and follow-up letter drafting (`mailto:` + Copy, never
+      sending DOB/phone/street/ZIP/relatives), deterministic local Paste
+      Broker Reply triage (with negation and shared-domain redirect
+      guards), encrypted `BrokerEmailRequest` lifecycle tracking, and
+      Section 4 of the Web UI Review modal.
 - [x] Scheduled/recurring runs — ✅ done (2026-09-09). `schedule-run` CLI
       command, per-broker cadence (default 100 days, cited from
       privacyguides.org), non-PII JSONL audit log. See docs/SCHEDULING.md.
@@ -30,40 +41,52 @@ repeatably. Concretely:
 
 **Current honest status: working spike / pre-alpha with a hardened core.**
 The trust-critical foundation (privacy-minimization gate, encrypted
-multi-person storage, anti-bot solver integration, scheduling/logging, TDD
-discipline, CI/security hygiene) is genuinely solid — but the actual removal
-outcomes a user would judge this tool on don't exist yet for most brokers.
+multi-person storage, anti-bot solver integration, scheduling/logging, CI
+repo-hygiene PII/secret leak check, local Web UI with Review & Request
+Transparency, match-gated email deletion letters + reply triage, TDD
+discipline, and CI/security hygiene) is genuinely solid — but real
+end-to-end verified removals on most brokers still remain ahead.
 
-## What's built and verified (as of 2026-09-09, Round 8)
+## What's built and verified (as of 2026-12-14, Round 15)
 
-- `packages/core`: broker registry (12 adapters, honestly-reported status),
-  removal engine with the privacy-minimization gate, multi-person encrypted
-  household store with relationship-aware scoring, FlareSolverr integration,
-  **Turnstile/CAPTCHA solver integration** (`turnstile-solver.ts` +
-  `turnstile-page-helper.ts`, live-verified against a real self-hosted
-  EzSolver instance; wired into the That'sThem adapter as the reference
-  integration), **real search-result parsing for 3 brokers**
-  (`advancedbackgroundchecks`, `spokeo`, `usphonebook`),
-  **recurring-run scheduling + non-PII audit logging**
-  (`scheduling/`, `logging/run-logger.ts`; per-broker `lastRunAt` rollup
-  lives inside the encrypted `PersonRecord`, not a second unencrypted
-  store — see docs/SCHEDULING.md).
+- `packages/core`: broker registry (11 registered adapters + ClustrMaps
+  unreachable placeholder note, honestly-reported search/opt-out
+  capabilities, verified `complianceEmail`/`legalEntityName`/
+  `complianceSource`/`sharedPortalFamily` metadata on 9/11 adapters, and
+  Radaris updated for its 2026-08-27 NJ court-ordered transfer), removal
+  engine with the privacy-minimization gate and per-record `candidateId`
+  targeting, multi-person encrypted household store (`LocalEncryptedFileStore`
+  and `BitwardenSecretsPeopleStore`) with relationship-aware scoring and
+  encrypted `BrokerEmailRequestSchema` lifecycle persistence, FlareSolverr
+  and Turnstile solver integrations, **direct live search for 3 brokers**
+  (`intelius`, `spokeo`, `usphonebook`) plus `advancedbackgroundchecks` via
+  FlareSolverr, **email deletion & reply-triage engine**
+  (`packages/core/src/email/`: `jurisdictions.ts`, `letter-generator.ts`,
+  `reply-classifier.ts`), recurring-run scheduling + scrubbed non-PII JSONL
+  audit logging (`scheduling/`, `logging/run-logger.ts`), and **CI
+  repo-hygiene leak-check guardrail** (`repo-hygiene.test.ts` scanning
+  tracked and untracked non-ignored files for paths, RFC1918 IPs, tokens,
+  PEM keys, secrets, and non-allowlisted emails).
 - `apps/cli`: `list-brokers`, `run` (profile-file or household-backed,
   dry-run by default), `person add/edit/list/link`, `schedule-run`
   (`--store`, `--broker`, `--execute`).
-- **Tooling**: linting migrated from ESLint + `@typescript-eslint` to
-  **Rslint** (`@rslint/core`) after TypeScript 7.0's Go-based rewrite broke
-  `@typescript-eslint` compatibility outright (no support exists as of
-  2026-09; see CONTRIBUTING.md and `rslint.shared.ts`'s header comment for
-  the migration pitfalls — a shared config referenced cross-directory
-  silently drops type-aware rules with no error). CI runs on Node 22
-  (Rslint needs >=22.6 for native `.ts` config loading).
-- CI/security: branch protection, Dependabot, secret scanning, CodeQL, all
-  free-tier GitHub features, **167 tests passing** (117 core + 50 CLI).
+- `apps/web`: Hono local-only Web UI (`127.0.0.1:4173`, `npm run web`)
+  with BWS and passphrase unlock, household/relationship CRUD, per-person
+  broker dashboard with email status pills, search-only-by-default run
+  control, Review & Request Transparency modal (including Section 4 Email
+  Deletion Letter drafting, PII inclusion/withholding cards, `mailto:` /
+  Copy actions, Paste Broker Reply triage, and regulator escalation), and
+  non-PII audit log viewer.
+- **Tooling**: linting on **Rslint** (`@rslint/core`) with TypeScript 7.0
+  native `.ts` config loading on Node 22.
+- CI/security: branch protection, Dependabot, secret scanning, CodeQL
+  (advanced setup excluding `__fixtures__/**`), CI repo-hygiene PII/secret
+  leak test, and **419 tests passing across 40 test files** (323 core +
+  40 CLI + 56 web).
 - Governance docs: README, THREAT_MODEL (incl. ToS risk note and the revised
   anti-bot policy), SECURITY, CONTRIBUTING, REQUIREMENTS, DESIGN,
-  BROKER_STATUS (8 verification rounds), FLARESOLVERR, PEOPLE_STORE,
-  SCHEDULING.
+  BROKER_STATUS (15 verification rounds), FLARESOLVERR, PEOPLE_STORE,
+  SCHEDULING, and ADAPTER_GUIDE.
 
 ## Immediate next steps (in priority order, revised 2026-09-09, Round 8)
 
@@ -98,9 +121,15 @@ outcomes a user would judge this tool on don't exist yet for most brokers.
    per-broker cadence tracked via a compact rollup on PersonRecord, a
    separate non-PII JSONL audit log, and docs/SCHEDULING.md covering
    cron/Task Scheduler setup.
-6. **Email-based removal path** — last-resort fallback for brokers where no
-   technical bypass path exists at all (e.g. IP-banned brokers). Note: this
-   is a *mechanism*, not a scope decision — see the scope policy below.
+6. **Email-based removal path** — ✅ done (2026-12-14, Round 15, issue #9).
+   Shipped as a local-first, zero-SMTP-credential drafting and reply-triage
+   workflow across 9 brokers with verified compliance emails, 25
+   privacy-law jurisdictions + California DROP, ≥60% match-gated removal
+   and follow-up letters (`refuse_id`, `overdue_reminder`, `final_notice`),
+   deterministic local reply classification (with negation and shared-domain
+   redirect guards), encrypted `BrokerEmailRequest` lifecycle tracking, and
+   Section 4 of the Web UI Review modal. Note: email remains a *mechanism*,
+   not a scope decision — see the scope policy below.
 7. **BeenVerified (account-gated)** — deprioritized by level of effort, not
    out of scope (policy decided 2026-09-10, GitHub issue #11 closed): every
    broker stays on the roadmap regardless of shape, but account-gated
