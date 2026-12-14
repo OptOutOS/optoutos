@@ -64,7 +64,15 @@ See `packages/core/src/brokers/` for the per-broker config/adapter status.
    third-party paid CAPTCHA-solving API is ever used. Email is the last-resort
    removal method, not the primary anti-bot workaround.
 
-## Quick start (Web UI)
+## Quick start (Docker / Rancher Desktop — recommended)
+
+```bash
+docker compose up -d --build
+```
+
+Open **http://127.0.0.1:4173** in your browser. The container image bundles Node, matching Playwright Chromium, and the SHA-256-verified Bitwarden Secrets Manager CLI (`bws`), runs strictly as non-root `pwuser`, and binds port `4173` to host loopback (`127.0.0.1`) by default. See [docs/DOCKER.md](docs/DOCKER.md) for Bitwarden Secrets Manager mode, the optional internal-only `--profile flaresolverr` sidecar, one-shot `schedule-run`, and safe Synology/NAS remote-access setup.
+
+## Quick start (local Node development)
 
 ```bash
 npm install
@@ -72,7 +80,7 @@ npm run build
 npm run web
 ```
 
-Then open **http://127.0.0.1:4173** in your browser (binds to `127.0.0.1` only).
+Then open **http://127.0.0.1:4173** in your browser (binds to `127.0.0.1` by default).
 - **Local encrypted file (default):** uses `~/.optoutos/household.enc.json` (override with `--store <path>` or `OPTOUTOS_WEB_STORE_PATH`). First launch prompts to create and confirm a passphrase.
 - **Bitwarden Secrets Manager:** set `BWS_ACCESS_TOKEN` and `OPTOUTOS_BWS_SECRET_ID` before launching, then click **Unlock with Bitwarden**.
 - **Optional local solvers:** set `FLARESOLVERR_URL` (e.g., `http://127.0.0.1:8191`) to unlock Cloudflare-challenged search on Advanced Background Checks (Spokeo, Intelius, and US Phone Book search directly via headless Chromium without FlareSolverr), and `TURNSTILE_SOLVER_URL` for local Turnstile solving.
@@ -94,9 +102,11 @@ per-record takedown, **issue #9 match-gated Email Deletion Letter &
 Follow-Up workflow** across 9 brokers with verified compliance emails, 25
 privacy-law jurisdictions + California DROP, local Paste Broker Reply
 triage, and encrypted request lifecycle tracking, plus a non-PII audit log
-viewer) is built, backed by 419 passing tests (including a CI repo-hygiene
-PII/secret leak-check guardrail). Zero real removal submissions have
-completed end to end yet. See
+viewer) is built and packaged as a multi-stage Docker / Rancher Desktop
+container (`Dockerfile`, `compose.yml`, `docs/DOCKER.md`), backed by 424
+passing tests (including a CI repo-hygiene PII/secret leak-check guardrail
+and a live CI container build and smoke test). Zero real removal
+submissions have completed end to end yet. See
 [docs/ROADMAP.md](docs/ROADMAP.md) for the honest current state and
 priorities, and the [wiki's Project Status & MVP page](https://github.com/OptOutOS/optoutos/wiki/Project-Status-and-MVP)
 for a human-readable summary.

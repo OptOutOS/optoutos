@@ -1,0 +1,89 @@
+# syntax=docker/dockerfile:1.7
+
+# Base image matches package.json's pinned playwright version (multi-arch amd64 + arm64,
+# Node 26, Chromium pre-installed at /ms-playwright, and built-in non-root `pwuser`).
+FROM mcr.microsoft.com/playwright:v1.65.2-noble AS builder
+
+ARG TARGETARCH
+ARG BWS_VERSION=2.1.0
+ARG BWS_SHA256_AMD64=ba8233c3a4aee5d43e3c73bbd04d99e9bc5aba13bbbfd06d89b073abe732b860
+ARG BWS_SHA256_ARM64=18253757286e119d450133a87eb463bf8c1ce418ce24c834f4f250d60cba6f9e
+
+WORKDIR /app
+
+# Install the official Bitwarden Secrets Manager CLI (`bws`) with strict SHA-256 verification
+# so BWS-backed household stores work inside the container without weakening supply-chain safety.
+RUN set -eu; \
+    apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*; \
+    case "${TARGETARCH}" in \
+      amd64) BWS_ARCH="x86_64-unknown-linux-gnu"; BWS_SHA256="${BWS_SHA256_AMD64}" ;; \
+      arm64) BWS_ARCH="aarch64-unknown-linux-gnu"; BWS_SHA256="${BWS_SHA256_ARM64}" ;; \
+      *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    BWS_ZIP="bws-${BWS_ARCH}-${BWS_VERSION}.zip"; \
+    curl -fsSL "https://github.com/bitwarden/sdk-sm/releases/download/bws-v${BWS_VERSION}/${BWS_ZIP}" -o "/tmp/${BWS_ZIP}"; \
+    echo "${BWS_SHA256}  /tmp/${BWS_ZIP}" | sha256sum -c -; \
+    unzip -q "/tmp/${BWS_ZIP}" -d /tmp/bws-extract; \
+    install -m 0755 /tmp/bws-extract/bws /usr/local/bin/bws; \
+    rm -rf "/tmp/${BWS_ZIP}" /tmp/bws-extract
+
+COPY package.json package-lock.json ./
+COPY packages/core/package.json ./packages/core/
+COPY apps/cli/package.json ./apps/cli/
+COPY apps/web/package.json ./apps/web/
+
+RUN npm ci
+
+COPY packages/core/tsconfig.json ./packages/core/
+COPY packages/core/src ./packages/core/src
+COPY apps/cli/tsconfig.json ./apps/cli/
+COPY apps/cli/src ./apps/cli/src
+COPY apps/web/tsconfig.json ./apps/web/
+COPY apps/web/src ./apps/web/src
+COPY apps/web/public ./apps/web/public
+
+RUN npm run build --workspace=@optoutos/core \
+ && npm run build --workspace=@optoutos/cli \
+ && npm run build --workspace=@optoutos/web \
+ && npm prune --omit=dev
+
+FROM mcr.microsoft.com/playwright:v1.65.2-noble AS runtime
+
+LABEL org.opencontainers.image.title="OptOutOS" \
+      org.opencontainers.image.description="Local-first personal data broker removal tool" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/OptOutOS/optoutos"
+
+WORKDIR /app
+
+# Persist local encrypted stores (/data/household.enc.json), local run logs,
+# and BWS non-PII run logs ($HOME/.optoutos/<secretId>.runs.jsonl) inside /data.
+RUN install -d -m 0700 -o pwuser -g pwuser /data /data/.optoutos
+
+COPY --from=builder /usr/local/bin/bws /usr/local/bin/bws
+COPY --from=builder --chown=pwuser:pwuser /app/package.json ./
+COPY --from=builder --chown=pwuser:pwuser /app/node_modules ./node_modules
+COPY --from=builder --chown=pwuser:pwuser /app/packages/core/package.json ./packages/core/
+COPY --from=builder --chown=pwuser:pwuser /app/packages/core/dist ./packages/core/dist
+COPY --from=builder --chown=pwuser:pwuser /app/apps/cli/package.json ./apps/cli/
+COPY --from=builder --chown=pwuser:pwuser /app/apps/cli/dist ./apps/cli/dist
+COPY --from=builder --chown=pwuser:pwuser /app/apps/web/package.json ./apps/web/
+COPY --from=builder --chown=pwuser:pwuser /app/apps/web/dist ./apps/web/dist
+COPY --from=builder --chown=pwuser:pwuser /app/apps/web/public ./apps/web/public
+
+ENV NODE_ENV=production \
+    HOME=/data \
+    OPTOUTOS_WEB_HOST=0.0.0.0 \
+    OPTOUTOS_WEB_PORT=4173 \
+    OPTOUTOS_WEB_STORE_PATH=/data/household.enc.json
+
+VOLUME ["/data"]
+EXPOSE 4173
+
+# Never run Chromium as root or pass --no-sandbox.
+USER pwuser
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e 'fetch("http://127.0.0.1:" + (process.env.OPTOUTOS_WEB_PORT || 4173) + "/api/unlock/status").then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))'
+
+CMD ["node", "apps/web/dist/cli.js"]

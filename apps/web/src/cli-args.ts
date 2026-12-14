@@ -4,14 +4,68 @@ import { resolveUnlockSource } from "@optoutos/core";
 
 export interface ParsedWebCliArgs {
   help: boolean;
+  host: string;
   port: number;
   storePath: string | undefined;
 }
 
+export const DEFAULT_WEB_HOST = "127.0.0.1";
 export const DEFAULT_WEB_PORT = 4173;
+export const ALLOWED_WEB_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "0.0.0.0"]);
+const LOCALHOST_ORIGIN_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export function defaultLocalStorePath(): string {
   return join(homedir(), ".optoutos", "household.enc.json");
+}
+
+function parseHost(raw: string): string {
+  const host = raw.trim();
+  if (!ALLOWED_WEB_HOSTS.has(host)) {
+    throw new Error(
+      `Invalid host: "${raw}". Allowed bind hosts are: ${Array.from(ALLOWED_WEB_HOSTS).join(", ")}.`,
+    );
+  }
+  return host;
+}
+
+/**
+ * Validates an optional reverse-proxy Origin allowlist entry (OPTOUTOS_ALLOWED_ORIGIN).
+ * Requires canonical origin syntax with no path, query, fragment, or trailing slash.
+ * Non-localhost origins MUST use https:// so decrypted PII is never exposed over plaintext LAN HTTP.
+ */
+export function parseAllowedOrigin(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Expected an exact origin such as "https://optout.example.test".`,
+    );
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(
+      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Origin must use https:// (or http:// for localhost only).`,
+    );
+  }
+
+  if (parsed.origin !== trimmed) {
+    throw new Error(
+      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Specify the exact origin without a path, query, fragment, or trailing slash.`,
+    );
+  }
+
+  if (parsed.protocol === "http:" && !LOCALHOST_ORIGIN_HOSTS.has(parsed.hostname)) {
+    throw new Error(
+      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Non-localhost origins must use https:// (plaintext HTTP is only allowed on localhost).`,
+    );
+  }
+
+  return parsed.origin;
 }
 
 function parsePort(raw: string): number {
@@ -30,6 +84,7 @@ export function parseWebCliArgs(
   env: NodeJS.ProcessEnv = process.env,
 ): ParsedWebCliArgs {
   let help = false;
+  let hostFlag: string | undefined;
   let portFlag: string | undefined;
   let storeFlag: string | undefined;
 
@@ -37,6 +92,12 @@ export function parseWebCliArgs(
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
       help = true;
+    } else if (arg === "--host") {
+      const value = argv[++i];
+      if (!value) throw new Error("Missing value after --host");
+      hostFlag = value;
+    } else if (arg.startsWith("--host=")) {
+      hostFlag = arg.slice("--host=".length);
     } else if (arg === "--port" || arg === "-p") {
       const value = argv[++i];
       if (!value) throw new Error("Missing value after --port");
@@ -54,6 +115,9 @@ export function parseWebCliArgs(
     }
   }
 
+  const hostRaw = hostFlag ?? env.OPTOUTOS_WEB_HOST;
+  const host = hostRaw ? parseHost(hostRaw) : DEFAULT_WEB_HOST;
+
   const portRaw = portFlag ?? env.OPTOUTOS_WEB_PORT;
   const port = portRaw ? parsePort(portRaw) : DEFAULT_WEB_PORT;
 
@@ -63,5 +127,5 @@ export function parseWebCliArgs(
     storePath = defaultLocalStorePath();
   }
 
-  return { help, port, storePath };
+  return { help, host, port, storePath };
 }

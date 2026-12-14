@@ -3,19 +3,23 @@ import { resolveUnlockSource, readAllowPaywallBypassFromEnv } from "@optoutos/co
 import { parseWebCliArgs } from "./cli-args.js";
 import { start } from "./server.js";
 
-const USAGE = `OptOutOS Local Web UI (binds strictly to 127.0.0.1)
+const USAGE = `OptOutOS Local Web UI (binds to 127.0.0.1 by default)
 
 Usage:
-  optoutos-web [--port <port>] [--store <path>]
+  optoutos-web [--host <addr>] [--port <port>] [--store <path>]
 
 Options:
-  -p, --port <port>   Localhost port (default: OPTOUTOS_WEB_PORT or 4173)
+  --host <addr>       Bind address: 127.0.0.1 (default), localhost, ::1, or 0.0.0.0 (containers only)
+  -p, --port <port>   Listen port (default: OPTOUTOS_WEB_PORT or 4173)
   --store <path>      Encrypted household file path (default: ~/.optoutos/household.enc.json)
   -h, --help          Show this help text
 
 Environment:
   BWS_ACCESS_TOKEN + OPTOUTOS_BWS_SECRET_ID   Use Bitwarden Secrets Manager (primary)
+  OPTOUTOS_WEB_HOST                           Bind address (default: 127.0.0.1; 0.0.0.0 for Docker)
+  OPTOUTOS_WEB_PORT                           Listen port (default: 4173)
   OPTOUTOS_WEB_STORE_PATH                     Encrypted household file path (fallback)
+  OPTOUTOS_ALLOWED_ORIGIN                     Optional exact HTTPS origin for TLS reverse proxy
   FLARESOLVERR_URL                            FlareSolverr endpoint (e.g. http://127.0.0.1:8191)
   TURNSTILE_SOLVER_URL                        Self-hosted Turnstile solver endpoint
   OPTOUTOS_ALLOW_PAYWALL_BYPASS               Set to 1 or true to opt in to free paywall bypass
@@ -40,9 +44,20 @@ if (unlockSource.kind === "passphrase-prompt" && parsed.storePath) {
   process.env.OPTOUTOS_WEB_STORE_PATH = parsed.storePath;
 }
 
-const server = start(parsed.port);
+const server = start(parsed.port, undefined, parsed.host);
 
-console.log(`OptOutOS Web UI listening on http://127.0.0.1:${parsed.port} (localhost only)`);
+console.log(
+  `OptOutOS Web UI listening on http://${parsed.host}:${parsed.port}${
+    parsed.host === "127.0.0.1" || parsed.host === "localhost" || parsed.host === "::1"
+      ? " (localhost only)"
+      : ""
+  }`,
+);
+if (parsed.host === "0.0.0.0") {
+  console.warn(
+    "WARNING: Bound to 0.0.0.0. Publish strictly on 127.0.0.1 (e.g. -p 127.0.0.1:4173:4173) or front with TLS + reverse-proxy auth; unlocked sessions remain in memory.",
+  );
+}
 console.log(
   `Unlock mode: ${
     unlockSource.kind === "bws" ? "Bitwarden Secrets Manager" : "Passphrase prompt (AES-256-GCM)"
