@@ -22,7 +22,7 @@
    ```
    All CI jobs (Core, CLI, Web GUI, and Docker Image Build & Smoke Test) must pass before merging.
 5. **Merge and clean up:**
-   Prefer **Squash and merge** with a Conventional Commit PR title for single-topic PRs (or **Rebase and merge** when a PR contains several intentionally separate atomic commits). Never force-push `main` (use `--force-with-lease` only on your own unmerged feature branch). Remote branches auto-delete on merge; prune locally:
+   This repository uses **Squash and merge** only (`PR_TITLE` + `PR_BODY`), so the PR title must follow Conventional Commits and becomes the single linear commit on `main`. Never force-push `main` (use `--force-with-lease` only on your own unmerged feature branch). Remote branches auto-delete on merge; prune locally:
    ```bash
    git switch main && git pull --ff-only origin main
    git branch -D <type>/<short-slug>
