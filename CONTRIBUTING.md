@@ -1,5 +1,33 @@
 # Contributing to OptOutOS
 
+## Git & Pull Request Workflow (GitHub Flow)
+
+`main` is always kept releasable and green. **Never commit or push directly to `main`.**
+
+1. **Sync and branch from `main`:**
+   ```bash
+   git fetch --prune origin
+   git switch main && git pull --ff-only origin main
+   git switch -c <type>/<short-slug>   # feat/, fix/, chore/, docs/, refactor/, ci/
+   ```
+   Keep branches short-lived and scoped to one logical change.
+2. **Make atomic [Conventional Commits](https://www.conventionalcommits.org/):**
+   Format: `<type>(<optional-scope>): <imperative summary>` (`feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `ci`).
+   Every commit should compile and pass tests on its own; use the commit body to explain *why*, not just *what*.
+3. **Verify locally before pushing** (see commands below). A repository `pre-push` hook (`.githooks/pre-push`, configured automatically by `npm install`) blocks accidental direct pushes to `main`.
+4. **Open a Pull Request and wait for CI:**
+   ```bash
+   git push -u origin HEAD
+   gh pr create
+   ```
+   All CI jobs (Core, CLI, Web GUI, and Docker Image Build & Smoke Test) must pass before merging.
+5. **Merge and clean up:**
+   This repository uses **Squash and merge** only (`PR_TITLE` + `PR_BODY`), so the PR title must follow Conventional Commits and becomes the single linear commit on `main`. Never force-push `main` (use `--force-with-lease` only on your own unmerged feature branch). Remote branches auto-delete on merge; prune locally:
+   ```bash
+   git switch main && git pull --ff-only origin main
+   git branch -D <type>/<short-slug>
+   ```
+
 ## Required workflow: Test-Driven Development
 
 All new code (features, bug fixes, adapter changes) must follow strict
