@@ -44,6 +44,35 @@ export const BrokerEmailRequestSchema = z.object({
 
 export type BrokerEmailRequest = z.infer<typeof BrokerEmailRequestSchema>;
 
+/**
+ * Record of a broker candidate that the user explicitly marked "Not a match"
+ * ("Not me"). Stored strictly inside the encrypted household store — never
+ * written to plaintext run logs.
+ *
+ * Used in two ways:
+ *   1. Exact same-broker suppression: future searches on the same broker ignore
+ *      this candidateId / normalized profileUrl so it never re-appears as an
+ *      eligible match or opt-out target.
+ *   2. Cross-broker doppelgänger intelligence: non-user observed facts (middle
+ *      name/initial, city/state, age, relatives) transparently penalize and
+ *      flag matching doppelgänger listings on OTHER brokers without ever
+ *      hard-hiding them or penalizing facts that belong to the real user.
+ */
+export const DismissedCandidateSchema = z.object({
+  brokerId: z.string().min(1),
+  candidateId: z.string().min(1),
+  profileUrl: z.string().optional(),
+  observedName: z.string().optional(),
+  observedCity: z.string().optional(),
+  observedState: z.string().optional(),
+  observedAgeRange: z.string().optional(),
+  observedRelatives: z.array(z.string()).default([]),
+  dismissedAt: z.string().datetime(),
+  reason: z.string().max(160).optional(),
+});
+
+export type DismissedCandidate = z.infer<typeof DismissedCandidateSchema>;
+
 export const PersonRecordSchema = z.object({
   id: uuidSchema,
   firstName: z.string(),
@@ -88,6 +117,11 @@ export const PersonRecordSchema = z.object({
       }),
     )
     .default({}),
+  /**
+   * Candidates explicitly marked as "Not a match" by the user. Always stored
+   * inside the encrypted household store; never written to plaintext logs.
+   */
+  dismissedCandidates: z.array(DismissedCandidateSchema).default([]),
 });
 
 export type PersonRecord = z.infer<typeof PersonRecordSchema>;

@@ -117,7 +117,12 @@ export async function runBrokersForPerson(
     ranCount++;
     let result: BrokerRunResult;
     try {
-      result = await runRemoval(adapter, page, profile, { dryRun, allowPaywallBypass, candidateId });
+      result = await runRemoval(adapter, page, profile, {
+        dryRun,
+        allowPaywallBypass,
+        candidateId,
+        dismissedCandidates: person.dismissedCandidates,
+      });
     } catch (err) {
       result = {
         broker: adapter.brokerId,
