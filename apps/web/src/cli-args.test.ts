@@ -2,12 +2,30 @@ import { describe, it, expect } from "vitest";
 import { isNonLocalhostPlaintextOrigin, parseAllowedOrigin, parseWebCliArgs } from "./cli-args.js";
 
 describe("parseWebCliArgs", () => {
-  it("defaults to host 127.0.0.1, port 4173, and ~/.optoutos/household.enc.json when no env or flags are given", () => {
-    const res = parseWebCliArgs([], {});
-    expect(res.help).toBe(false);
-    expect(res.host).toBe("127.0.0.1");
-    expect(res.port).toBe(4173);
-    expect(res.storePath).toMatch(/\.optoutos[\\/]household\.enc\.json$/);
+  it("defaults to host 127.0.0.1, port 4173, tlsMode auto, and ~/.optoutos/household.enc.json when no env or flags are given", () => {
+    const parsed = parseWebCliArgs([], {});
+    expect(parsed.host).toBe("127.0.0.1");
+    expect(parsed.port).toBe(4173);
+    expect(parsed.tlsMode).toBe("auto");
+    expect(parsed.storePath).toMatch(/\.optoutos[\\/]household\.enc\.json$/);
+    expect(parsed.tlsDir).toMatch(/\.optoutos[\\/]tls$/);
+    expect(parsed.help).toBe(false);
+  });
+
+  it("supports --tls / OPTOUTOS_TLS (auto|off) and OPTOUTOS_TLS_DIR, rejecting unknown TLS modes", () => {
+    expect(parseWebCliArgs(["--tls", "off"], {}).tlsMode).toBe("off");
+    expect(parseWebCliArgs(["--tls=off"], {}).tlsMode).toBe("off");
+    expect(parseWebCliArgs([], { OPTOUTOS_TLS: "off" }).tlsMode).toBe("off");
+    expect(parseWebCliArgs(["--tls=auto"], { OPTOUTOS_TLS: "off" }).tlsMode).toBe("auto");
+    expect(
+      parseWebCliArgs([], {
+        OPTOUTOS_WEB_STORE_PATH: "/data/household.enc.json",
+      }).tlsDir,
+    ).toMatch(/[\\/]data[\\/]tls$/);
+    expect(
+      parseWebCliArgs([], { OPTOUTOS_TLS_DIR: "/custom/tls" }).tlsDir,
+    ).toBe("/custom/tls");
+    expect(() => parseWebCliArgs(["--tls=bogus"], {})).toThrow(/tls/i);
   });
 
   it("reads host, port, and store path from env vars and lets CLI flags override them", () => {

@@ -9,15 +9,21 @@ The image is built on `mcr.microsoft.com/playwright:v1.66.0-noble`
 binary and the SHA-256-verified Bitwarden Secrets Manager CLI (`bws` v2.1.0),
 and runs strictly as the non-root `pwuser` with Chromium's sandbox intact.
 
-## Quick start (local encrypted store)
+## Quick start (HTTPS + encrypted store by default)
 
 ```bash
 docker compose up -d --build
 ```
 
-Open **http://127.0.0.1:4173** in your browser. On first launch, choose a
-passphrase to initialize `/data/household.enc.json` inside the `optoutos-data`
-Docker volume.
+Open **https://127.0.0.1:4173** in your browser. On first launch:
+- **Encryption in transit:** OptOutOS automatically generates and persists an
+  ECDSA P-256 self-signed TLS certificate in `/data/tls/server.crt` +
+  `server.key` (valid 365 days, auto-renewed within 30 days of expiry or when
+  new SANs are added). Accept the one-time browser warning (or bring a
+  Let's Encrypt / internal-CA certificate as shown below).
+- **Encryption at rest:** Choose a passphrase to initialize
+  `/data/household.enc.json` (`AES-256-GCM` + `scrypt`) inside the
+  `optoutos-data` Docker volume, or connect Bitwarden Secrets Manager.
 
 > **Why Rancher Desktop / home NAS works — and why cloud VPS/Kubernetes does not:**
 > People-search brokers aggressively block datacenter IP ranges. Running
@@ -65,44 +71,65 @@ BWS_ACCESS_TOKEN=... OPTOUTOS_BWS_SECRET_ID=... \
   schedule-run --bws-secret-id "$OPTOUTOS_BWS_SECRET_ID"
 ```
 
-## Security model & NAS / LAN access (Synology / homelab)
+## Encryption in transit, NAS / LAN access, and Let's Encrypt
 
-By default, `compose.yml` publishes on `127.0.0.1:4173` (`OPTOUTOS_PUBLISH_HOST=127.0.0.1`),
-and `apps/web` accepts state-changing API requests only from `localhost` / `127.0.0.1`
-origins unless `OPTOUTOS_ALLOWED_ORIGIN` is explicitly set.
+By default, OptOutOS enforces **both** encryption at rest (`AES-256-GCM` +
+`scrypt` or Bitwarden Secrets Manager) and encryption in transit (HTTPS with a
+persisted self-signed ECDSA P-256 certificate in `/data/tls`, `TLSv1.2+`).
+`compose.yml` publishes on `127.0.0.1:4173` (`OPTOUTOS_PUBLISH_HOST=127.0.0.1`)
+until you opt into LAN publishing.
 
-To serve OptOutOS directly on your NAS / LAN IP (and any host port you want):
+### Option 1: Direct NAS / LAN HTTPS with auto-generated self-signed cert (zero extra setup)
 
 ```bash
 OPTOUTOS_PUBLISH_HOST=0.0.0.0 \
 OPTOUTOS_WEB_PORT=4173 \
-OPTOUTOS_ALLOWED_ORIGIN=http://<nas-ip>:4173 \
+OPTOUTOS_ALLOWED_ORIGIN=https://<nas-ip>:4173 \
   docker compose up -d --build
 ```
 
-You can also bind `OPTOUTOS_PUBLISH_HOST` to your NAS's specific LAN IP instead
-of `0.0.0.0`, and set `OPTOUTOS_WEB_PORT` to any free host port (just keep the
-port in `OPTOUTOS_ALLOWED_ORIGIN` matching the URL you open in your browser).
+OptOutOS automatically includes the hostname/IP from `OPTOUTOS_ALLOWED_ORIGIN`
+(plus any comma-separated entries in `OPTOUTOS_TLS_SANS`) in the certificate's
+Subject Alternative Names and persists the key pair in `/data/tls/` so your
+browser does not prompt again across restarts or image rebuilds. You can set
+`OPTOUTOS_WEB_PORT` to any free host port (keep the port in
+`OPTOUTOS_ALLOWED_ORIGIN` matching the URL you open).
 
-> **Tradeoff to know before using plaintext LAN HTTP:**
-> `OPTOUTOS_ALLOWED_ORIGIN` keeps cross-site CSRF and DNS-rebinding protection
-> intact (arbitrary websites still receive `403`), and rejects wildcards, paths,
-> and trailing slashes. However, OptOutOS holds an unlocked household session
-> in memory with no separate user login, and plaintext `http://` sends your
-> unlock passphrase and decrypted PII unencrypted over that LAN segment.
-> Click **Lock** when done, keep it on a trusted homelab VLAN (never exposed to
-> the internet), and prefer fronting it with HTTPS + auth when convenient:
+### Option 2: Zero-warning Let's Encrypt on a private LAN (DNS-01 challenge)
 
-- **HTTPS reverse proxy (Synology Reverse Proxy / Caddy / Traefik / Tailscale Serve):**
-  Keep `OPTOUTOS_PUBLISH_HOST=127.0.0.1`, proxy HTTPS to `127.0.0.1:4173`, and set:
-  ```bash
-  OPTOUTOS_ALLOWED_ORIGIN=https://<your-fqdn>
-  ```
-- **SSH local port-forward (zero extra config):**
-  ```bash
-  ssh -N -L 4173:127.0.0.1:4173 user@<nas-ip>
-  ```
-  Then open `http://127.0.0.1:4173` on your workstation.
+Let's Encrypt **cannot** issue certificates for private RFC 1918 IP addresses
+(`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`). To get a browser-trusted green
+padlock on your LAN without opening any port to the internet, issue a cert for
+a domain you own (for example `optout.<yourdomain>` resolving to `<nas-ip>` in
+your local DNS) via **DNS-01**, then choose either pattern:
+
+1. **Mount the Let's Encrypt cert directly into OptOutOS** (for certs renewed by
+   Synology DSM, `acme.sh`, or certbot; also enables `Strict-Transport-Security`):
+   ```bash
+   OPTOUTOS_PUBLISH_HOST=0.0.0.0 \
+   OPTOUTOS_ALLOWED_ORIGIN=https://optout.<yourdomain>:4173 \
+   OPTOUTOS_TLS_CERT=/certs/fullchain.pem \
+   OPTOUTOS_TLS_KEY=/certs/privkey.pem \
+     docker compose up -d --build
+   ```
+   *(Mount your host certificate directory read-only at `/certs:ro` in a local
+   `compose.override.yml`.)*
+2. **Terminate HTTPS at your reverse proxy (Synology Reverse Proxy / Caddy / Traefik / Tailscale Serve):**
+   Keep `OPTOUTOS_PUBLISH_HOST=127.0.0.1`, set `OPTOUTOS_TLS=off` (plaintext
+   only over container loopback), set `OPTOUTOS_ALLOWED_ORIGIN=https://optout.<yourdomain>`,
+   and proxy HTTPS to `http://127.0.0.1:4173`.
+
+### Option 3: SSH local port-forward (zero LAN exposure)
+
+```bash
+ssh -N -L 4173:127.0.0.1:4173 user@<nas-ip>
+```
+
+Then open `https://127.0.0.1:4173` on your workstation.
+
+> **Session note:** OptOutOS keeps an unlocked household session in memory with
+> no separate user login. Always click **Lock** when finished, and never expose
+> port `4173` to the public internet.
 
 ## Container runtime notes
 
