@@ -47,6 +47,7 @@ import {
   type PersonFieldsInput,
   type RelationshipType,
 } from "@optoutos/core";
+import { DEFAULT_WEB_HOST, parseAllowedOrigin } from "./cli-args.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // dist/server.js -> ../public (public/ sits next to src/ at the package root).
@@ -85,6 +86,12 @@ export interface WebServerOptions {
   withBrowserPage?: <T>(fn: (page: Page) => Promise<T>) => Promise<T>;
   /** Override broker adapter lookup in tests; defaults to getBrokerAdapter. */
   getAdapter?: (brokerId: string) => BrokerAdapter | undefined;
+  /**
+   * Optional exact HTTPS origin (e.g. behind a TLS reverse proxy with auth)
+   * permitted in addition to localhost/127.0.0.1. Defaults to
+   * process.env.OPTOUTOS_ALLOWED_ORIGIN when set.
+   */
+  allowedOrigin?: string;
 }
 
 function isZodError(err: unknown): err is { issues: Array<{ path?: unknown[]; message?: string }> } {
@@ -148,16 +155,19 @@ async function probeFlareSolverr(url: string): Promise<boolean> {
  * @hono/node-server/serve-static for static assets). See docs/DESIGN.md
  * decision 12 for the full comparison table.
  *
- * DEPENDENCY VERSIONS ARE SECURITY-PINNED, NOT ARBITRARY: `hono` >=4.13.16
- * fixes CVE-2026-54286 and GHSA-5r4p-p66f-jhc7 (serveStatic double-decode);
- * `@hono/node-server` >=2.1.6 fixes GHSA-92pp-h63x-v22m, CVE-2026-29087,
- * GHSA-rmxm-3fg6-px4f, and GHSA-jpvv-r467-5p4w. package.json pins
- * ^4.13.24 / ^2.1.11.
+ * DEPENDENCY VERSIONS ARE SECURITY-PINNED, NOT ARBITRARY: `hono` >=5.0.3
+ * fixes the 2026-12-14 Hono advisories (and >=4.13.16 fixed CVE-2026-54286
+ * and GHSA-5r4p-p66f-jhc7); `@hono/node-server` >=2.1.12 supports Hono v5
+ * and fixes GHSA-92pp-h63x-v22m, CVE-2026-29087, GHSA-rmxm-3fg6-px4f, and
+ * GHSA-jpvv-r467-5p4w.
  *
  * SECURITY POSTURE (docs/DESIGN.md decision 12, THREAT_MODEL.md): binds to
- * 127.0.0.1 ONLY (never 0.0.0.0). All /api/* responses send
+ * 127.0.0.1 by default (opt-in OPTOUTOS_WEB_HOST=0.0.0.0 for Docker
+ * containers whose host port mapping remains bound to 127.0.0.1 or fronted
+ * by TLS + reverse-proxy auth). All /api/* responses send
  * `Cache-Control: no-store`, and state-changing /api/* requests reject any
- * non-localhost Origin header (403) to block cross-site browser CSRF.
+ * Origin header outside localhost/127.0.0.1 (or an explicit HTTPS
+ * OPTOUTOS_ALLOWED_ORIGIN) with 403 to block cross-site browser CSRF.
  *
  * RUN CONTROL (GitHub issue #15): search-only (dryRun: true) is the
  * mandatory, undismissable default. Live execution requires BOTH
@@ -186,6 +196,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     options.createBwsStore ?? ((secretId: string) => new BitwardenSecretsPeopleStore(secretId));
   const withBrowserPage = options.withBrowserPage ?? defaultWithBrowserPage;
   const resolveAdapter = options.getAdapter ?? getBrokerAdapter;
+  const allowedOrigin = parseAllowedOrigin(
+    options.allowedOrigin ?? process.env.OPTOUTOS_ALLOWED_ORIGIN,
+  );
 
   // Localhost API hardening: never cache decrypted PII responses, and block
   // cross-origin state-changing requests from arbitrary browser tabs.
@@ -194,7 +207,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const method = c.req.method.toUpperCase();
     if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
       const origin = c.req.header("origin");
-      if (origin && !LOCALHOST_ORIGIN_RE.test(origin)) {
+      if (origin && !LOCALHOST_ORIGIN_RE.test(origin) && origin !== allowedOrigin) {
         return c.json({ error: "Cross-origin requests are not allowed." }, 403);
       }
     }
@@ -1022,10 +1035,16 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 }
 
 /**
- * Starts the server bound to 127.0.0.1 only. Not called from tests (which
- * use Hono's app.request()). Invoked from apps/web/src/cli.ts.
+ * Starts the server bound to `hostname` (defaults strictly to 127.0.0.1;
+ * set OPTOUTOS_WEB_HOST=0.0.0.0 only inside a container whose host port
+ * mapping is bound to 127.0.0.1 or fronted by TLS + reverse-proxy auth).
+ * Not called from tests (which use Hono's app.request()).
  */
-export function start(port = 4173, options?: WebServerOptions): ServerType {
+export function start(
+  port = 4173,
+  options?: WebServerOptions,
+  hostname = DEFAULT_WEB_HOST,
+): ServerType {
   const app = buildServer(options);
-  return serve({ fetch: app.fetch, port, hostname: "127.0.0.1" });
+  return serve({ fetch: app.fetch, port, hostname });
 }

@@ -1,0 +1,31 @@
+# Version control & editor metadata
+.git
+.github
+.gitignore
+.hermes
+.vscode
+.idea
+
+# Local build artifacts & dependencies (rebuilt cleanly in Docker builder stage)
+node_modules
+**/node_modules
+**/dist
+*.tsbuildinfo
+
+# Never bake local secrets, encrypted household stores, or audit logs into an image
+.env
+.env.*
+*.enc.json
+*.runs.jsonl
+*.log
+backups
+
+# Documentation & tests not required in container build
+docs
+README.md
+CONTRIBUTING.md
+SECURITY.md
+CODE_OF_CONDUCT.md
+LICENSE
+**/__fixtures__
+**/*.test.ts

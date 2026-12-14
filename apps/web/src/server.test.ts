@@ -273,4 +273,24 @@ describe("BWS unlock mode and localhost security guards", () => {
     });
     expect(localRes.status).toBe(200);
   });
+
+  it("accepts an explicit HTTPS OPTOUTOS_ALLOWED_ORIGIN while still rejecting other origins", async () => {
+    delete process.env.BWS_ACCESS_TOKEN;
+    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    const app = buildServer({ allowedOrigin: "https://optout.example.test" });
+
+    const allowedRes = await app.request("/api/lock", {
+      method: "POST",
+      headers: { Origin: "https://optout.example.test" },
+    });
+    expect(allowedRes.status).toBe(200);
+
+    const evilRes = await app.request("/api/lock", {
+      method: "POST",
+      headers: { Origin: "https://evil.example.test" },
+    });
+    expect(evilRes.status).toBe(403);
+
+    expect(() => buildServer({ allowedOrigin: "http://optout.example.test" })).toThrow(/https/i);
+  });
 });

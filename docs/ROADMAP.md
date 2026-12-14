@@ -36,8 +36,14 @@ repeatably. Concretely:
 - [x] Scheduled/recurring runs — ✅ done (2026-09-09). `schedule-run` CLI
       command, per-broker cadence (default 100 days, cited from
       privacyguides.org), non-PII JSONL audit log. See docs/SCHEDULING.md.
-- [ ] A packaged install path that isn't "clone the repo and run npm build"
-      (currently: developer-only).
+- [x] A packaged install path that isn't "clone the repo and run npm build"
+      — ✅ Docker / Rancher Desktop container shipped (2026-12-14):
+      multi-stage `Dockerfile` (`mcr.microsoft.com/playwright:v1.65.2-noble`,
+      non-root `pwuser`, SHA-256-verified `bws` CLI v2.1.0), loopback-bound
+      `compose.yml` with optional internal-only `--profile flaresolverr`
+      and `--profile cli` (`schedule-run`) services, opt-in
+      `OPTOUTOS_WEB_HOST` + fail-closed HTTPS `OPTOUTOS_ALLOWED_ORIGIN`,
+      and `docs/DOCKER.md`. (Native desktop installer still deferred.)
 
 **Current honest status: working spike / pre-alpha with a hardened core.**
 The trust-critical foundation (privacy-minimization gate, encrypted
@@ -80,10 +86,11 @@ end-to-end verified removals on most brokers still remain ahead.
 - **Tooling**: linting on **Rslint** (`@rslint/core`) with TypeScript 7.0
   native `.ts` config loading on Node 22.
 - CI/security: GitHub Actions CI (`lint`, `typecheck`, `build`, `test`
-  across `packages/core`, `apps/cli`, and `apps/web`), Dependabot alerts
-  and version updates, CI repo-hygiene PII/secret leak test, and **419
-  tests passing across 40 test files** (323 core + 40 CLI + 56 web). The
-  repository is currently private on GitHub Free, so CodeQL is gated on
+  across `packages/core`, `apps/cli`, and `apps/web`, plus Docker image
+  build and live container smoke test), Dependabot alerts and version
+  updates, CI repo-hygiene PII/secret leak test, and **424 tests passing
+  across 40 test files** (323 core + 40 CLI + 61 web). The repository is
+  currently private on GitHub Free, so CodeQL is gated on
   `repository.private == false` (advanced setup excluding
   `__fixtures__/**`, ready if made public) and GitHub branch protection /
   secret scanning are inactive while private.
