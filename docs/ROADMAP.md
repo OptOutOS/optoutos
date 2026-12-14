@@ -42,9 +42,13 @@ repeatably. Concretely:
       non-root `pwuser`, SHA-256-verified `bws` CLI v2.1.0), configurable
       `compose.yml` (`OPTOUTOS_PUBLISH_HOST` + `OPTOUTOS_WEB_PORT` defaulting
       to `127.0.0.1:4173`, plus optional internal-only `--profile flaresolverr`
-      and `--profile cli` (`schedule-run`) services), opt-in
-      `OPTOUTOS_WEB_HOST` + exact-origin `OPTOUTOS_ALLOWED_ORIGIN`,
-      and `docs/DOCKER.md`. (Native desktop installer still deferred.)
+      and `--profile cli` (`schedule-run`) services), **HTTPS by default**
+      (`OPTOUTOS_TLS=auto`: persisted ECDSA P-256 self-signed cert in
+      `/data/tls` with automatic SAN extraction, bring-your-own Let's Encrypt /
+      CA cert via `OPTOUTOS_TLS_CERT`/`OPTOUTOS_TLS_KEY`, or `OPTOUTOS_TLS=off`
+      for loopback reverse-proxy termination), opt-in `OPTOUTOS_WEB_HOST` +
+      exact-origin `OPTOUTOS_ALLOWED_ORIGIN`, and `docs/DOCKER.md`. (Native
+      desktop installer still deferred.)
 
 **Current honest status: working spike / pre-alpha with a hardened core.**
 The trust-critical foundation (privacy-minimization gate, encrypted
@@ -88,9 +92,9 @@ end-to-end verified removals on most brokers still remain ahead.
   native `.ts` config loading on Node 22.
 - CI/security: GitHub Actions CI (`lint`, `typecheck`, `build`, `test`
   across `packages/core`, `apps/cli`, and `apps/web`, plus Docker image
-  build and live container smoke test), Dependabot alerts and version
-  updates, CI repo-hygiene PII/secret leak test, and **425 tests passing
-  across 40 test files** (324 core + 40 CLI + 61 web). The repository is
+  build and live default-HTTPS container smoke test), Dependabot alerts and
+  version updates, CI repo-hygiene PII/secret leak test, and **433 tests
+  passing across 41 test files** (324 core + 40 CLI + 69 web). The repository is
   currently private on GitHub Free, so CodeQL is gated on
   `repository.private == false` (advanced setup excluding
   `__fixtures__/**`, ready if made public) and GitHub branch protection /

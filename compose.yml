@@ -1,11 +1,11 @@
 # OptOutOS container stack for Rancher Desktop, Docker Desktop, and Synology Container Manager.
 #
-# Quick start (workstation loopback http://127.0.0.1:4173):
+# Quick start (HTTPS by default with persisted self-signed cert on https://127.0.0.1:4173):
 #   docker compose up -d --build
 #
-# NAS / LAN deployment (answer on http://<nas-ip>:<port> or any custom port):
+# NAS / LAN deployment (HTTPS on https://<nas-ip>:<port> or any custom port; SAN auto-added):
 #   OPTOUTOS_PUBLISH_HOST=0.0.0.0 OPTOUTOS_WEB_PORT=4173 \
-#     OPTOUTOS_ALLOWED_ORIGIN=http://<nas-ip>:4173 docker compose up -d --build
+#     OPTOUTOS_ALLOWED_ORIGIN=https://<nas-ip>:4173 docker compose up -d --build
 #
 # Optional FlareSolverr sidecar (enables live search for Advanced Background Checks):
 #   FLARESOLVERR_URL=http://flaresolverr:8191 docker compose --profile flaresolverr up -d --build
@@ -29,16 +29,25 @@ services:
     ports:
       # Defaults to host loopback (127.0.0.1:4173). For NAS/LAN hosting, set
       # OPTOUTOS_PUBLISH_HOST=0.0.0.0 (or your NAS IP), any OPTOUTOS_WEB_PORT,
-      # and OPTOUTOS_ALLOWED_ORIGIN to match the URL you open in your browser.
+      # and OPTOUTOS_ALLOWED_ORIGIN to match the https:// URL you open in your browser.
       - "${OPTOUTOS_PUBLISH_HOST:-127.0.0.1}:${OPTOUTOS_WEB_PORT:-4173}:4173"
     environment:
       OPTOUTOS_WEB_HOST: "0.0.0.0"
       OPTOUTOS_WEB_PORT: "4173"
       OPTOUTOS_WEB_STORE_PATH: /data/household.enc.json
+      # Encryption in transit is ON by default (OPTOUTOS_TLS=auto): uses OPTOUTOS_TLS_CERT +
+      # OPTOUTOS_TLS_KEY if provided (e.g. Let's Encrypt DNS-01 or local CA), otherwise auto-generates
+      # and persists an ECDSA P-256 self-signed cert in /data/tls. Set OPTOUTOS_TLS=off ONLY when
+      # an upstream HTTPS reverse proxy terminates TLS in front of 127.0.0.1:4173.
+      OPTOUTOS_TLS: ${OPTOUTOS_TLS:-auto}
+      OPTOUTOS_TLS_DIR: ${OPTOUTOS_TLS_DIR:-/data/tls}
+      OPTOUTOS_TLS_CERT: ${OPTOUTOS_TLS_CERT:-}
+      OPTOUTOS_TLS_KEY: ${OPTOUTOS_TLS_KEY:-}
+      OPTOUTOS_TLS_SANS: ${OPTOUTOS_TLS_SANS:-}
       # Optional Bitwarden Secrets Manager backend (supply via shell env or untracked .env):
       BWS_ACCESS_TOKEN: ${BWS_ACCESS_TOKEN:-}
       OPTOUTOS_BWS_SECRET_ID: ${OPTOUTOS_BWS_SECRET_ID:-}
-      # Required when accessing over LAN or a reverse proxy (exact origin, e.g. http://<nas-ip>:4173 or https://<fqdn>):
+      # Required when accessing over LAN or a reverse proxy (exact origin, e.g. https://<nas-ip>:4173 or https://<fqdn>):
       OPTOUTOS_ALLOWED_ORIGIN: ${OPTOUTOS_ALLOWED_ORIGIN:-}
       # Optional self-hosted solver endpoints:
       FLARESOLVERR_URL: ${FLARESOLVERR_URL:-}

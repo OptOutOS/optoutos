@@ -1,21 +1,33 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { resolveUnlockSource } from "@optoutos/core";
+import type { TlsMode } from "./tls.js";
 
 export interface ParsedWebCliArgs {
   help: boolean;
   host: string;
   port: number;
   storePath: string | undefined;
+  tlsMode: TlsMode;
+  tlsDir: string;
+  tlsCertPath: string | undefined;
+  tlsKeyPath: string | undefined;
 }
 
 export const DEFAULT_WEB_HOST = "127.0.0.1";
 export const DEFAULT_WEB_PORT = 4173;
+export const DEFAULT_TLS_MODE: TlsMode = "auto";
 export const ALLOWED_WEB_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "0.0.0.0"]);
 const LOCALHOST_ORIGIN_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export function defaultLocalStorePath(): string {
   return join(homedir(), ".optoutos", "household.enc.json");
+}
+
+function parseTlsMode(raw: string): TlsMode {
+  const mode = raw.trim().toLowerCase();
+  if (mode === "auto" || mode === "off") return mode;
+  throw new Error(`Invalid TLS mode: "${raw}". Allowed values for --tls / OPTOUTOS_TLS are: auto, off.`);
 }
 
 function parseHost(raw: string): string {
@@ -96,6 +108,7 @@ export function parseWebCliArgs(
   let hostFlag: string | undefined;
   let portFlag: string | undefined;
   let storeFlag: string | undefined;
+  let tlsFlag: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -119,6 +132,12 @@ export function parseWebCliArgs(
       storeFlag = value;
     } else if (arg.startsWith("--store=")) {
       storeFlag = arg.slice("--store=".length);
+    } else if (arg === "--tls") {
+      const value = argv[++i];
+      if (!value) throw new Error("Missing value after --tls");
+      tlsFlag = value;
+    } else if (arg.startsWith("--tls=")) {
+      tlsFlag = arg.slice("--tls=".length);
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
@@ -130,11 +149,20 @@ export function parseWebCliArgs(
   const portRaw = portFlag ?? env.OPTOUTOS_WEB_PORT;
   const port = portRaw ? parsePort(portRaw) : DEFAULT_WEB_PORT;
 
+  const tlsRaw = tlsFlag ?? env.OPTOUTOS_TLS;
+  const tlsMode = tlsRaw ? parseTlsMode(tlsRaw) : DEFAULT_TLS_MODE;
+
   const unlockSource = resolveUnlockSource(env);
   let storePath: string | undefined = storeFlag ?? env.OPTOUTOS_WEB_STORE_PATH;
   if (!storePath && unlockSource.kind === "passphrase-prompt") {
     storePath = defaultLocalStorePath();
   }
 
-  return { help, host, port, storePath };
+  const tlsDir =
+    env.OPTOUTOS_TLS_DIR?.trim() ||
+    join(dirname(storePath ?? defaultLocalStorePath()), "tls");
+  const tlsCertPath = env.OPTOUTOS_TLS_CERT?.trim() || undefined;
+  const tlsKeyPath = env.OPTOUTOS_TLS_KEY?.trim() || undefined;
+
+  return { help, host, port, storePath, tlsMode, tlsDir, tlsCertPath, tlsKeyPath };
 }

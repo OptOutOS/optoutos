@@ -2,9 +2,11 @@ import { Hono } from "hono";
 import { serve, type ServerType } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { randomUUID } from "node:crypto";
+import { createServer as createHttpsServer } from "node:https";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { access } from "node:fs/promises";
+import type { TlsMaterial } from "./tls.js";
 import { chromium, type Page } from "playwright";
 import {
   resolveUnlockSource,
@@ -87,11 +89,17 @@ export interface WebServerOptions {
   /** Override broker adapter lookup in tests; defaults to getBrokerAdapter. */
   getAdapter?: (brokerId: string) => BrokerAdapter | undefined;
   /**
-   * Optional exact HTTPS origin (e.g. behind a TLS reverse proxy with auth)
-   * permitted in addition to localhost/127.0.0.1. Defaults to
-   * process.env.OPTOUTOS_ALLOWED_ORIGIN when set.
+   * Optional exact Origin allowlist entry (e.g. "https://optout.example.test")
+   * for LAN or TLS reverse-proxy deployments. Defaults to
+   * process.env.OPTOUTOS_ALLOWED_ORIGIN when omitted.
    */
   allowedOrigin?: string;
+  /**
+   * Emit Strict-Transport-Security only when serving over a CA-issued / custom
+   * TLS certificate (omitted for self-signed certs so browsers do not lock out
+   * local/LAN users on cert rotation).
+   */
+  enableHsts?: boolean;
 }
 
 function isZodError(err: unknown): err is { issues: Array<{ path?: unknown[]; message?: string }> } {
@@ -202,6 +210,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
   // Localhost API hardening: never cache decrypted PII responses, and block
   // cross-origin state-changing requests from arbitrary browser tabs.
+  app.use("/*", async (c, next) => {
+    await next();
+    if (options?.enableHsts) {
+      c.header("Strict-Transport-Security", "max-age=31536000");
+    }
+  });
+
   app.use("/api/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     const method = c.req.method.toUpperCase();
@@ -1042,15 +1057,30 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
 /**
  * Starts the server bound to `hostname` (defaults strictly to 127.0.0.1;
- * set OPTOUTOS_WEB_HOST=0.0.0.0 only inside a container whose host port
- * mapping is bound to 127.0.0.1 or fronted by TLS + reverse-proxy auth).
- * Not called from tests (which use Hono's app.request()).
+ * set OPTOUTOS_WEB_HOST=0.0.0.0 inside a container). When `tls.enabled` is
+ * true, serves HTTPS via `node:https` with the provided cert/key material.
+ * Not called from unit tests except explicit TLS handshake verification.
  */
 export function start(
   port = 4173,
   options?: WebServerOptions,
   hostname = DEFAULT_WEB_HOST,
+  tls?: TlsMaterial,
 ): ServerType {
-  const app = buildServer(options);
+  const enableHsts = options?.enableHsts ?? Boolean(tls?.enabled && tls.source === "custom");
+  const app = buildServer({ ...options, enableHsts });
+  if (tls?.enabled) {
+    return serve({
+      fetch: app.fetch,
+      port,
+      hostname,
+      createServer: createHttpsServer,
+      serverOptions: {
+        key: tls.key,
+        cert: tls.cert,
+        minVersion: "TLSv1.2",
+      },
+    });
+  }
   return serve({ fetch: app.fetch, port, hostname });
 }
