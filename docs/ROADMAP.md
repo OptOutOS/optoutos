@@ -79,10 +79,14 @@ end-to-end verified removals on most brokers still remain ahead.
   non-PII audit log viewer.
 - **Tooling**: linting on **Rslint** (`@rslint/core`) with TypeScript 7.0
   native `.ts` config loading on Node 22.
-- CI/security: branch protection, Dependabot, secret scanning, CodeQL
-  (advanced setup excluding `__fixtures__/**`), CI repo-hygiene PII/secret
-  leak test, and **419 tests passing across 40 test files** (323 core +
-  40 CLI + 56 web).
+- CI/security: GitHub Actions CI (`lint`, `typecheck`, `build`, `test`
+  across `packages/core`, `apps/cli`, and `apps/web`), Dependabot alerts
+  and version updates, CI repo-hygiene PII/secret leak test, and **419
+  tests passing across 40 test files** (323 core + 40 CLI + 56 web). The
+  repository is currently private on GitHub Free, so CodeQL is gated on
+  `repository.private == false` (advanced setup excluding
+  `__fixtures__/**`, ready if made public) and GitHub branch protection /
+  secret scanning are inactive while private.
 - Governance docs: README, THREAT_MODEL (incl. ToS risk note and the revised
   anti-bot policy), SECURITY, CONTRIBUTING, REQUIREMENTS, DESIGN,
   BROKER_STATUS (15 verification rounds), FLARESOLVERR, PEOPLE_STORE,

@@ -33,7 +33,7 @@ const LEAK_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     "secret token or PEM private key",
-    /gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9_-]{24,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
+    /gh[pousr]_[A-Za-z0-9._-]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9_-]{24,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
   ],
   [
     "hardcoded secret assignment",
@@ -125,6 +125,12 @@ describe("repository leak scanner", () => {
     expect(scanTextForLeaks("fixture.txt", "ghp_" + "a".repeat(36))).toContain(
       "fixture.txt:1: secret token or PEM private key",
     );
+    expect(
+      scanTextForLeaks(
+        "fixture.txt",
+        "ghs_12345_" + "eyJhbGciOiJSUzI1NiJ9." + "a".repeat(200) + "." + "b".repeat(200),
+      ),
+    ).toContain("fixture.txt:1: secret token or PEM private key");
     expect(
       scanTextForLeaks("fixture.txt", "-----BEGIN RSA " + "PRIVATE KEY-----"),
     ).toContain("fixture.txt:1: secret token or PEM private key");
