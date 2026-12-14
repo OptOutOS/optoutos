@@ -148,29 +148,38 @@ jobs:
             });
           '
 
-      - name: Smoke-test Web UI container (loopback + explicit LAN origin)
+      - name: Smoke-test Web UI container (default HTTPS + healthcheck + explicit LAN origin)
         run: |
           set -euo pipefail
           CID=$(docker run -d --init --shm-size=1g --security-opt=no-new-privileges:true \
-            -e OPTOUTOS_ALLOWED_ORIGIN=http://203.0.113.10:4173 \
+            -e OPTOUTOS_ALLOWED_ORIGIN=https://203.0.113.10:4173 \
             -p 127.0.0.1:4173:4173 optoutos:ci)
-          trap 'docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+          CERT_FILE=$(mktemp)
+          trap 'rm -f "$CERT_FILE"; docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
 
           for _ in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:4173/api/unlock/status >/dev/null 2>&1; then
+            if docker exec "$CID" node apps/web/dist/healthcheck.js >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
 
-          HEADERS=$(curl -fsSI http://127.0.0.1:4173/api/unlock/status)
+          # Prove container healthcheck succeeds over verified HTTPS.
+          docker exec "$CID" node apps/web/dist/healthcheck.js
+
+          # Verify the auto-generated self-signed cert via curl --cacert (no -k bypass).
+          docker cp "$CID:/data/tls/server.crt" "$CERT_FILE"
+          SAN_OUT=$(openssl x509 -in "$CERT_FILE" -noout -ext subjectAltName)
+          grep -q "IP Address:203.0.113.10" <<< "$SAN_OUT"
+
+          HEADERS=$(curl -fsSI --cacert "$CERT_FILE" https://127.0.0.1:4173/api/unlock/status)
           grep -qi "cache-control:.*no-store" <<< "$HEADERS"
 
-          LAN_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" -X POST -H "Origin: http://203.0.113.10:4173" http://127.0.0.1:4173/api/lock)
+          LAN_STATUS=$(curl -sS --cacert "$CERT_FILE" -o /dev/null -w "%{http_code}" -X POST -H "Origin: https://203.0.113.10:4173" https://127.0.0.1:4173/api/lock)
           test "$LAN_STATUS" = "200"
 
-          EVIL_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" -X POST -H "Origin: https://evil.example" http://127.0.0.1:4173/api/lock)
+          EVIL_STATUS=$(curl -sS --cacert "$CERT_FILE" -o /dev/null -w "%{http_code}" -X POST -H "Origin: https://evil.example" https://127.0.0.1:4173/api/lock)
           test "$EVIL_STATUS" = "403"
 
-          HTML=$(curl -fsS http://127.0.0.1:4173/)
+          HTML=$(curl -fsS --cacert "$CERT_FILE" https://127.0.0.1:4173/)
           grep -qi "OptOutOS" <<< "$HTML"

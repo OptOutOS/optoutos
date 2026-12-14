@@ -70,7 +70,7 @@ See `packages/core/src/brokers/` for the per-broker config/adapter status.
 docker compose up -d --build
 ```
 
-Open **http://127.0.0.1:4173** in your browser (or set `OPTOUTOS_PUBLISH_HOST`, `OPTOUTOS_WEB_PORT`, and `OPTOUTOS_ALLOWED_ORIGIN` to serve on a NAS/LAN IP and custom port). The container image bundles Node, matching Playwright Chromium, and the SHA-256-verified Bitwarden Secrets Manager CLI (`bws`), and runs strictly as non-root `pwuser`. See [docs/DOCKER.md](docs/DOCKER.md) for NAS/LAN setup, Bitwarden Secrets Manager mode, the optional internal-only `--profile flaresolverr` sidecar, and one-shot `schedule-run`.
+Open **https://127.0.0.1:4173** in your browser (or set `OPTOUTOS_PUBLISH_HOST`, `OPTOUTOS_WEB_PORT`, and `OPTOUTOS_ALLOWED_ORIGIN` to serve over HTTPS on a NAS/LAN IP and custom port). Both encryption at rest (`AES-256-GCM` + `scrypt` or Bitwarden Secrets Manager) and encryption in transit (HTTPS with an auto-generated, persisted ECDSA P-256 self-signed cert in `/data/tls`, or bring-your-own Let's Encrypt / CA PEMs) are enabled by default. The container image bundles Node, matching Playwright Chromium, and the SHA-256-verified Bitwarden Secrets Manager CLI (`bws`), and runs strictly as non-root `pwuser`. See [docs/DOCKER.md](docs/DOCKER.md) for NAS/LAN setup, Let's Encrypt DNS-01 options, Bitwarden Secrets Manager mode, the optional internal-only `--profile flaresolverr` sidecar, and one-shot `schedule-run`.
 
 ## Quick start (local Node development)
 
@@ -80,7 +80,7 @@ npm run build
 npm run web
 ```
 
-Then open **http://127.0.0.1:4173** in your browser (binds to `127.0.0.1` by default).
+Then open **https://127.0.0.1:4173** in your browser (binds to `127.0.0.1` over HTTPS with an auto-generated, persisted self-signed cert in `~/.optoutos/tls` by default; pass `--tls=off` only behind a local TLS reverse proxy).
 - **Local encrypted file (default):** uses `~/.optoutos/household.enc.json` (override with `--store <path>` or `OPTOUTOS_WEB_STORE_PATH`). First launch prompts to create and confirm a passphrase.
 - **Bitwarden Secrets Manager:** set `BWS_ACCESS_TOKEN` and `OPTOUTOS_BWS_SECRET_ID` before launching, then click **Unlock with Bitwarden**.
 - **Optional local solvers:** set `FLARESOLVERR_URL` (e.g., `http://127.0.0.1:8191`) to unlock Cloudflare-challenged search on Advanced Background Checks (Spokeo, Intelius, and US Phone Book search directly via headless Chromium without FlareSolverr), and `TURNSTILE_SOLVER_URL` for local Turnstile solving.
@@ -103,9 +103,9 @@ Follow-Up workflow** across 9 brokers with verified compliance emails, 25
 privacy-law jurisdictions + California DROP, local Paste Broker Reply
 triage, and encrypted request lifecycle tracking, plus a non-PII audit log
 viewer) is built and packaged as a multi-stage Docker / Rancher Desktop
-container (`Dockerfile`, `compose.yml`, `docs/DOCKER.md`), backed by 425
+container (`Dockerfile`, `compose.yml`, `docs/DOCKER.md`), backed by 433
 passing tests (including a CI repo-hygiene PII/secret leak-check guardrail
-and a live CI container build and smoke test). Zero real removal
+and a live CI container build and default-HTTPS smoke test). Zero real removal
 submissions have completed end to end yet. See
 [docs/ROADMAP.md](docs/ROADMAP.md) for the honest current state and
 priorities, and the [wiki's Project Status & MVP page](https://github.com/OptOutOS/optoutos/wiki/Project-Status-and-MVP)

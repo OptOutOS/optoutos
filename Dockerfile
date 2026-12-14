@@ -56,9 +56,9 @@ LABEL org.opencontainers.image.title="OptOutOS" \
 
 WORKDIR /app
 
-# Persist local encrypted stores (/data/household.enc.json), local run logs,
-# and BWS non-PII run logs ($HOME/.optoutos/<secretId>.runs.jsonl) inside /data.
-RUN install -d -m 0700 -o pwuser -g pwuser /data /data/.optoutos
+# Persist local encrypted stores (/data/household.enc.json), persisted TLS cert/key
+# (/data/tls/server.crt + server.key), local run logs, and BWS non-PII run logs inside /data.
+RUN install -d -m 0700 -o pwuser -g pwuser /data /data/.optoutos /data/tls
 
 COPY --from=builder /usr/local/bin/bws /usr/local/bin/bws
 COPY --from=builder --chown=pwuser:pwuser /app/package.json ./
@@ -75,7 +75,9 @@ ENV NODE_ENV=production \
     HOME=/data \
     OPTOUTOS_WEB_HOST=0.0.0.0 \
     OPTOUTOS_WEB_PORT=4173 \
-    OPTOUTOS_WEB_STORE_PATH=/data/household.enc.json
+    OPTOUTOS_WEB_STORE_PATH=/data/household.enc.json \
+    OPTOUTOS_TLS=auto \
+    OPTOUTOS_TLS_DIR=/data/tls
 
 VOLUME ["/data"]
 EXPOSE 4173
@@ -84,6 +86,6 @@ EXPOSE 4173
 USER pwuser
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e 'fetch("http://127.0.0.1:" + (process.env.OPTOUTOS_WEB_PORT || 4173) + "/api/unlock/status").then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))'
+  CMD ["node", "apps/web/dist/healthcheck.js"]
 
 CMD ["node", "apps/web/dist/cli.js"]

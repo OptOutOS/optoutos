@@ -25,6 +25,11 @@ Out of scope:
 See [THREAT_MODEL.md](./THREAT_MODEL.md) for the full model. Summary commitments:
 
 - No telemetry, analytics, or phone-home in the reference build.
+- Encryption by default: household PII is always encrypted at rest (`AES-256-GCM`
+  with `scrypt` key derivation or Bitwarden Secrets Manager), and the local/container
+  Web UI serves HTTPS (`TLSv1.2+`) by default using either bring-your-own PEM certs
+  (e.g., Let's Encrypt DNS-01 or an internal CA) or an auto-generated, persisted
+  ECDSA P-256 self-signed certificate.
 - PII is never written to logs (redaction at the logging boundary is a required code
   review check on any PR touching `packages/core`).
 - PII source is pluggable and defaults to a password-manager integration or local

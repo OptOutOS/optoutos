@@ -2,16 +2,18 @@
 import { resolveUnlockSource, readAllowPaywallBypassFromEnv } from "@optoutos/core";
 import { isNonLocalhostPlaintextOrigin, parseAllowedOrigin, parseWebCliArgs } from "./cli-args.js";
 import { start } from "./server.js";
+import { collectTlsSans, resolveTlsMaterial } from "./tls.js";
 
-const USAGE = `OptOutOS Local Web UI (binds to 127.0.0.1 by default)
+const USAGE = `OptOutOS Local Web UI (HTTPS by default; binds to 127.0.0.1 by default)
 
 Usage:
-  optoutos-web [--host <addr>] [--port <port>] [--store <path>]
+  optoutos-web [--host <addr>] [--port <port>] [--store <path>] [--tls auto|off]
 
 Options:
   --host <addr>       Bind address: 127.0.0.1 (default), localhost, ::1, or 0.0.0.0 (containers/LAN)
   -p, --port <port>   Listen port (default: OPTOUTOS_WEB_PORT or 4173)
   --store <path>      Encrypted household file path (default: ~/.optoutos/household.enc.json)
+  --tls <auto|off>    TLS mode: auto (default — BYO cert or persisted self-signed) or off (plaintext)
   -h, --help          Show this help text
 
 Environment:
@@ -20,14 +22,33 @@ Environment:
   OPTOUTOS_WEB_PORT                           Listen port (default: 4173)
   OPTOUTOS_WEB_STORE_PATH                     Encrypted household file path (fallback)
   OPTOUTOS_ALLOWED_ORIGIN                     Optional exact origin for LAN/reverse-proxy access
+  OPTOUTOS_TLS                                TLS mode: auto (default) or off (reverse-proxy loopback only)
+  OPTOUTOS_TLS_CERT + OPTOUTOS_TLS_KEY        Optional PEM paths (e.g. Let's Encrypt DNS-01 or local CA)
+  OPTOUTOS_TLS_DIR                            Directory for persisted auto-generated cert/key (default: <store-dir>/tls)
+  OPTOUTOS_TLS_SANS                           Optional comma-separated extra hostnames/IPs for auto cert SANs
   FLARESOLVERR_URL                            FlareSolverr endpoint (e.g. http://127.0.0.1:8191)
   TURNSTILE_SOLVER_URL                        Self-hosted Turnstile solver endpoint
   OPTOUTOS_ALLOW_PAYWALL_BYPASS               Set to 1 or true to opt in to free paywall bypass
 `;
 
 let parsed;
+let allowedOrigin;
+let tlsMaterial;
 try {
   parsed = parseWebCliArgs(process.argv.slice(2), process.env);
+  if (!parsed.help) {
+    allowedOrigin = parseAllowedOrigin(process.env.OPTOUTOS_ALLOWED_ORIGIN);
+    tlsMaterial = resolveTlsMaterial({
+      tlsMode: parsed.tlsMode,
+      tlsDir: parsed.tlsDir,
+      certPath: parsed.tlsCertPath,
+      keyPath: parsed.tlsKeyPath,
+      sans: collectTlsSans({
+        allowedOrigin,
+        extraSansRaw: process.env.OPTOUTOS_TLS_SANS,
+      }),
+    });
+  }
 } catch (err) {
   console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
   console.error("Run with --help for usage.");
@@ -44,26 +65,40 @@ if (unlockSource.kind === "passphrase-prompt" && parsed.storePath) {
   process.env.OPTOUTOS_WEB_STORE_PATH = parsed.storePath;
 }
 
-const server = start(parsed.port, undefined, parsed.host);
+const server = start(parsed.port, { allowedOrigin }, parsed.host, tlsMaterial);
+const scheme = tlsMaterial?.enabled ? "https" : "http";
 
 console.log(
-  `OptOutOS Web UI listening on http://${parsed.host}:${parsed.port}${
+  `OptOutOS Web UI listening on ${scheme}://${parsed.host}:${parsed.port}${
     parsed.host === "127.0.0.1" || parsed.host === "localhost" || parsed.host === "::1"
       ? " (localhost only)"
       : ""
   }`,
 );
-if (parsed.host === "0.0.0.0") {
+if (tlsMaterial?.enabled) {
+  console.log(
+    `TLS: enabled (${
+      tlsMaterial.source === "custom"
+        ? `custom cert ${tlsMaterial.certPath}`
+        : `${tlsMaterial.generated ? "generated" : "loaded"} self-signed cert ${tlsMaterial.certPath}`
+    }, expires ${tlsMaterial.validTo})`,
+  );
+  console.log(`TLS SHA-256 fingerprint: ${tlsMaterial.fingerprint256}`);
+} else {
   console.warn(
-    "WARNING: Bound to 0.0.0.0. Restrict host access to localhost or a trusted LAN/VLAN (preferably fronted by HTTPS + auth); unlocked sessions remain in memory until locked.",
+    "WARNING: TLS is disabled (OPTOUTOS_TLS=off). Only use plaintext HTTP behind an upstream HTTPS reverse proxy on 127.0.0.1.",
   );
 }
-const allowedOrigin = parseAllowedOrigin(process.env.OPTOUTOS_ALLOWED_ORIGIN);
+if (parsed.host === "0.0.0.0") {
+  console.warn(
+    "WARNING: Bound to 0.0.0.0. Restrict host access to localhost or a trusted LAN/VLAN; unlocked sessions remain in memory until locked.",
+  );
+}
 if (allowedOrigin) {
   console.log(`Allowed origin: ${allowedOrigin}`);
   if (isNonLocalhostPlaintextOrigin(allowedOrigin)) {
     console.warn(
-      "WARNING: OPTOUTOS_ALLOWED_ORIGIN uses plaintext http:// over the network. Decrypted PII and unlock passphrases will traverse that LAN segment unencrypted unless fronted with HTTPS or a VPN.",
+      "WARNING: OPTOUTOS_ALLOWED_ORIGIN uses plaintext http:// over the network. Switch to https:// or front with an HTTPS reverse proxy.",
     );
   }
 }
