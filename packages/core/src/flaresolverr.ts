@@ -80,6 +80,14 @@ export function getFlareSolverrTimeoutFromEnv(
  *     actual response body/title, not just trust FlareSolverr's own status,
  *     before assuming a real page was reached. See isLikelyStillChallenged().
  */
+function safeHostForError(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "<target-host>";
+  }
+}
+
 export class FlareSolverrClient {
   private readonly baseUrl: string;
 
@@ -115,17 +123,18 @@ export class FlareSolverrClient {
         userAgent: string;
       };
     };
+    const targetHost = safeHostForError(url);
     try {
       data = JSON.parse(rawText);
     } catch {
       throw new FlareSolverrError(
-        `FlareSolverr returned non-JSON HTTP ${res.status} for ${url}: ${rawText.slice(0, 200)}`,
+        `FlareSolverr returned non-JSON HTTP ${res.status} for ${targetHost}`,
       );
     }
 
     if (data.status !== "ok" || !data.solution) {
       const reason = data.message ?? data.detail ?? `HTTP ${res.status} unknown error`;
-      throw new FlareSolverrError(`FlareSolverr failed to solve ${url}: ${reason}`);
+      throw new FlareSolverrError(`FlareSolverr failed to solve ${targetHost}: ${reason}`);
     }
 
     const solution: FlareSolverrSolution = {

@@ -54,4 +54,25 @@ describe("FlareSolverr / Byparr client resilience", () => {
       expect.objectContaining({ method: "POST" }),
     );
   });
+
+  it("redacts URL paths containing PII names from FlareSolverrError messages so .runs.jsonl stays PII-free", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ status: "error", message: "Error: Error solving the challenge. Timeout after 60.0 seconds." }),
+        { status: 500, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const client = new FlareSolverrClient("http://flaresolverr:8191");
+    let caught = "";
+    try {
+      await client.solve("https://www.advancedbackgroundchecks.com/find/name/Jane-Doe?zip=90210");
+    } catch (err) {
+      caught = err instanceof Error ? err.message : String(err);
+    }
+    expect(caught).toContain("www.advancedbackgroundchecks.com");
+    expect(caught).not.toContain("Jane");
+    expect(caught).not.toContain("Doe");
+    expect(caught).not.toContain("90210");
+  });
 });
