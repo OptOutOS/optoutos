@@ -1,0 +1,26 @@
+#!/bin/sh
+# Blocks direct pushes to main/master so every change lands via a short-lived
+# branch and CI-gated Pull Request (GitHub Flow).
+# Activated automatically by `npm install` (`git config core.hooksPath .githooks`).
+
+set -eu
+
+blocked=0
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      blocked=1
+      ;;
+  esac
+done
+
+if [ "$blocked" -eq 1 ]; then
+  echo "" >&2
+  echo "ERROR: Direct pushes to main/master are blocked by .githooks/pre-push." >&2
+  echo "Use a short-lived branch and open a Pull Request so CI gates the merge:" >&2
+  echo "  git switch -c feat/<short-description>" >&2
+  echo "  git push -u origin HEAD" >&2
+  echo "  gh pr create" >&2
+  echo "" >&2
+  exit 1
+fi

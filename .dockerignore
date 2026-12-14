@@ -1,6 +1,7 @@
 # Version control & editor metadata
 .git
 .github
+.githooks
 .gitignore
 .hermes
 .vscode
