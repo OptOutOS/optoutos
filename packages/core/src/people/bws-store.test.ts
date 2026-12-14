@@ -15,6 +15,7 @@ describe("BitwardenSecretsPeopleStore", () => {
     phones: [],
     addresses: [],
     brokerRunHistory: {},
+    dismissedCandidates: [],
   };
 
   beforeEach(() => {

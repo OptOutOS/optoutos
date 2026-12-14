@@ -1449,6 +1449,32 @@ input:focus, textarea:focus, select:focus {
   gap: 0.65rem;
 }
 .candidate-card.eligible { border-color: var(--emerald-border); }
+.candidate-card.doppelganger { border-color: var(--amber-border, rgba(245, 158, 11, 0.45)); }
+.candidate-card.dismissed-card { opacity: 0.72; }
+
+.doppelganger-banner {
+  font-size: 0.78rem;
+  color: var(--amber, #f59e0b);
+  background: var(--amber-soft, rgba(245, 158, 11, 0.12));
+  border: 1px solid var(--amber-border, rgba(245, 158, 11, 0.35));
+  border-radius: 6px;
+  padding: 0.4rem 0.65rem;
+}
+
+.dismissed-drawer {
+  margin-top: 0.75rem;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  background: var(--surface);
+}
+.dismissed-drawer-summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.dismissed-stack { margin-top: 0.65rem; }
 
 .candidate-head {
   display: flex;
@@ -1489,6 +1515,11 @@ input:focus, textarea:focus, select:focus {
   background: var(--muted-soft);
   color: var(--muted);
   border-color: var(--border);
+}
+.signal-chip.penalty {
+  background: var(--amber-soft, rgba(245, 158, 11, 0.14));
+  color: var(--amber, #f59e0b);
+  border-color: var(--amber-border, rgba(245, 158, 11, 0.4));
 }
 
 .candidate-actions {

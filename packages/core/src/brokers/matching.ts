@@ -1,4 +1,5 @@
 import type { PiiField, PiiProfile } from "../pii.js";
+import type { DismissedCandidate } from "../people/types.js";
 
 /**
  * The minimal subset of PII sent on an initial search request — never the
@@ -44,12 +45,202 @@ export interface MatchSignal {
   observed?: string;
 }
 
+export interface DoppelgangerMatchInfo {
+  fromBrokerId: string;
+  reasons: string[];
+}
+
 export interface MatchScoreResult {
   candidate: SearchCandidate;
   score: number; // 0.0 - 1.0
   matchedFields: string[];
   /** Per-field weighted breakdown for transparent human review in the UI. */
   signals: MatchSignal[];
+  /** True when explicitly dismissed by the user on this broker. */
+  dismissed?: boolean;
+  /** Present when non-user facts corroborate a previously dismissed doppelgänger. */
+  doppelgangerMatch?: DoppelgangerMatchInfo;
+}
+
+export interface ScoreCandidateOptions {
+  brokerId?: string;
+  dismissedCandidates?: readonly DismissedCandidate[];
+}
+
+const NAME_SUFFIXES = new Set(["jr", "sr", "ii", "iii", "iv", "v", "2nd", "3rd", "4th"]);
+const DOPPELGANGER_PENALTY = 0.35;
+
+/**
+ * Canonicalizes a broker profile URL for dismissal matching so query params,
+ * fragments, host casing, and trailing slashes do not defeat suppression.
+ */
+export function normalizeProfileUrlForDismissal(url: string | undefined): string | undefined {
+  if (!url || !url.trim()) return undefined;
+  try {
+    const parsed = new URL(url.trim());
+    const pathname = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+    return `${parsed.protocol.toLowerCase()}//${parsed.hostname.toLowerCase()}${pathname}`;
+  } catch {
+    return url.trim().replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+function extractMiddleToken(observedName: string | undefined): string | undefined {
+  if (!observedName) return undefined;
+  const tokens = observedName
+    .replace(/[^a-zA-Z0-9\s]/g, " ")
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length > 0 && !NAME_SUFFIXES.has(t));
+  if (tokens.length < 3) return undefined;
+  return tokens[1];
+}
+
+function middleTokensMatch(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length === 1 && b.startsWith(a)) return true;
+  if (b.length === 1 && a.startsWith(b)) return true;
+  return false;
+}
+
+function extractSingleAge(observedAgeRange: string | undefined): number | undefined {
+  if (!observedAgeRange) return undefined;
+  const trimmed = observedAgeRange.trim();
+  if (/^\d{1,3}\s*-\s*\d{1,3}$/.test(trimmed)) return undefined;
+  const m = /^(\d{1,3})\+?$/.exec(trimmed) ?? /\b(\d{1,3})\b/.exec(trimmed);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n >= 1 && n <= 125 ? n : undefined;
+}
+
+/**
+ * Returns true if `candidate` was explicitly dismissed for this exact broker
+ * (matching candidateId or canonical profileUrl).
+ */
+export function isCandidateDismissed(
+  candidate: Pick<SearchCandidate, "candidateId" | "profileUrl">,
+  brokerId: string | undefined,
+  dismissedCandidates: readonly DismissedCandidate[] | undefined,
+): boolean {
+  if (!brokerId || !dismissedCandidates || dismissedCandidates.length === 0) return false;
+  const candUrl = normalizeProfileUrlForDismissal(candidate.profileUrl);
+  return dismissedCandidates.some((d) => {
+    if (d.brokerId !== brokerId) return false;
+    if (d.candidateId === candidate.candidateId) return true;
+    if (candUrl && normalizeProfileUrlForDismissal(d.profileUrl) === candUrl) return true;
+    return false;
+  });
+}
+
+/**
+ * Checks whether a candidate matches the non-user distinguishing signature of
+ * a previously dismissed doppelgänger (across any broker).
+ *
+ * Deliberately conservative so it never penalizes the real user:
+ *   - Only compares facts that do NOT belong to `fullProfile`.
+ *   - Requires either a shared non-user relative OR at least 2 distinct
+ *     corroborating non-user signals (city+state, age, or middle name/initial).
+ */
+export function findDismissedDoppelganger(
+  candidate: SearchCandidate,
+  fullProfile: PiiProfile,
+  dismissedCandidates: readonly DismissedCandidate[] | undefined,
+  currentBrokerId?: string,
+): { matchedDismissed: DismissedCandidate; reasons: string[] } | null {
+  if (!dismissedCandidates || dismissedCandidates.length === 0) return null;
+
+  const profileAge = computeAgeFromDob(fullProfile.dateOfBirth);
+  const profileMid = normalize(fullProfile.middleName);
+  const profileRelatives = new Set(
+    (fullProfile.relatives ?? []).map((r) => normalize(r)).filter((r) => r.length >= 5),
+  );
+  const profileCityStates = new Set(
+    (fullProfile.addresses ?? [])
+      .map((a) => {
+        const c = normalize(a.city);
+        const s = normalize(a.state);
+        return c && s ? `${c}|${s}` : "";
+      })
+      .filter(Boolean),
+  );
+
+  const candMid = extractMiddleToken(candidate.observedName);
+  const candAge = extractSingleAge(candidate.observedAgeRange);
+  const candCityState =
+    normalize(candidate.observedCity) && normalize(candidate.observedState)
+      ? `${normalize(candidate.observedCity)}|${normalize(candidate.observedState)}`
+      : "";
+  const candRels = new Set(
+    (candidate.observedRelatives ?? []).map((r) => normalize(r)).filter((r) => r.length >= 5),
+  );
+
+  // Skip facts that actually match the real user's profile.
+  const candMidIsNonUser = Boolean(candMid && profileMid && !middleTokensMatch(candMid, profileMid));
+  const candAgeIsNonUser = Boolean(
+    candAge !== undefined && (profileAge === undefined || Math.abs(candAge - profileAge) >= 3),
+  );
+  const candCityStateIsNonUser = Boolean(candCityState && !profileCityStates.has(candCityState));
+
+  let best: { matchedDismissed: DismissedCandidate; reasons: string[] } | null = null;
+
+  for (const dismissed of dismissedCandidates) {
+    // Skip exact same-broker record (handled by isCandidateDismissed).
+    if (
+      currentBrokerId &&
+      dismissed.brokerId === currentBrokerId &&
+      isCandidateDismissed(candidate, currentBrokerId, [dismissed])
+    ) {
+      continue;
+    }
+
+    const reasons: string[] = [];
+    let hasSharedNonUserRelative = false;
+
+    if (candMidIsNonUser) {
+      const disMid = extractMiddleToken(dismissed.observedName);
+      if (disMid && middleTokensMatch(candMid, disMid)) {
+        reasons.push("non-user middle name");
+      }
+    }
+
+    if (candCityStateIsNonUser) {
+      const disCityState =
+        normalize(dismissed.observedCity) && normalize(dismissed.observedState)
+          ? `${normalize(dismissed.observedCity)}|${normalize(dismissed.observedState)}`
+          : "";
+      if (disCityState && disCityState === candCityState) {
+        reasons.push(`city/state (${candidate.observedCity}, ${candidate.observedState})`);
+      }
+    }
+
+    if (candAgeIsNonUser && candAge !== undefined) {
+      const disAge = extractSingleAge(dismissed.observedAgeRange);
+      if (disAge !== undefined && Math.abs(candAge - disAge) <= 1) {
+        reasons.push(`age (~${candAge})`);
+      }
+    }
+
+    if (candRels.size > 0 && (dismissed.observedRelatives ?? []).length > 0) {
+      for (const rel of dismissed.observedRelatives ?? []) {
+        const normRel = normalize(rel);
+        if (normRel.length >= 5 && candRels.has(normRel) && !profileRelatives.has(normRel)) {
+          hasSharedNonUserRelative = true;
+          reasons.push("shared non-user relative");
+          break;
+        }
+      }
+    }
+
+    if (hasSharedNonUserRelative || reasons.length >= 2) {
+      if (!best || reasons.length > best.reasons.length) {
+        best = { matchedDismissed: dismissed, reasons };
+      }
+    }
+  }
+
+  return best;
 }
 
 /**
@@ -118,7 +309,25 @@ function matchesObservedAge(observedAgeRange: string | undefined, profileAge: nu
 export function scoreCandidate(
   candidate: SearchCandidate,
   fullProfile: PiiProfile,
+  options: ScoreCandidateOptions = {},
 ): MatchScoreResult {
+  if (isCandidateDismissed(candidate, options.brokerId, options.dismissedCandidates)) {
+    return {
+      candidate,
+      score: 0,
+      matchedFields: [],
+      signals: [
+        {
+          field: "dismissed",
+          weight: 0,
+          matched: false,
+          observed: "Dismissed by user as not a match",
+        },
+      ],
+      dismissed: true,
+    };
+  }
+
   const matchedFields: string[] = [];
   const signals: MatchSignal[] = [];
   let score = 0;
@@ -228,8 +437,36 @@ export function scoreCandidate(
     weight("relatives", true, 0.1, relativeMatch, candidate.observedRelatives.slice(0, 3).join(", "));
   }
 
-  const normalizedScore = totalWeight > 0 ? score / totalWeight : 0;
-  return { candidate, score: normalizedScore, matchedFields, signals };
+  let normalizedScore = totalWeight > 0 ? score / totalWeight : 0;
+  let doppelgangerMatch: DoppelgangerMatchInfo | undefined;
+
+  const doppelganger = findDismissedDoppelganger(
+    candidate,
+    fullProfile,
+    options.dismissedCandidates,
+    options.brokerId,
+  );
+  if (doppelganger) {
+    normalizedScore = Math.max(0, Math.round((normalizedScore - DOPPELGANGER_PENALTY) * 1000) / 1000);
+    doppelgangerMatch = {
+      fromBrokerId: doppelganger.matchedDismissed.brokerId,
+      reasons: doppelganger.reasons,
+    };
+    signals.push({
+      field: "dismissedDoppelganger",
+      weight: -DOPPELGANGER_PENALTY,
+      matched: false,
+      observed: `Matches dismissed record from ${doppelganger.matchedDismissed.brokerId} (${doppelganger.reasons.join(", ")})`,
+    });
+  }
+
+  return {
+    candidate,
+    score: normalizedScore,
+    matchedFields,
+    signals,
+    ...(doppelgangerMatch ? { doppelgangerMatch } : {}),
+  };
 }
 
 /** Fields typically sufficient for an initial search — never the full profile. */
