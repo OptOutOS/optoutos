@@ -26,6 +26,7 @@ describe("LocalEncryptedFileStore", () => {
     phones: [],
     addresses: [],
     brokerRunHistory: {},
+    dismissedCandidates: [],
   };
 
   it("returns an empty household when the file does not exist yet", async () => {

@@ -1,5 +1,6 @@
 import type { Page } from "playwright";
 import { pickPiiFields, type PiiField, type PiiProfile } from "../pii.js";
+import type { DismissedCandidate } from "../people/types.js";
 import {
   SearchBlockedError,
   type BrokerAdapter,
@@ -175,6 +176,13 @@ export interface RunRemovalOptions {
    * the top-scored result.
    */
   candidateId?: string;
+
+  /**
+   * Candidates previously marked "Not a match" by the user. Exact same-broker
+   * entries are excluded from eligible matches and opt-out submission; entries
+   * from other brokers inform cross-broker doppelgänger scoring.
+   */
+  dismissedCandidates?: readonly DismissedCandidate[];
 }
 
 export async function runRemoval(
@@ -183,7 +191,7 @@ export async function runRemoval(
   fullProfile: PiiProfile,
   options: RunRemovalOptions = {},
 ): Promise<RemovalResult & { matchDetails?: MatchScoreResult }> {
-  const { dryRun = false, allowPaywallBypass = false, candidateId } = options;
+  const { dryRun = false, allowPaywallBypass = false, candidateId, dismissedCandidates } = options;
   const timestamp = new Date().toISOString();
 
   if (!adapter.search) {
@@ -274,13 +282,26 @@ export async function runRemoval(
   }
 
   const scored = candidates
-    .map((c) => scoreCandidate(c, fullProfile))
-    .sort((a, b) => b.score - a.score);
+    .map((c) =>
+      scoreCandidate(c, fullProfile, {
+        brokerId: adapter.brokerId,
+        dismissedCandidates,
+      }),
+    )
+    .sort((a, b) => {
+      if (Boolean(a.dismissed) !== Boolean(b.dismissed)) {
+        return a.dismissed ? 1 : -1;
+      }
+      return b.score - a.score;
+    });
+
+  const activeScored = scored.filter((s) => !s.dismissed);
+  const dismissedCount = scored.length - activeScored.length;
 
   const selected = candidateId
-    ? scored.find((s) => s.candidate.candidateId === candidateId)
-    : scored[0];
-  const best = selected ?? scored[0];
+    ? activeScored.find((s) => s.candidate.candidateId === candidateId)
+    : activeScored[0];
+  const best = selected ?? activeScored[0] ?? scored[0];
 
   if (!selected || selected.score < MATCH_CONFIDENCE_THRESHOLD) {
     return {
@@ -289,9 +310,15 @@ export async function runRemoval(
       timestamp,
       evidence: {
         candidatesReturned: candidates.length,
-        bestScore: Math.round(best.score * 100) / 100,
+        ...(dismissedCount > 0 ? { dismissedCount } : {}),
+        bestScore: Math.round((activeScored[0]?.score ?? 0) * 100) / 100,
         threshold: MATCH_CONFIDENCE_THRESHOLD,
-        ...(candidateId && !selected ? { reason: "Selected candidate was not found in current search results." } : {}),
+        ...(candidateId && !selected
+          ? {
+              reason:
+                "Selected candidate was not found in active (non-dismissed) search results.",
+            }
+          : {}),
       },
       matchDetails: best,
       scoredCandidates: scored,
@@ -308,6 +335,7 @@ export async function runRemoval(
       timestamp,
       evidence: {
         candidatesReturned: candidates.length,
+        ...(dismissedCount > 0 ? { dismissedCount } : {}),
         bestScore: Math.round(selected.score * 100) / 100,
         threshold: MATCH_CONFIDENCE_THRESHOLD,
       },

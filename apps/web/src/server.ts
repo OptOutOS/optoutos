@@ -33,9 +33,15 @@ import {
   MAX_REPLY_CHARS,
   MATCH_CONFIDENCE_THRESHOLD,
   saveBrokerEmailRequest,
+  dismissCandidate,
+  restoreDismissedCandidate,
+  listDismissedCandidates,
+  scoreCandidate,
   personToPiiProfile,
   type BrokerEmailRequest,
   type EmailRequestState,
+  type Household,
+  type PersonRecord,
   getBrokerAdapter,
   runBrokersForPerson,
   readAllowPaywallBypassFromEnv,
@@ -858,6 +864,149 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       await record("submitted", { method: "email", replyClass: classification.category, ref: existing.ref });
       return c.json({ classification, emailRequest });
     });
+  });
+
+  function rescoreInMemoryRunsForPerson(person: PersonRecord, household: Household): void {
+    const profile = personToPiiProfile(person, household);
+    for (const job of runJobs.values()) {
+      if (job.personId !== person.id) continue;
+      job.results = job.results.map((res) => {
+        if (!Array.isArray(res.scoredCandidates) || res.scoredCandidates.length === 0) {
+          return res;
+        }
+        const rescored = res.scoredCandidates
+          .map((entry) =>
+            scoreCandidate(entry.candidate, profile, {
+              brokerId: res.broker,
+              dismissedCandidates: person.dismissedCandidates,
+            }),
+          )
+          .sort((a, b) => {
+            if (Boolean(a.dismissed) !== Boolean(b.dismissed)) {
+              return a.dismissed ? 1 : -1;
+            }
+            return b.score - a.score;
+          });
+        const active = rescored.filter((s) => !s.dismissed);
+        const dismissedCount = rescored.length - active.length;
+        const bestActive = active[0];
+        const nextEvidence: Record<string, string | number | boolean> = {
+          ...(res.evidence ?? {}),
+          bestScore: Math.round((bestActive?.score ?? 0) * 100) / 100,
+        };
+        if (dismissedCount > 0) {
+          nextEvidence.dismissedCount = dismissedCount;
+        } else {
+          delete nextEvidence.dismissedCount;
+        }
+        let nextStatus = res.status;
+        if (res.status === "dry_run_match_found" || res.status === "no_match_found") {
+          nextStatus =
+            bestActive && bestActive.score >= MATCH_CONFIDENCE_THRESHOLD
+              ? "dry_run_match_found"
+              : "no_match_found";
+        }
+        return {
+          ...res,
+          status: nextStatus,
+          evidence: nextEvidence,
+          matchDetails: bestActive ?? rescored[0],
+          scoredCandidates: rescored,
+        };
+      });
+    }
+  }
+
+  app.get("/api/people/:id/dismissed-candidates", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.query("brokerId") || undefined;
+    try {
+      const dismissed = await listDismissedCandidates(ctx.store, personId, brokerId);
+      return c.json(dismissed);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("Person not found")) return c.json({ error: msg }, 404);
+      throw err;
+    }
+  });
+
+  app.post("/api/people/:id/dismissed-candidates", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const personId = c.req.param("id");
+    const parsed = await c.req.json<unknown>().catch(() => undefined);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsed as Record<string, unknown>;
+    if (typeof body.brokerId !== "string" || !body.brokerId.trim()) {
+      return c.json({ error: "brokerId is required." }, 400);
+    }
+    if (typeof body.candidateId !== "string" || !body.candidateId.trim()) {
+      return c.json({ error: "candidateId is required." }, 400);
+    }
+
+    try {
+      const updated = await dismissCandidate(ctx.store, personId, {
+        brokerId: body.brokerId,
+        candidateId: body.candidateId,
+        ...(typeof body.profileUrl === "string" ? { profileUrl: body.profileUrl } : {}),
+        ...(typeof body.observedName === "string" ? { observedName: body.observedName } : {}),
+        ...(typeof body.observedCity === "string" ? { observedCity: body.observedCity } : {}),
+        ...(typeof body.observedState === "string" ? { observedState: body.observedState } : {}),
+        ...(typeof body.observedAgeRange === "string" ? { observedAgeRange: body.observedAgeRange } : {}),
+        ...(Array.isArray(body.observedRelatives)
+          ? { observedRelatives: body.observedRelatives.filter((r): r is string => typeof r === "string") }
+          : {}),
+        ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
+      });
+      const household = await ctx.store.load();
+      rescoreInMemoryRunsForPerson(updated, household);
+      return c.json({ dismissedCandidates: updated.dismissedCandidates });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("Person not found")) return c.json({ error: msg }, 404);
+      return c.json({ error: msg }, 400);
+    }
+  });
+
+  app.delete("/api/people/:id/dismissed-candidates", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const personId = c.req.param("id");
+    const parsed = await c.req.json<unknown>().catch(() => undefined);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsed as Record<string, unknown>;
+    if (typeof body.brokerId !== "string" || !body.brokerId.trim()) {
+      return c.json({ error: "brokerId is required." }, 400);
+    }
+    if (typeof body.candidateId !== "string" || !body.candidateId.trim()) {
+      return c.json({ error: "candidateId is required." }, 400);
+    }
+
+    try {
+      const updated = await restoreDismissedCandidate(
+        ctx.store,
+        personId,
+        body.brokerId.trim(),
+        body.candidateId.trim(),
+        typeof body.profileUrl === "string" ? body.profileUrl : undefined,
+      );
+      const household = await ctx.store.load();
+      rescoreInMemoryRunsForPerson(updated, household);
+      return c.json({ dismissedCandidates: updated.dismissedCandidates });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("Person not found")) return c.json({ error: msg }, 404);
+      return c.json({ error: msg }, 400);
+    }
   });
 
   app.get("/api/people/:id/logs", async (c) => {

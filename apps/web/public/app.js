@@ -1869,17 +1869,36 @@ function renderReviewModal() {
     : result.matchDetails
       ? [result.matchDetails]
       : [];
+  const activeScored = scored.filter((m) => !m.dismissed);
+  const dismissedScored = scored.filter((m) => m.dismissed);
 
   const candHead = document.createElement("div");
   candHead.className = "review-section-head";
   const candTitle = document.createElement("h3");
   candTitle.className = "review-section-title";
-  candTitle.textContent = `2. Candidate Records Returned (${scored.length})`;
+  candTitle.textContent = dismissedScored.length > 0
+    ? `2. Candidate Records Returned (${activeScored.length} active · ${dismissedScored.length} dismissed)`
+    : `2. Candidate Records Returned (${scored.length})`;
   const gateBadge = document.createElement("span");
   gateBadge.className = "badge badge-sky";
   gateBadge.textContent = "Takedown privacy gate: ≥ 60% local match";
   candHead.append(candTitle, gateBadge);
   candSec.appendChild(candHead);
+
+  async function syncRunsAfterDismissalChange() {
+    if (!person) return;
+    const jobs = await api(`/api/people/${person.id}/runs`);
+    latestResultsByBroker.clear();
+    for (const job of [...jobs].reverse()) {
+      for (const r of job.results || []) {
+        latestResultsByBroker.set(r.broker, r);
+      }
+    }
+    if (currentDashboardRows.length > 0) {
+      renderBrokers(currentDashboardRows);
+    }
+    renderReviewModal();
+  }
 
   if (result.status === "requires_manual_verification" && scored.length === 0) {
     const blockedBox = document.createElement("div");
@@ -1912,20 +1931,34 @@ function renderReviewModal() {
     const desc = document.createElement("p");
     desc.className = "review-section-desc";
     desc.textContent =
-      "Compare observed name, age, cities, prior addresses, and relatives against your vault profile. Open the broker listing to double-check before approving a takedown.";
+      "Compare observed name, age, cities, prior addresses, and relatives against your vault profile. Mark wrong people as \"Not me\" to suppress them on future searches and flag matching doppelgängers on other brokers.";
     candSec.appendChild(desc);
+
+    if (activeScored.length === 0) {
+      const allDismissedBox = document.createElement("div");
+      allDismissedBox.className = "callout callout-info";
+      const adt = document.createElement("div");
+      adt.className = "callout-title";
+      adt.textContent = "All returned listings were marked as \"Not me\"";
+      const adp = document.createElement("p");
+      adp.className = "callout-body";
+      adp.textContent =
+        "These listings are saved in your encrypted store and will be ignored on future searches. Expand the dismissed list below to restore any record.";
+      allDismissedBox.append(adt, adp);
+      candSec.appendChild(allDismissedBox);
+    }
 
     const stack = document.createElement("div");
     stack.className = "candidates-stack";
 
-    for (const match of scored) {
+    for (const match of activeScored) {
       const c = match.candidate || {};
       const pct = Math.round((match.score || 0) * 100);
       const eligible = (match.score || 0) >= 0.6;
       const isSelected = selectedReviewCandidateId === c.candidateId;
 
       const card = document.createElement("article");
-      card.className = `candidate-card${eligible ? " eligible" : ""}`;
+      card.className = `candidate-card${eligible ? " eligible" : ""}${match.doppelgangerMatch ? " doppelganger" : ""}`;
 
       const head = document.createElement("div");
       head.className = "candidate-head";
@@ -1956,12 +1989,26 @@ function renderReviewModal() {
       fill.style.width = `${Math.min(100, pct)}%`;
       track.appendChild(fill);
       const pill = document.createElement("span");
-      pill.className = `badge ${eligible ? "badge-emerald" : "badge-muted"}`;
-      pill.textContent = eligible ? `${pct}% · Eligible` : `${pct}% · Below 60%`;
+      pill.className = `badge ${eligible ? "badge-emerald" : match.doppelgangerMatch ? "badge-amber" : "badge-muted"}`;
+      pill.textContent = eligible
+        ? `${pct}% · Eligible`
+        : match.doppelgangerMatch
+          ? `${pct}% · Likely not you`
+          : `${pct}% · Below 60%`;
       scoreWrap.append(track, pill);
 
       head.append(identity, scoreWrap);
       card.appendChild(head);
+
+      if (match.doppelgangerMatch) {
+        const dopBanner = document.createElement("div");
+        dopBanner.className = "doppelganger-banner";
+        const reasons = Array.isArray(match.doppelgangerMatch.reasons)
+          ? match.doppelgangerMatch.reasons.join(", ")
+          : "shared non-user details";
+        dopBanner.textContent = `Matches a record you dismissed on ${match.doppelgangerMatch.fromBrokerId} (${reasons}).`;
+        card.appendChild(dopBanner);
+      }
 
       // Extra observed facts (prior addresses, relatives, counts)
       const facts = document.createElement("div");
@@ -1997,11 +2044,16 @@ function renderReviewModal() {
         sigWrap.className = "signal-chips";
         for (const sig of signals) {
           const chip = document.createElement("span");
-          chip.className = `signal-chip ${sig.matched ? "hit" : "miss"}`;
           const wPct = Math.round((sig.weight || 0) * 100);
-          chip.textContent = sig.matched
-            ? `✓ ${sig.field} (+${wPct}%)`
-            : `✗ ${sig.field} (0/${wPct}%)`;
+          if (wPct < 0) {
+            chip.className = "signal-chip penalty";
+            chip.textContent = `⚠ ${sig.field} (${wPct}%)`;
+          } else {
+            chip.className = `signal-chip ${sig.matched ? "hit" : "miss"}`;
+            chip.textContent = sig.matched
+              ? `✓ ${sig.field} (+${wPct}%)`
+              : `✗ ${sig.field} (0/${wPct}%)`;
+          }
           if (sig.observed) chip.title = `Observed on broker card: ${sig.observed}`;
           sigWrap.appendChild(chip);
         }
@@ -2078,6 +2130,44 @@ function renderReviewModal() {
         rightActs.appendChild(below);
       }
 
+      if (person && c.candidateId) {
+        const notMeBtn = document.createElement("button");
+        notMeBtn.type = "button";
+        notMeBtn.className = "btn btn-ghost btn-sm";
+        notMeBtn.textContent = "Not me";
+        notMeBtn.title = "Save to your encrypted vault so this record is suppressed on future searches and helps flag doppelgängers on other brokers.";
+        notMeBtn.addEventListener("click", async () => {
+          notMeBtn.disabled = true;
+          try {
+            await api(`/api/people/${person.id}/dismissed-candidates`, {
+              method: "POST",
+              body: JSON.stringify({
+                brokerId: result.broker,
+                candidateId: c.candidateId,
+                profileUrl: c.profileUrl,
+                observedName: c.observedName,
+                observedCity: c.observedCity,
+                observedState: c.observedState,
+                observedAgeRange: c.observedAgeRange ?? (c.observedAge != null ? String(c.observedAge) : undefined),
+                observedRelatives: Array.isArray(c.observedRelatives) ? c.observedRelatives : [],
+              }),
+            });
+            if (selectedReviewCandidateId === c.candidateId) {
+              selectedReviewCandidateId = null;
+            }
+            showToast(
+              `Marked "${c.observedName || c.candidateId}" as not a match — suppressed on future runs.`,
+              "info",
+            );
+            await syncRunsAfterDismissalChange();
+          } catch (err) {
+            notMeBtn.disabled = false;
+            showToast(err.message || "Could not dismiss candidate.", "danger");
+          }
+        });
+        rightActs.appendChild(notMeBtn);
+      }
+
       actions.append(leftActs, rightActs);
       card.appendChild(actions);
 
@@ -2148,6 +2238,67 @@ function renderReviewModal() {
     }
 
     candSec.appendChild(stack);
+
+    if (dismissedScored.length > 0) {
+      const drawer = document.createElement("details");
+      drawer.className = "dismissed-drawer";
+      const summary = document.createElement("summary");
+      summary.className = "dismissed-drawer-summary";
+      summary.textContent = `Dismissed as "Not me" (${dismissedScored.length}) — click to view or restore`;
+      drawer.appendChild(summary);
+
+      const dStack = document.createElement("div");
+      dStack.className = "candidates-stack dismissed-stack";
+      for (const match of dismissedScored) {
+        const c = match.candidate || {};
+        const dCard = document.createElement("article");
+        dCard.className = "candidate-card dismissed-card";
+
+        const dHead = document.createElement("div");
+        dHead.className = "candidate-head";
+        const dIdent = document.createElement("div");
+        dIdent.className = "candidate-identity";
+        const dName = document.createElement("div");
+        dName.className = "candidate-name";
+        const dAge = c.observedAgeRange ? ` · Age ${c.observedAgeRange}` : "";
+        dName.textContent = `${c.observedName || c.candidateId || "Unnamed Listing"}${dAge}`;
+        const dLoc = document.createElement("div");
+        dLoc.className = "candidate-loc";
+        const dLocParts = [c.observedStreet, c.observedCity, c.observedState, c.observedZip].filter(Boolean);
+        dLoc.textContent = dLocParts.length > 0 ? dLocParts.join(", ") : "Location not shown on card";
+        dIdent.append(dName, dLoc);
+
+        const restoreBtn = document.createElement("button");
+        restoreBtn.type = "button";
+        restoreBtn.className = "btn btn-secondary btn-sm";
+        restoreBtn.textContent = "Restore";
+        restoreBtn.addEventListener("click", async () => {
+          if (!person || !c.candidateId) return;
+          restoreBtn.disabled = true;
+          try {
+            await api(`/api/people/${person.id}/dismissed-candidates`, {
+              method: "DELETE",
+              body: JSON.stringify({
+                brokerId: result.broker,
+                candidateId: c.candidateId,
+                profileUrl: c.profileUrl,
+              }),
+            });
+            showToast(`Restored "${c.observedName || c.candidateId}".`, "info");
+            await syncRunsAfterDismissalChange();
+          } catch (err) {
+            restoreBtn.disabled = false;
+            showToast(err.message || "Could not restore candidate.", "danger");
+          }
+        });
+
+        dHead.append(dIdent, restoreBtn);
+        dCard.appendChild(dHead);
+        dStack.appendChild(dCard);
+      }
+      drawer.appendChild(dStack);
+      candSec.appendChild(drawer);
+    }
   }
   reviewModalBody.appendChild(candSec);
 

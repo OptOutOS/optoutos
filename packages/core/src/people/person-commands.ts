@@ -3,11 +3,13 @@ import type { PiiProfile } from "../pii.js";
 import type { PeopleStore } from "./store.js";
 import type {
   BrokerEmailRequest,
+  DismissedCandidate,
   Household,
   PersonRecord,
   RelationshipEdge,
   RelationshipType,
 } from "./types.js";
+import { normalizeProfileUrlForDismissal } from "../brokers/matching.js";
 
 /**
  * Fields accepted for creating/editing a PersonRecord — shared by both the
@@ -49,6 +51,7 @@ export async function addPerson(
     dateOfBirth: normalizeOptionalString(fields.dateOfBirth),
     notes: normalizeOptionalString(fields.notes),
     brokerRunHistory: {},
+    dismissedCandidates: [],
   };
 
   await store.save({ ...household, people: [...household.people, newPerson] });
@@ -186,6 +189,123 @@ export async function saveBrokerEmailRequest(
   const people = household.people.map((p) => (p.id === personId ? updated : p));
   await store.save({ ...household, people });
   return updated;
+}
+
+export interface DismissCandidateInput {
+  brokerId: string;
+  candidateId: string;
+  profileUrl?: string;
+  observedName?: string;
+  observedCity?: string;
+  observedState?: string;
+  observedAgeRange?: string;
+  observedRelatives?: string[];
+  reason?: string;
+  dismissedAt?: string;
+}
+
+/**
+ * Records a broker candidate as "Not a match" inside the person's encrypted
+ * household record. Deduplicates by (brokerId, candidateId) or
+ * (brokerId, normalized profileUrl).
+ */
+export async function dismissCandidate(
+  store: PeopleStore,
+  personId: string,
+  input: DismissCandidateInput,
+): Promise<PersonRecord> {
+  const household = await store.load();
+  const existing = household.people.find((p) => p.id === personId);
+  if (!existing) {
+    throw new Error(`Person not found: ${personId}`);
+  }
+
+  const normalizedUrl = normalizeProfileUrlForDismissal(input.profileUrl);
+  const entry: DismissedCandidate = {
+    brokerId: input.brokerId.trim(),
+    candidateId: input.candidateId.trim(),
+    ...(input.profileUrl?.trim() ? { profileUrl: input.profileUrl.trim() } : {}),
+    ...(input.observedName?.trim() ? { observedName: input.observedName.trim() } : {}),
+    ...(input.observedCity?.trim() ? { observedCity: input.observedCity.trim() } : {}),
+    ...(input.observedState?.trim() ? { observedState: input.observedState.trim() } : {}),
+    ...(input.observedAgeRange?.trim() ? { observedAgeRange: input.observedAgeRange.trim() } : {}),
+    observedRelatives: (input.observedRelatives ?? [])
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0)
+      .slice(0, 12),
+    dismissedAt: input.dismissedAt ?? new Date().toISOString(),
+    ...(input.reason?.trim() ? { reason: input.reason.trim().slice(0, 160) } : {}),
+  };
+
+  const prev = existing.dismissedCandidates ?? [];
+  const filtered = prev.filter((item) => {
+    if (item.brokerId !== entry.brokerId) return true;
+    if (item.candidateId === entry.candidateId) return false;
+    if (normalizedUrl && normalizeProfileUrlForDismissal(item.profileUrl) === normalizedUrl) {
+      return false;
+    }
+    return true;
+  });
+
+  const updated: PersonRecord = {
+    ...existing,
+    dismissedCandidates: [...filtered, entry],
+  };
+
+  const people = household.people.map((p) => (p.id === personId ? updated : p));
+  await store.save({ ...household, people });
+  return updated;
+}
+
+/**
+ * Removes a previously dismissed candidate (undo "Not a match").
+ */
+export async function restoreDismissedCandidate(
+  store: PeopleStore,
+  personId: string,
+  brokerId: string,
+  candidateId: string,
+  profileUrl?: string,
+): Promise<PersonRecord> {
+  const household = await store.load();
+  const existing = household.people.find((p) => p.id === personId);
+  if (!existing) {
+    throw new Error(`Person not found: ${personId}`);
+  }
+
+  const normalizedUrl = normalizeProfileUrlForDismissal(profileUrl);
+  const prev = existing.dismissedCandidates ?? [];
+  const remaining = prev.filter((item) => {
+    if (item.brokerId !== brokerId) return true;
+    if (item.candidateId === candidateId) return false;
+    if (normalizedUrl && normalizeProfileUrlForDismissal(item.profileUrl) === normalizedUrl) {
+      return false;
+    }
+    return true;
+  });
+
+  const updated: PersonRecord = {
+    ...existing,
+    dismissedCandidates: remaining,
+  };
+
+  const people = household.people.map((p) => (p.id === personId ? updated : p));
+  await store.save({ ...household, people });
+  return updated;
+}
+
+export async function listDismissedCandidates(
+  store: PeopleStore,
+  personId: string,
+  brokerId?: string,
+): Promise<DismissedCandidate[]> {
+  const household = await store.load();
+  const existing = household.people.find((p) => p.id === personId);
+  if (!existing) {
+    throw new Error(`Person not found: ${personId}`);
+  }
+  const all = existing.dismissedCandidates ?? [];
+  return brokerId ? all.filter((item) => item.brokerId === brokerId) : all;
 }
 
 /**
