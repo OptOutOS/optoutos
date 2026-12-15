@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { detectAntiBotInHtml, hasAntiBotMarkerOnPage, ANTI_BOT_CSS_SELECTOR } from "./detection.js";
+import {
+  detectAntiBotInHtml,
+  detectCloudflareAsnBlock,
+  hasAntiBotMarkerOnPage,
+  ANTI_BOT_CSS_SELECTOR,
+} from "./detection.js";
 import type { Page } from "playwright";
 
 /**
@@ -97,5 +102,27 @@ describe("hasAntiBotMarkerOnPage", () => {
     const page = makeFakePage({});
     void hasAntiBotMarkerOnPage(page);
     expect(page.locator).toHaveBeenCalledWith(ANTI_BOT_CSS_SELECTOR);
+  });
+});
+
+describe("detectCloudflareAsnBlock", () => {
+  it("detects Cloudflare Error 1005 and extracts the banned ASN", () => {
+    const html = `
+      <title>Access denied | www.checkpeople.com used Cloudflare to restrict access</title>
+      <p>Error 1005: The owner of this website (www.checkpeople.com) has banned the autonomous system number (ASN) your IP address is in (11878) from accessing this website.</p>
+    `;
+    expect(detectCloudflareAsnBlock(html)).toEqual({ blocked: true, asn: "11878" });
+  });
+
+  it("detects Error 1005 even without a parenthesized ASN", () => {
+    expect(detectCloudflareAsnBlock("Cloudflare Error 1005 Access denied")).toEqual({
+      blocked: true,
+      asn: undefined,
+    });
+  });
+
+  it("returns blocked: false for ordinary HTML", () => {
+    expect(detectCloudflareAsnBlock("<html><body>Hello</body></html>")).toEqual({ blocked: false });
+    expect(detectCloudflareAsnBlock("")).toEqual({ blocked: false });
   });
 });

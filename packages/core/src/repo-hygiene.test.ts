@@ -12,6 +12,7 @@ const ALLOWLISTED_PUBLIC_EMAILS = new Set([
   "privacy@beenverified.com",
   "support@checkpeople.com",
   "privacy@infotracer.com",
+  "privacyrequest@whitepages.com",
   "support@whitepages.com",
 ]);
 const MASKED_PLACEHOLDER_EMAIL = /^x{6,}@/i;

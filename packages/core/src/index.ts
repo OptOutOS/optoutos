@@ -13,6 +13,7 @@ export * from "./brokers/thatsthem.js";
 export * from "./brokers/advancedbackgroundchecks.js";
 export * from "./brokers/beenverified.js";
 export * from "./brokers/checkpeople.js";
+export * from "./brokers/clustrmaps.js";
 export * from "./brokers/infotracer.js";
 export * from "./brokers/intelius.js";
 export * from "./brokers/publicdatausa.js";

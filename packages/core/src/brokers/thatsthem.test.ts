@@ -1,0 +1,200 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  ThatsThemAdapter,
+  buildThatsThemSearchUrl,
+  detectThatsThemWafState,
+  parseThatsThemResults,
+} from "./thatsthem.js";
+
+const SAMPLE_RECORD_HTML = `<!DOCTYPE html>
+<html>
+<head><title>John Smith in Seattle, WA | ThatsThem</title></head>
+<body>
+  <main>
+    <div class="record">
+      <div class="name"><a href="/name/John-L-Smith/Seattle-WA">John L. Smith</a></div>
+      <div class="age">Age 42</div>
+      <div class="location">
+        <span class="street">123 Pine St</span>
+        <span class="city">Seattle</span>, <span class="state">WA</span> <span class="zip">98101</span>
+      </div>
+      <div class="phone"><a href="/phone/206-555-0101">(206) 555-0101</a></div>
+      <div class="email">john.smith@example.com</div>
+      <div class="aliases">Known as: John Henry Smith • J. L. Smith</div>
+    </div>
+    <div class="record">
+      <div class="name">John W. Smith</div>
+      <div class="location">456 Oak Ave, Seattle, WA 98104</div>
+    </div>
+  </main>
+</body>
+</html>`;
+
+describe("buildThatsThemSearchUrl", () => {
+  it("builds name + city + 2-letter state URL normalizing full state names", () => {
+    expect(
+      buildThatsThemSearchUrl({
+        firstName: "John",
+        lastName: "Smith",
+        addresses: [{ street: "1 Main", city: "Seattle", state: "Washington", zip: "98101", country: "US" }],
+      }),
+    ).toBe("https://thatsthem.com/name/John-Smith/Seattle-WA");
+  });
+
+  it("falls back to name-only URL when city or state is missing", () => {
+    expect(buildThatsThemSearchUrl({ firstName: "John", lastName: "Smith" })).toBe(
+      "https://thatsthem.com/name/John-Smith",
+    );
+  });
+});
+
+describe("parseThatsThemResults", () => {
+  it("parses .record cards into structured SearchCandidate entries", () => {
+    const candidates = parseThatsThemResults(SAMPLE_RECORD_HTML);
+    expect(candidates).toHaveLength(2);
+
+    expect(candidates[0]?.observedName).toBe("John L. Smith");
+    expect(candidates[0]?.profileUrl).toBe("https://thatsthem.com/name/John-L-Smith/Seattle-WA");
+    expect(candidates[0]?.observedAgeRange).toBe("42");
+    expect(candidates[0]?.observedCity).toBe("Seattle");
+    expect(candidates[0]?.observedState).toBe("WA");
+    expect(candidates[0]?.observedZip).toBe("98101");
+    expect(candidates[0]?.observedStreet).toBe("123 Pine St");
+    expect(candidates[0]?.observedPhone).toBe("(206) 555-0101");
+    expect(candidates[0]?.observedEmail).toBe("john.smith@example.com");
+
+    expect(candidates[1]?.observedName).toBe("John W. Smith");
+    expect(candidates[1]?.observedCity).toBe("Seattle");
+    expect(candidates[1]?.observedState).toBe("WA");
+    expect(candidates[1]?.observedZip).toBe("98104");
+  });
+
+  it("returns [] for HTML without .record cards", () => {
+    expect(parseThatsThemResults("<html><body>Found 0 results</body></html>")).toEqual([]);
+  });
+});
+
+describe("detectThatsThemWafState", () => {
+  it("distinguishes checking interstitial, turnstile challenge, rate-limit block, and normal pages", () => {
+    expect(
+      detectThatsThemWafState("<title>Checking your browser</title><body>Verification complete Redirecting</body>"),
+    ).toBe("checking");
+    expect(
+      detectThatsThemWafState(
+        "<title>Checking your browser</title><body>Confirm you're human <script src='/sentinel/s.js'></script></body>",
+      ),
+    ).toBe("turnstile");
+    expect(
+      detectThatsThemWafState(
+        "<title>Access denied</title><body>This request was blocked due to unusual activity.</body>",
+      ),
+    ).toBe("rate_limited");
+    expect(detectThatsThemWafState(SAMPLE_RECORD_HTML)).toBe("ok");
+  });
+});
+
+describe("ThatsThemAdapter.search", () => {
+  beforeEach(() => {
+    delete process.env.TURNSTILE_SOLVER_URL;
+  });
+
+  afterEach(() => {
+    delete process.env.TURNSTILE_SOLVER_URL;
+  });
+
+  it("returns [] when required name fields are missing", async () => {
+    const adapter = new ThatsThemAdapter();
+    expect(await adapter.search(null as never, { firstName: "John" })).toEqual([]);
+  });
+
+  it("navigates via Playwright and returns parsed candidates on a clean HTTP 200 response", async () => {
+    const adapter = new ThatsThemAdapter();
+    const page = {
+      goto: vi.fn(async () => ({ status: () => 200 })),
+      waitForTimeout: vi.fn(async () => {}),
+      content: vi.fn(async () => SAMPLE_RECORD_HTML),
+      locator: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+    };
+
+    const results = await adapter.search(page as never, {
+      firstName: "John",
+      lastName: "Smith",
+      addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
+    });
+
+    expect(page.goto).toHaveBeenCalledWith(
+      "https://thatsthem.com/name/John-Smith/Seattle-WA",
+      expect.any(Object),
+    );
+    expect(results).toHaveLength(2);
+    expect(results[0]?.observedName).toBe("John L. Smith");
+  });
+
+  it("waits through a transient 'Checking your browser' redirect and parses the landed page", async () => {
+    const adapter = new ThatsThemAdapter();
+    const page = {
+      goto: vi.fn(async () => ({ status: () => 200 })),
+      waitForTimeout: vi.fn(async () => {}),
+      content: vi
+        .fn()
+        .mockResolvedValueOnce("<title>Checking your browser</title><body>Verification complete Redirecting</body>")
+        .mockResolvedValueOnce(SAMPLE_RECORD_HTML),
+      locator: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+    };
+
+    const results = await adapter.search(page as never, {
+      firstName: "John",
+      lastName: "Smith",
+      addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
+    });
+
+    expect(results).toHaveLength(2);
+  });
+
+  it("fails closed with WAF_RATE_LIMITED on Access denied / unusual activity", async () => {
+    const adapter = new ThatsThemAdapter();
+    const page = {
+      goto: vi.fn(async () => ({ status: () => 403 })),
+      waitForTimeout: vi.fn(async () => {}),
+      content: vi.fn(
+        async () => "<title>Access denied</title><body>This request was blocked due to unusual activity.</body>",
+      ),
+      locator: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+    };
+
+    await expect(
+      adapter.search(page as never, {
+        firstName: "John",
+        lastName: "Smith",
+        addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
+      }),
+    ).rejects.toMatchObject({
+      name: "SearchBlockedError",
+      code: "WAF_RATE_LIMITED",
+    });
+  });
+
+  it("fails closed with TURNSTILE_CHALLENGE when Confirm you're human appears without solver", async () => {
+    const adapter = new ThatsThemAdapter();
+    const page = {
+      goto: vi.fn(async () => ({ status: () => 200 })),
+      waitForTimeout: vi.fn(async () => {}),
+      content: vi.fn(
+        async () =>
+          "<title>Checking your browser</title><body>Confirm you're human<script src='/sentinel/s.js'></script></body>",
+      ),
+      locator: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+    };
+
+    await expect(
+      adapter.search(page as never, {
+        firstName: "John",
+        lastName: "Smith",
+        addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
+      }),
+    ).rejects.toMatchObject({
+      name: "SearchBlockedError",
+      code: "TURNSTILE_CHALLENGE",
+    });
+  });
+});

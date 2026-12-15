@@ -37,6 +37,25 @@ const ANTI_BOT_TEXT_PATTERN =
   /cf-turnstile|cf-chl-widget|challenges\.cloudflare\.com|turnstile|g-recaptcha|recaptcha|h-captcha|hcaptcha|data-sitekey|attention required!\s*\|\s*cloudflare|sorry, you have been blocked|unable to access .+\.com/i;
 
 /**
+ * Detects Cloudflare Error 1005 ("Access denied — the owner of this website
+ * has banned the autonomous system number (ASN) your IP address is in (...)"),
+ * commonly returned by data brokers that block VPN/hosting ASNs at Cloudflare's
+ * edge before any browser or solver runs.
+ */
+export function detectCloudflareAsnBlock(html: string): { blocked: boolean; asn?: string } {
+  if (!html) return { blocked: false };
+  const isError1005 =
+    /\bError\s+1005\b/i.test(html) ||
+    /has banned the autonomous system number\s*\(ASN\)/i.test(html);
+  if (!isError1005) return { blocked: false };
+
+  const asnMatch =
+    /autonomous system number\s*\(ASN\)[^(]*\((\d{1,10})\)/i.exec(html) ??
+    /\bASN\s*(?:#|AS)?(\d{1,10})\b/i.exec(html);
+  return { blocked: true, asn: asnMatch?.[1] };
+}
+
+/**
  * Detects any known anti-bot marker in a raw HTML string (no live Page
  * needed) — useful when an adapter parses a FlareSolverr response or other
  * raw-fetched HTML directly rather than driving a live Playwright page (see

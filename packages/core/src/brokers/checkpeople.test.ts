@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -53,9 +53,24 @@ describe("CheckPeopleAdapter.search", () => {
     expect(result).toEqual([]);
   });
 
-  // Live network behavior (real fetch() calls, no mocking) is verified
-  // manually per this project's convention -- see
-  // docs/BROKER_STATUS.md Round 11 for the live verification evidence.
-  // This adapter always returns [] regardless of network outcome: no
-  // reliable free-tier match signal exists (see checkPeopleHasNoMatch).
+  it("points optOutUrl to the real free /do-not-sell-info record-search workflow", () => {
+    const adapter = new CheckPeopleAdapter();
+    expect(adapter.optOutUrl).toBe("https://www.checkpeople.com/do-not-sell-info");
+  });
+
+  it("detects Cloudflare Error 1005 ASN ban cleanly during optOut()", async () => {
+    const adapter = new CheckPeopleAdapter();
+    const html =
+      "<title>Access denied</title><body>Error 1005: banned the autonomous system number (ASN) your IP address is in (11878)</body>";
+    const page = {
+      goto: vi.fn(async () => {}),
+      content: vi.fn(async () => html),
+      locator: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+    };
+
+    const result = await adapter.optOut(page as never, { emails: ["john@example.com"] });
+    expect(result.status).toBe("requires_manual_verification");
+    expect(result.evidence.bannedAsn).toBe("11878");
+    expect(String(result.evidence.reason)).toMatch(/ASN 11878/i);
+  });
 });
