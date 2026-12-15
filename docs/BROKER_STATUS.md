@@ -735,9 +735,14 @@ leak-check guardrail (`packages/core/src/repo-hygiene.test.ts`).
   `profileUrl` hosts via `allowedProfileHosts` (failing closed on an empty
   allowlist), and withholds `dateOfBirth`, `phones`, street address, ZIP,
   `middleName`, and linked relatives from every email.
-- **Zero SMTP/IMAP credentials:** letters open via RFC 6068 `mailto:` (with
-  `%20` encoding and an 1800-char ceiling) or Copy buttons so the user sends
-  from their own mail client.
+- **Zero-credential default + optional TLS SMTP/IMAPS transport:** manual
+  letters open via RFC 6068 `mailto:` (with `%20` encoding and an 1800-char
+  ceiling) or Copy buttons with zero mail credentials required; users can
+  optionally enable zero-dependency TLS-enforced SMTP sending (`465` TLS or
+  `587` mandatory `STARTTLS`), per-broker alias routing, daily send caps, and
+  read-only IMAPS (`993`, `EXAMINE` + `BODY.PEEK`) reply polling in Settings
+  with App Passwords stored strictly inside the encrypted vault and never
+  returned in API responses.
 - **25 privacy-law jurisdictions + California DROP:** auto-inferred from the
   person's US state address (20 comprehensive state privacy laws, EU/UK
   GDPR, Canada PIPEDA, Brazil LGPD, and US general fallback) with verified

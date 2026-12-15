@@ -343,20 +343,29 @@ tool.
 - **Email deletion letters, reply triage, and encrypted lifecycle (issue
   #9, shipped 2026-12-14):**
   `packages/core/src/email/` (`jurisdictions.ts`, `letter-generator.ts`,
-  `reply-classifier.ts`) provides 25 verified privacy-law jurisdictions plus
-  California's DROP portal note, `≥ 0.6` match-gated initial and follow-up
-  deletion letters (`refuse_id`, `overdue_reminder`, `final_notice`) with
-  fail-closed `allowedProfileHosts` profile-link validation and strict PII
-  withholding (never including DOB, phone numbers, street, ZIP, middle
-  name, or relatives), and a deterministic local broker-reply classifier
-  with per-sentence negation and shared-domain redirect verification.
-  OptOutOS never asks for SMTP or IMAP credentials: users send via RFC 6068
-  `mailto:` or Copy buttons from their own email client. `apps/web` exposes
-  `GET /api/jurisdictions`, `GET /api/dashboard`,
-  `POST /api/people/:id/brokers/:brokerId/email-draft`, and serialized
+  `reply-classifier.ts`, `aliases.ts`, `smtp-transport.ts`,
+  `imap-transport.ts`, `email-service.ts`) provides 25 verified privacy-law
+  jurisdictions plus California's DROP portal note, `≥ 0.6` match-gated
+  initial and follow-up deletion letters (`refuse_id`, `overdue_reminder`,
+  `final_notice`) with fail-closed `allowedProfileHosts` profile-link
+  validation and strict PII withholding (never including DOB, phone numbers,
+  street, ZIP, middle name, or relatives), and a deterministic local
+  broker-reply classifier with per-sentence negation and shared-domain
+  redirect verification. Manual `mailto:` / Copy drafting requires zero mail
+  credentials; users who want automated sending and reply polling can
+  optionally configure TLS-enforced SMTP (`465` implicit TLS or `587`
+  mandatory `STARTTLS`) and read-only IMAPS (`993`, `EXAMINE` + `BODY.PEEK`)
+  with per-broker alias routing (`symbolic_subaddress`, `plus_subaddress`,
+  `domain_prefix`), daily send-cap enforcement, provider presets (Purelymail,
+  Migadu, Fastmail, Custom), and vault-only App Password storage (never
+  returned in API responses). `apps/web` exposes `GET /api/jurisdictions`,
+  `GET /api/dashboard`, `POST /api/settings/test-email`,
+  `POST /api/people/:id/brokers/:brokerId/email-draft`,
+  `POST /api/people/:id/brokers/:brokerId/email-send`,
+  `POST /api/people/:id/brokers/:brokerId/email-sync`, and serialized
   `POST /api/people/:id/brokers/:brokerId/email-status` routes, persisting
   only non-content `BrokerEmailRequestSchema` metadata inside the encrypted
-  store while keeping drafts and pasted replies strictly in transient RAM.
+  store while keeping drafts and broker replies strictly in transient RAM.
 - **CI repo-hygiene leak-check guardrail (2026-12-14):**
   `packages/core/src/repo-hygiene.test.ts` scans all tracked and untracked
   non-ignored repository files for local filesystem paths, RFC1918 IPs,
