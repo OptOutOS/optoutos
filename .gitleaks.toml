@@ -3,9 +3,19 @@ title = "OptOutOS Gitleaks Configuration"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Ignore lockfile hashes and inert HTML parser test fixtures"
 paths = [
   '''^package-lock\.json$''',
   '''^packages/core/src/brokers/__fixtures__/''',
+]
+
+[[allowlists]]
+description = "Ignore synthetic placeholder test unlock secret in security-hardening.test.ts"
+condition = "AND"
+paths = [
+  '''^apps/web/src/security-hardening\.test\.ts$''',
+]
+regexes = [
+  '''lan-secret-phrase-42''',
 ]
