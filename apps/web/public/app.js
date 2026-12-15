@@ -3094,8 +3094,246 @@ runAll11Button.addEventListener("click", () => {
   startRun({ brokerIds: undefined, dueOnly: false });
 });
 
+// ==================== WEB UI SETTINGS MODAL ====================
+const openSettingsButton = document.getElementById("open-settings-button");
+const settingsModalBackdrop = document.getElementById("settings-modal-backdrop");
+const settingsCloseButton = document.getElementById("settings-close-button");
+const settingsCancelButton = document.getElementById("settings-cancel-button");
+const settingsResetButton = document.getElementById("settings-reset-button");
+const settingsForm = document.getElementById("settings-form");
+const settingsError = document.getElementById("settings-error");
+const settingsFeedback = document.getElementById("settings-feedback");
+const settingFlaresolverrUrl = document.getElementById("setting-flaresolverr-url");
+const settingFlaresolverrTimeout = document.getElementById("setting-flaresolverr-timeout");
+const settingTurnstileUrl = document.getElementById("setting-turnstile-url");
+const settingPaywallBypass = document.getElementById("setting-paywall-bypass");
+const settingIdleMinutes = document.getElementById("setting-idle-minutes");
+const testFlaresolverrButton = document.getElementById("test-flaresolverr-button");
+const testTurnstileButton = document.getElementById("test-turnstile-button");
+
+function setSourceBadge(id, source) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = source || "default";
+  el.className = `badge badge-xs ${source === "vault" ? "badge-emerald" : source === "env" ? "badge-sky" : "badge-muted"}`;
+}
+
+function populateSettingsForm(data) {
+  const eff = data?.effective || {};
+  const src = eff.sources || {};
+  settingFlaresolverrUrl.value = eff.flaresolverrUrl || "";
+  settingFlaresolverrTimeout.value = String(Math.round((eff.flaresolverrTimeoutMs || 90000) / 1000));
+  settingTurnstileUrl.value = eff.turnstileSolverUrl || "";
+  settingPaywallBypass.checked = Boolean(eff.allowPaywallBypass);
+  settingIdleMinutes.value = String(eff.sessionIdleMinutes ?? 15);
+
+  setSourceBadge("setting-source-flaresolverr", src.flaresolverrUrl);
+  setSourceBadge("setting-source-timeout", src.flaresolverrTimeoutMs);
+  setSourceBadge("setting-source-turnstile", src.turnstileSolverUrl);
+  setSourceBadge("setting-source-paywall", src.allowPaywallBypass);
+  setSourceBadge("setting-source-idle", src.sessionIdleMinutes);
+}
+
+async function openSettingsModal() {
+  if (!settingsModalBackdrop) return;
+  settingsError.hidden = true;
+  settingsFeedback.hidden = true;
+  settingsModalBackdrop.hidden = false;
+  try {
+    const data = await api("/api/settings");
+    populateSettingsForm(data);
+  } catch (err) {
+    settingsError.textContent = err.message;
+    settingsError.hidden = false;
+  }
+}
+
+function closeSettingsModal() {
+  if (settingsModalBackdrop) settingsModalBackdrop.hidden = true;
+}
+
+if (openSettingsButton) {
+  openSettingsButton.addEventListener("click", openSettingsModal);
+}
+if (settingsCloseButton) settingsCloseButton.addEventListener("click", closeSettingsModal);
+if (settingsCancelButton) settingsCancelButton.addEventListener("click", closeSettingsModal);
+if (settingsModalBackdrop) {
+  settingsModalBackdrop.addEventListener("click", (ev) => {
+    if (ev.target === settingsModalBackdrop) closeSettingsModal();
+  });
+}
+
+async function runSolverTest(kind, inputEl, btnEl) {
+  settingsError.hidden = true;
+  settingsFeedback.hidden = true;
+  const url = inputEl.value.trim();
+  if (!url) {
+    settingsError.textContent = "Enter a local solver URL before testing.";
+    settingsError.hidden = false;
+    return;
+  }
+  btnEl.disabled = true;
+  const orig = btnEl.textContent;
+  btnEl.textContent = "Testing…";
+  try {
+    const res = await api("/api/settings/test-solver", {
+      method: "POST",
+      body: JSON.stringify({ kind, url }),
+    });
+    settingsFeedback.className = `callout ${res.reachable ? "callout-info" : "callout-warn"}`;
+    settingsFeedback.textContent = res.message;
+    settingsFeedback.hidden = false;
+  } catch (err) {
+    settingsError.textContent = err.message;
+    settingsError.hidden = false;
+  } finally {
+    btnEl.disabled = false;
+    btnEl.textContent = orig;
+  }
+}
+
+if (testFlaresolverrButton) {
+  testFlaresolverrButton.addEventListener("click", () =>
+    runSolverTest("flaresolverr", settingFlaresolverrUrl, testFlaresolverrButton),
+  );
+}
+if (testTurnstileButton) {
+  testTurnstileButton.addEventListener("click", () =>
+    runSolverTest("turnstile", settingTurnstileUrl, testTurnstileButton),
+  );
+}
+
+if (settingsResetButton) {
+  settingsResetButton.addEventListener("click", async () => {
+    settingsError.hidden = true;
+    settingsFeedback.hidden = true;
+    try {
+      const data = await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          flaresolverrUrl: null,
+          flaresolverrTimeoutMs: null,
+          turnstileSolverUrl: null,
+          allowPaywallBypass: null,
+          sessionIdleMinutes: null,
+        }),
+      });
+      populateSettingsForm(data);
+      await refreshSystemStatus();
+      showToast("Settings reset to startup environment/defaults.");
+    } catch (err) {
+      settingsError.textContent = err.message;
+      settingsError.hidden = false;
+    }
+  });
+}
+
+if (settingsForm) {
+  settingsForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    settingsError.hidden = true;
+    settingsFeedback.hidden = true;
+    const timeoutSec = Number(settingFlaresolverrTimeout.value || 90);
+    const idleMin = Number(settingIdleMinutes.value === "" ? 15 : settingIdleMinutes.value);
+    try {
+      const data = await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          flaresolverrUrl: settingFlaresolverrUrl.value.trim() || null,
+          flaresolverrTimeoutMs: Math.round(timeoutSec * 1000),
+          turnstileSolverUrl: settingTurnstileUrl.value.trim() || null,
+          allowPaywallBypass: Boolean(settingPaywallBypass.checked),
+          sessionIdleMinutes: Math.round(idleMin),
+        }),
+      });
+      populateSettingsForm(data);
+      await refreshSystemStatus();
+      showToast("Encrypted settings saved.");
+      closeSettingsModal();
+    } catch (err) {
+      settingsError.textContent = err.message;
+      settingsError.hidden = false;
+    }
+  });
+}
+
+// ==================== ACCESSIBLE CSP-SAFE TOOLTIPS ====================
+function initTooltips() {
+  const tipEl = document.getElementById("global-tooltip");
+  if (!tipEl) return;
+  let activeTrigger = null;
+
+  function showTooltip(trigger) {
+    const text = trigger.getAttribute("data-tooltip");
+    if (!text) return;
+    activeTrigger = trigger;
+    tipEl.textContent = text;
+    tipEl.hidden = false;
+    trigger.setAttribute("aria-describedby", "global-tooltip");
+
+    const rect = trigger.getBoundingClientRect();
+    const tipRect = tipEl.getBoundingClientRect();
+    let left = rect.left + rect.width / 2 - tipRect.width / 2;
+    left = Math.max(12, Math.min(left, window.innerWidth - tipRect.width - 12));
+    let top = rect.bottom + 8;
+    if (top + tipRect.height > window.innerHeight - 12) {
+      top = Math.max(12, rect.top - tipRect.height - 8);
+    }
+    tipEl.style.left = `${Math.round(left)}px`;
+    tipEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function hideTooltip() {
+    if (activeTrigger) {
+      activeTrigger.removeAttribute("aria-describedby");
+      activeTrigger = null;
+    }
+    tipEl.hidden = true;
+  }
+
+  document.addEventListener("pointerenter", (ev) => {
+    const trigger = ev.target instanceof Element ? ev.target.closest("[data-tooltip]") : null;
+    if (trigger) showTooltip(trigger);
+  }, true);
+
+  document.addEventListener("pointerleave", (ev) => {
+    const trigger = ev.target instanceof Element ? ev.target.closest("[data-tooltip]") : null;
+    if (trigger && trigger === activeTrigger) hideTooltip();
+  }, true);
+
+  document.addEventListener("focusin", (ev) => {
+    const trigger = ev.target instanceof Element ? ev.target.closest("[data-tooltip]") : null;
+    if (trigger) showTooltip(trigger);
+  });
+
+  document.addEventListener("focusout", (ev) => {
+    const trigger = ev.target instanceof Element ? ev.target.closest("[data-tooltip]") : null;
+    if (trigger && trigger === activeTrigger) hideTooltip();
+  });
+
+  document.addEventListener("click", (ev) => {
+    const trigger = ev.target instanceof Element ? ev.target.closest("[data-tooltip]") : null;
+    if (trigger) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (activeTrigger === trigger && !tipEl.hidden) hideTooltip();
+      else showTooltip(trigger);
+      return;
+    }
+    if (!tipEl.hidden) hideTooltip();
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      if (!tipEl.hidden) hideTooltip();
+      else if (settingsModalBackdrop && !settingsModalBackdrop.hidden) closeSettingsModal();
+    }
+  });
+}
+
 // ==================== BOOT ====================
 hydrateIcons();
+initTooltips();
 applyTheme(getTheme());
 refreshSystemStatus();
 refreshUnlockStatus();

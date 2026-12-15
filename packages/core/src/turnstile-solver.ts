@@ -55,10 +55,38 @@ export class TurnstileSolverClient {
   }
 }
 
-/** Reads TURNSTILE_SOLVER_URL from the environment; undefined if not configured. */
+let runtimeTurnstileSolverConfig: { url?: string } | null = null;
+
+/**
+ * Sets or clears an in-memory Turnstile solver override loaded from the
+ * unlocked household vault settings (Web UI Settings modal). Cleared on lock.
+ */
+export function setRuntimeTurnstileSolverConfig(config: { url?: string } | null): void {
+  runtimeTurnstileSolverConfig = config;
+}
+
+/** Reads runtime vault override or TURNSTILE_SOLVER_URL from the environment; undefined if not configured. */
 export function getTurnstileSolverClientFromEnv(): TurnstileSolverClient | undefined {
-  const url = process.env.TURNSTILE_SOLVER_URL;
-  return url ? new TurnstileSolverClient(url) : undefined;
+  const url = runtimeTurnstileSolverConfig?.url?.trim() || process.env.TURNSTILE_SOLVER_URL?.trim();
+  return url ? new TurnstileSolverClient(url.replace(/\/+$/, "")) : undefined;
+}
+
+/** Lightweight reachability probe for a self-hosted Turnstile solver (EzSolver / Turnstile-Solver). */
+export async function probeTurnstileSolver(baseUrl: string, timeoutMs = 4000): Promise<boolean> {
+  const clean = baseUrl.replace(/\/+$/, "");
+  for (const path of ["/health", "/"]) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${clean}${path}`, { signal: controller.signal });
+      if (res.status < 500) return true;
+    } catch {
+      // try next path
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return false;
 }
 
 /**

@@ -1708,6 +1708,103 @@ input:focus, textarea:focus, select:focus {
   border-radius: 8px;
 }
 
+/* ==================== SETTINGS & ACCESSIBLE TOOLTIPS ==================== */
+
+.sidebar-status-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+.sidebar-status-header .nav-section-label { margin: 0; }
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.input-with-action {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.input-with-action input { flex: 1; }
+
+.toggle-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0.85rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  cursor: pointer;
+  margin-bottom: 0.8rem;
+}
+.toggle-copy { flex: 1; }
+.toggle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+.toggle-checkbox {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--emerald);
+  margin-top: 0.15rem;
+  cursor: pointer;
+}
+.modal-footer-right {
+  display: flex;
+  gap: 0.55rem;
+}
+
+.info-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin-left: 0.25rem;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.info-tip:hover,
+.info-tip:focus-visible {
+  border-color: var(--emerald);
+  color: var(--emerald-bright);
+  outline: none;
+}
+
+.tooltip-popover {
+  position: fixed;
+  z-index: 300;
+  max-width: 290px;
+  padding: 0.58rem 0.78rem;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  pointer-events: none;
+}
+
 /* ==================== TOASTS ==================== */
 
 .toast-container {

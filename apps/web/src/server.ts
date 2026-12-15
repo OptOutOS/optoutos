@@ -36,15 +36,23 @@ import {
   dismissCandidate,
   restoreDismissedCandidate,
   listDismissedCandidates,
+  getHouseholdSettings,
+  updateHouseholdSettings,
+  resolveEffectiveSettings,
+  validateLocalSolverUrl,
+  setRuntimeFlareSolverrConfig,
+  setRuntimeTurnstileSolverConfig,
+  probeTurnstileSolver,
   scoreCandidate,
   personToPiiProfile,
   type BrokerEmailRequest,
   type EmailRequestState,
   type Household,
+  type HouseholdSettings,
+  type HouseholdSettingsPatch,
   type PersonRecord,
   getBrokerAdapter,
   runBrokersForPerson,
-  readAllowPaywallBypassFromEnv,
   JsonlRunLogger,
   runLogPathFor,
   isDue,
@@ -249,13 +257,42 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   let activeRunId: string | null = null;
 
   const now = options.now ?? (() => Date.now());
-  const sessionIdleTimeoutMs =
-    options.sessionIdleTimeoutMs ??
-    parseSessionIdleMinutes(process.env.OPTOUTOS_SESSION_IDLE_MINUTES) * 60_000;
-  const idleTimeoutMinutes =
+  const defaultIdleMinutes = parseSessionIdleMinutes(process.env.OPTOUTOS_SESSION_IDLE_MINUTES);
+  let savedSettings: HouseholdSettings | undefined;
+  let sessionIdleTimeoutMs =
+    options.sessionIdleTimeoutMs ?? defaultIdleMinutes * 60_000;
+  let idleTimeoutMinutes =
     sessionIdleTimeoutMs > 0
       ? Math.round(sessionIdleTimeoutMs / 60_000)
       : 0;
+
+  function applyRuntimeSettings(nextSaved: HouseholdSettings | undefined): void {
+    savedSettings = nextSaved;
+    const effective = resolveEffectiveSettings(savedSettings, process.env, defaultIdleMinutes);
+    if (savedSettings?.sessionIdleMinutes !== undefined) {
+      sessionIdleTimeoutMs = savedSettings.sessionIdleMinutes * 60_000;
+    } else {
+      sessionIdleTimeoutMs = options.sessionIdleTimeoutMs ?? effective.sessionIdleMinutes * 60_000;
+    }
+    idleTimeoutMinutes =
+      sessionIdleTimeoutMs > 0 ? Math.round(sessionIdleTimeoutMs / 60_000) : 0;
+
+    setRuntimeFlareSolverrConfig(
+      savedSettings &&
+        (savedSettings.flaresolverrUrl !== undefined ||
+          savedSettings.flaresolverrTimeoutMs !== undefined)
+        ? {
+            url: savedSettings.flaresolverrUrl,
+            timeoutMs: savedSettings.flaresolverrTimeoutMs,
+          }
+        : null,
+    );
+    setRuntimeTurnstileSolverConfig(
+      savedSettings?.turnstileSolverUrl
+        ? { url: savedSettings.turnstileSolverUrl }
+        : null,
+    );
+  }
 
   function isSessionUnlocked(): boolean {
     const source = resolveUnlockSource();
@@ -264,15 +301,17 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
   function lockSession(reason: "manual" | "idle_timeout"): void {
     const wasUnlocked = isSessionUnlocked();
+    const expiredMinutes = idleTimeoutMinutes || DEFAULT_SESSION_IDLE_MINUTES;
     passphraseSession.lock();
     bwsUnlocked = false;
     sessionToken = null;
     lastActivityAt = null;
     runJobs.clear();
+    applyRuntimeSettings(undefined);
     if (reason === "idle_timeout" && wasUnlocked) {
       // DISA ASD STIG V-222445: non-PII session timeout audit notice.
       console.warn(
-        `[optoutos] Session auto-locked after ${idleTimeoutMinutes || DEFAULT_SESSION_IDLE_MINUTES}m of inactivity.`,
+        `[optoutos] Session auto-locked after ${expiredMinutes}m of inactivity.`,
       );
     }
   }
@@ -419,18 +458,143 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   }
 
   app.get("/api/system/status", async (c) => {
-    const flaresolverrUrl = process.env.FLARESOLVERR_URL?.trim();
+    const effective = resolveEffectiveSettings(savedSettings, process.env, defaultIdleMinutes);
     const shouldProbe = c.req.query("probe") === "1";
     const flaresolverrReachable =
-      shouldProbe && flaresolverrUrl ? await probeFlareSolverr(flaresolverrUrl) : null;
+      shouldProbe && effective.flaresolverrUrl
+        ? await probeFlareSolverr(effective.flaresolverrUrl)
+        : null;
+    const turnstileSolverReachable =
+      shouldProbe && effective.turnstileSolverUrl
+        ? await probeTurnstileSolver(effective.turnstileSolverUrl)
+        : null;
 
     return c.json({
-      flaresolverrConfigured: Boolean(flaresolverrUrl),
+      flaresolverrConfigured: Boolean(effective.flaresolverrUrl),
       flaresolverrReachable,
-      turnstileSolverConfigured: Boolean(process.env.TURNSTILE_SOLVER_URL?.trim()),
-      paywallBypassEnabled: readAllowPaywallBypassFromEnv(),
+      flaresolverrTimeoutMs: effective.flaresolverrTimeoutMs,
+      turnstileSolverConfigured: Boolean(effective.turnstileSolverUrl),
+      turnstileSolverReachable,
+      paywallBypassEnabled: effective.allowPaywallBypass,
+      sessionIdleMinutes: effective.sessionIdleMinutes,
       registeredBrokersCount: listBrokerIds().length,
       activeRunId,
+    });
+  });
+
+  app.get("/api/settings", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const stored = await getHouseholdSettings(ctx.store);
+    applyRuntimeSettings(stored);
+    return c.json({
+      saved: stored,
+      effective: resolveEffectiveSettings(stored, process.env, defaultIdleMinutes),
+    });
+  });
+
+  app.put("/api/settings", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const parsed = await c.req.json<unknown>().catch(() => undefined);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const raw = parsed as Record<string, unknown>;
+    const patch: HouseholdSettingsPatch = {};
+
+    if ("flaresolverrUrl" in raw) {
+      if (raw.flaresolverrUrl !== null && typeof raw.flaresolverrUrl !== "string") {
+        return c.json({ error: "flaresolverrUrl must be a string or null." }, 400);
+      }
+      patch.flaresolverrUrl = raw.flaresolverrUrl;
+    }
+    if ("turnstileSolverUrl" in raw) {
+      if (raw.turnstileSolverUrl !== null && typeof raw.turnstileSolverUrl !== "string") {
+        return c.json({ error: "turnstileSolverUrl must be a string or null." }, 400);
+      }
+      patch.turnstileSolverUrl = raw.turnstileSolverUrl;
+    }
+    if ("flaresolverrTimeoutMs" in raw) {
+      if (
+        raw.flaresolverrTimeoutMs !== null &&
+        (typeof raw.flaresolverrTimeoutMs !== "number" ||
+          !Number.isInteger(raw.flaresolverrTimeoutMs) ||
+          raw.flaresolverrTimeoutMs < 10_000 ||
+          raw.flaresolverrTimeoutMs > 300_000)
+      ) {
+        return c.json(
+          { error: "flaresolverrTimeoutMs must be an integer between 10000 and 300000 ms (or null)." },
+          400,
+        );
+      }
+      patch.flaresolverrTimeoutMs = raw.flaresolverrTimeoutMs;
+    }
+    if ("allowPaywallBypass" in raw) {
+      if (raw.allowPaywallBypass !== null && typeof raw.allowPaywallBypass !== "boolean") {
+        return c.json({ error: "allowPaywallBypass must be a boolean or null." }, 400);
+      }
+      patch.allowPaywallBypass = raw.allowPaywallBypass;
+    }
+    if ("sessionIdleMinutes" in raw) {
+      if (
+        raw.sessionIdleMinutes !== null &&
+        (typeof raw.sessionIdleMinutes !== "number" ||
+          !Number.isInteger(raw.sessionIdleMinutes) ||
+          raw.sessionIdleMinutes < 0 ||
+          raw.sessionIdleMinutes > 1440)
+      ) {
+        return c.json(
+          { error: "sessionIdleMinutes must be an integer between 0 and 1440 (or null)." },
+          400,
+        );
+      }
+      patch.sessionIdleMinutes = raw.sessionIdleMinutes;
+    }
+
+    try {
+      const updated = await updateHouseholdSettings(ctx.store, patch);
+      applyRuntimeSettings(updated);
+      return c.json({
+        saved: updated,
+        effective: resolveEffectiveSettings(updated, process.env, defaultIdleMinutes),
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post("/api/settings/test-solver", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const parsed = await c.req.json<unknown>().catch(() => undefined);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsed as Record<string, unknown>;
+    const kind = body.kind;
+    if (kind !== "flaresolverr" && kind !== "turnstile") {
+      return c.json({ error: 'kind must be "flaresolverr" or "turnstile".' }, 400);
+    }
+    if (typeof body.url !== "string" || !body.url.trim()) {
+      return c.json({ error: "url is required." }, 400);
+    }
+    const checked = validateLocalSolverUrl(body.url);
+    if (!checked.ok) {
+      return c.json({ error: checked.error }, 400);
+    }
+
+    const reachable =
+      kind === "flaresolverr"
+        ? await probeFlareSolverr(checked.url)
+        : await probeTurnstileSolver(checked.url);
+    return c.json({
+      kind,
+      url: checked.url,
+      reachable,
+      message: reachable
+        ? `Connected to ${kind === "flaresolverr" ? "FlareSolverr / Byparr" : "Turnstile solver"} at ${checked.url}.`
+        : `Could not reach ${checked.url}. Verify the container/service is running on your local network.`,
     });
   });
 
@@ -483,8 +647,10 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
 
       // Verify BWS access works before marking the session unlocked.
+      let loadedSettings: HouseholdSettings | undefined;
       try {
-        await createBwsStore(source.secretId).load();
+        const hh = await createBwsStore(source.secretId).load();
+        loadedSettings = hh.settings;
       } catch (err) {
         return c.json(
           {
@@ -499,6 +665,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       bwsUnlocked = true;
       sessionToken = randomBytes(32).toString("base64url");
       lastActivityAt = now();
+      applyRuntimeSettings(loadedSettings);
       c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, isSecureCookie));
       return c.json({ locked: false });
     }
@@ -509,6 +676,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     }
 
     const alreadyExists = await storeExists();
+    let loadedSettings: HouseholdSettings | undefined;
 
     if (!alreadyExists) {
       // FIRST-TIME SETUP: no recovery path exists for a lost passphrase by
@@ -520,7 +688,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       // RETURNING UNLOCK: verify AES-GCM decryption BEFORE unlocking.
       const storePath = process.env.OPTOUTOS_WEB_STORE_PATH!;
       try {
-        await new LocalEncryptedFileStore(storePath, passphrase).load();
+        const hh = await new LocalEncryptedFileStore(storePath, passphrase).load();
+        loadedSettings = hh.settings;
       } catch {
         return c.json({ error: "Incorrect passphrase." }, 401);
       }
@@ -529,6 +698,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     passphraseSession.unlock(passphrase);
     sessionToken = randomBytes(32).toString("base64url");
     lastActivityAt = now();
+    applyRuntimeSettings(loadedSettings);
     c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, isSecureCookie));
     return c.json({ locked: false });
   });
@@ -1313,7 +1483,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     activeRunId = jobId;
 
     const logger = new JsonlRunLogger(ctx.logPath);
-    const allowPaywallBypass = readAllowPaywallBypassFromEnv();
+    const allowPaywallBypass = resolveEffectiveSettings(
+      savedSettings,
+      process.env,
+      defaultIdleMinutes,
+    ).allowPaywallBypass;
 
     // Launch asynchronously so long browser searches return immediately with
     // 202 and the WebUI can poll GET /api/runs/:jobId for live progress.
