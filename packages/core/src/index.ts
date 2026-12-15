@@ -28,6 +28,7 @@ export * from "./people/local-file-store.js";
 export * from "./people/bws-store.js";
 export * from "./people/household-matching.js";
 export * from "./people/person-commands.js";
+export * from "./people/settings.js";
 export * from "./logging/run-logger.js";
 export * from "./email/jurisdictions.js";
 export * from "./email/letter-generator.js";

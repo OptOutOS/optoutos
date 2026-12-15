@@ -148,10 +148,21 @@ export const RelationshipEdgeSchema = z
 
 export type RelationshipEdge = z.infer<typeof RelationshipEdgeSchema>;
 
+export const HouseholdSettingsSchema = z.object({
+  flaresolverrUrl: z.string().trim().max(256).optional(),
+  flaresolverrTimeoutMs: z.number().int().min(10_000).max(300_000).optional(),
+  turnstileSolverUrl: z.string().trim().max(256).optional(),
+  allowPaywallBypass: z.boolean().optional(),
+  sessionIdleMinutes: z.number().int().min(0).max(1440).optional(),
+});
+
+export type HouseholdSettings = z.infer<typeof HouseholdSettingsSchema>;
+
 export const HouseholdSchema = z
   .object({
     people: z.array(PersonRecordSchema).default([]),
     relationships: z.array(RelationshipEdgeSchema).default([]),
+    settings: HouseholdSettingsSchema.optional(),
   })
   .superRefine((household, ctx) => {
     const seenIds = new Set<string>();
