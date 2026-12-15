@@ -43,6 +43,8 @@ import {
   setRuntimeFlareSolverrConfig,
   setRuntimeTurnstileSolverConfig,
   probeTurnstileSolver,
+  standardizeUsAddressOffline,
+  verifyAddressWithCensus,
   scoreCandidate,
   personToPiiProfile,
   type BrokerEmailRequest,
@@ -716,6 +718,28 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     const people = await listPeople(ctx.store);
     return c.json(people);
+  });
+
+  app.post("/api/addresses/validate", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const raw = await c.req.json<unknown>().catch(() => undefined);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = raw as Record<string, unknown>;
+    const input = {
+      street: typeof body.street === "string" ? body.street : "",
+      city: typeof body.city === "string" ? body.city : "",
+      state: typeof body.state === "string" ? body.state : "",
+      zip: typeof body.zip === "string" ? body.zip : "",
+    };
+    const useCensus = body.useCensus === true;
+
+    const offline = standardizeUsAddressOffline(input);
+    const census = useCensus ? await verifyAddressWithCensus(input) : null;
+    return c.json({ offline, census });
   });
 
   app.get("/api/people/:id", async (c) => {

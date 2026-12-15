@@ -709,6 +709,9 @@ confirmModalAccept.addEventListener("click", async () => {
 
 // ==================== PERSON EDITOR MODAL ====================
 function addAddressRow(addr = {}) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "address-item";
+
   const row = document.createElement("div");
   row.className = "address-row";
 
@@ -724,7 +727,7 @@ function addAddressRow(addr = {}) {
 
   const state = document.createElement("input");
   state.placeholder = "ST";
-  state.maxLength = 2;
+  state.maxLength = 24;
   state.value = addr.state || "";
   state.dataset.field = "state";
 
@@ -733,15 +736,132 @@ function addAddressRow(addr = {}) {
   zip.value = addr.zip || "";
   zip.dataset.field = "zip";
 
+  const verifyBtn = document.createElement("button");
+  verifyBtn.type = "button";
+  verifyBtn.className = "btn btn-secondary btn-sm";
+  verifyBtn.textContent = "Verify";
+  verifyBtn.title = "Standardize offline (USPS Pub 28) or opt-in verify via US Census Geocoder";
+
   const removeBtn = document.createElement("button");
   removeBtn.type = "button";
   removeBtn.className = "btn btn-ghost btn-sm";
   removeBtn.textContent = "✕";
   removeBtn.title = "Remove address row";
-  removeBtn.addEventListener("click", () => row.remove());
+  removeBtn.addEventListener("click", () => wrapper.remove());
 
-  row.append(street, city, state, zip, removeBtn);
-  addressesContainer.appendChild(row);
+  const feedback = document.createElement("div");
+  feedback.className = "address-verify-box";
+  feedback.hidden = true;
+
+  function applyAddress(a) {
+    street.value = a.street || "";
+    city.value = a.city || "";
+    state.value = a.state || "";
+    zip.value = a.zip || "";
+    feedback.hidden = true;
+    showToast("Official standardized address applied.");
+  }
+
+  async function runValidation(useCensus) {
+    verifyBtn.disabled = true;
+    verifyBtn.textContent = useCensus ? "Checking…" : "…";
+    try {
+      const res = await api("/api/addresses/validate", {
+        method: "POST",
+        body: JSON.stringify({
+          street: street.value,
+          city: city.value,
+          state: state.value,
+          zip: zip.value,
+          useCensus,
+        }),
+      });
+      feedback.replaceChildren();
+      feedback.hidden = false;
+
+      const off = res.offline;
+      if (off.errors && off.errors.length > 0) {
+        const errP = document.createElement("div");
+        errP.className = "address-verify-error";
+        errP.textContent = off.errors.join(" ");
+        feedback.appendChild(errP);
+      }
+      if (off.warnings && off.warnings.length > 0) {
+        const warnP = document.createElement("div");
+        warnP.className = "address-verify-warn";
+        warnP.textContent = off.warnings.join(" ");
+        feedback.appendChild(warnP);
+      }
+
+      if (off.changed && off.errors.length === 0) {
+        const norm = off.normalized;
+        const line = document.createElement("div");
+        line.className = "address-suggestion-row";
+        const label = document.createElement("span");
+        label.textContent = `USPS Pub 28 (offline): ${[norm.street, norm.city, norm.state, norm.zip].filter(Boolean).join(", ")}`;
+        const useBtn = document.createElement("button");
+        useBtn.type = "button";
+        useBtn.className = "btn btn-primary btn-xs";
+        useBtn.textContent = "Use standardized";
+        useBtn.addEventListener("click", () => applyAddress(norm));
+        line.append(label, useBtn);
+        feedback.appendChild(line);
+      } else if (off.errors.length === 0 && !useCensus) {
+        const ok = document.createElement("div");
+        ok.className = "address-verify-ok";
+        ok.textContent = "Offline format looks clean (USPS Pub 28).";
+        feedback.appendChild(ok);
+      }
+
+      if (res.census) {
+        const msg = document.createElement("div");
+        msg.className = res.census.matched ? "address-verify-ok" : "address-verify-warn";
+        msg.textContent = res.census.message;
+        feedback.appendChild(msg);
+        for (const s of res.census.suggestions || []) {
+          const sRow = document.createElement("div");
+          sRow.className = "address-suggestion-row";
+          const sTxt = document.createElement("span");
+          sTxt.textContent = `US Census official: ${s.address.street}, ${s.address.city}, ${s.address.state} ${s.address.zip}`;
+          const sBtn = document.createElement("button");
+          sBtn.type = "button";
+          sBtn.className = "btn btn-primary btn-xs";
+          sBtn.textContent = "Use official";
+          sBtn.addEventListener("click", () => applyAddress(s.address));
+          sRow.append(sTxt, sBtn);
+          feedback.appendChild(sRow);
+        }
+      } else {
+        const optInRow = document.createElement("div");
+        optInRow.className = "address-census-optin";
+        const hint = document.createElement("span");
+        hint.textContent = "Optional federal lookup (sends only this address to geocoding.geo.census.gov):";
+        const censusBtn = document.createElement("button");
+        censusBtn.type = "button";
+        censusBtn.className = "btn btn-secondary btn-xs";
+        censusBtn.textContent = "Verify with US Census";
+        censusBtn.addEventListener("click", () => runValidation(true));
+        optInRow.append(hint, censusBtn);
+        feedback.appendChild(optInRow);
+      }
+    } catch (err) {
+      feedback.replaceChildren();
+      feedback.hidden = false;
+      const errP = document.createElement("div");
+      errP.className = "address-verify-error";
+      errP.textContent = err.message;
+      feedback.appendChild(errP);
+    } finally {
+      verifyBtn.disabled = false;
+      verifyBtn.textContent = "Verify";
+    }
+  }
+
+  verifyBtn.addEventListener("click", () => runValidation(false));
+
+  row.append(street, city, state, zip, verifyBtn, removeBtn);
+  wrapper.append(row, feedback);
+  addressesContainer.appendChild(wrapper);
 }
 
 function openPersonEditor(person = null) {
