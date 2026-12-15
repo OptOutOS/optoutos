@@ -556,9 +556,23 @@
                 <input id="dob-input" type="date" />
               </div>
               <div class="field">
-                <label for="notes-input">Local notes (never sent to brokers)</label>
-                <input id="notes-input" placeholder="e.g., Primary profile, maiden name note…" />
+                <label for="auth-role-select">Request authorization capacity</label>
+                <select id="auth-role-select">
+                  <option value="self">Self (primary user)</option>
+                  <option value="minor_child">Minor child (parent / legal guardian)</option>
+                  <option value="authorized_adult">Authorized adult (spouse / family with permission)</option>
+                </select>
               </div>
+            </div>
+            <div id="written-permission-wrap" class="field" hidden>
+              <label class="checkbox-inline" for="written-permission-input">
+                <input id="written-permission-input" type="checkbox" />
+                <span>Signed written permission on file (recommended for CCPA/CPRA authorized-agent requests; never submit for adults without permission)</span>
+              </label>
+            </div>
+            <div class="field">
+              <label for="notes-input">Local notes (never sent to brokers)</label>
+              <input id="notes-input" placeholder="e.g., Primary profile, maiden name note…" />
             </div>
           </div>
 

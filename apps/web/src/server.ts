@@ -1037,6 +1037,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
           referenceId: existing?.ref,
           allowedProfileHosts,
+          authorizationRole: person.authorizationRole,
+          writtenPermissionOnFile: person.writtenPermissionOnFile,
         });
       } else {
         if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
@@ -1071,6 +1073,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           profileUrl,
           jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
           allowedProfileHosts,
+          authorizationRole: person.authorizationRole,
+          writtenPermissionOnFile: person.writtenPermissionOnFile,
         });
       }
     } catch (err) {

@@ -253,6 +253,9 @@ const firstNameInput = el("first-name-input");
 const middleNameInput = el("middle-name-input");
 const lastNameInput = el("last-name-input");
 const dobInput = el("dob-input");
+const authRoleSelect = el("auth-role-select");
+const writtenPermissionWrap = el("written-permission-wrap");
+const writtenPermissionInput = el("written-permission-input");
 const emailsInput = el("emails-input");
 const phonesInput = el("phones-input");
 const addressesContainer = el("addresses-container");
@@ -864,6 +867,14 @@ function addAddressRow(addr = {}) {
   addressesContainer.appendChild(wrapper);
 }
 
+function syncAuthRoleVisibility() {
+  if (!authRoleSelect || !writtenPermissionWrap) return;
+  writtenPermissionWrap.hidden = authRoleSelect.value !== "authorized_adult";
+}
+if (authRoleSelect) {
+  authRoleSelect.addEventListener("change", syncAuthRoleVisibility);
+}
+
 function openPersonEditor(person = null) {
   personFormError.hidden = true;
   addressesContainer.replaceChildren();
@@ -874,6 +885,8 @@ function openPersonEditor(person = null) {
     middleNameInput.value = person.middleName || "";
     lastNameInput.value = person.lastName || "";
     dobInput.value = person.dateOfBirth || "";
+    if (authRoleSelect) authRoleSelect.value = person.authorizationRole || "self";
+    if (writtenPermissionInput) writtenPermissionInput.checked = Boolean(person.writtenPermissionOnFile);
     emailsInput.value = (person.emails || []).join("\n");
     phonesInput.value = (person.phones || []).join("\n");
     notesInput.value = person.notes || "";
@@ -886,8 +899,11 @@ function openPersonEditor(person = null) {
     personEditorHeading.textContent = "Add Household Member";
     personForm.reset();
     personIdInput.value = "";
+    if (authRoleSelect) authRoleSelect.value = "self";
+    if (writtenPermissionInput) writtenPermissionInput.checked = false;
     addAddressRow();
   }
+  syncAuthRoleVisibility();
   personModalBackdrop.hidden = false;
   firstNameInput.focus();
 }
@@ -943,11 +959,17 @@ personForm.addEventListener("submit", async (e) => {
     addresses.push({ street, city, state, zip });
   }
 
+  const selectedRole = authRoleSelect ? authRoleSelect.value : "self";
   const payload = {
     firstName: firstNameInput.value.trim(),
     lastName: lastNameInput.value.trim(),
     middleName: middleNameInput.value.trim() || null,
     dateOfBirth: dobInput.value.trim() || null,
+    authorizationRole: selectedRole,
+    writtenPermissionOnFile:
+      selectedRole === "authorized_adult" && writtenPermissionInput
+        ? Boolean(writtenPermissionInput.checked)
+        : false,
     emails: parseLines(emailsInput.value),
     phones: parseLines(phonesInput.value),
     addresses,
@@ -1797,6 +1819,12 @@ function renderEmailSection(row, person) {
     });
     draftActions.appendChild(markSent);
     section.appendChild(draftActions);
+
+    if (draft.authorizationCapacityNote) {
+      section.appendChild(
+        makeCallout("Authorized Capacity & Verification Note", draft.authorizationCapacityNote, "warn"),
+      );
+    }
 
     if (draft.extraPortalNote) {
       const note = makeCallout("Additional Privacy Portal", draft.extraPortalNote, "info");
