@@ -180,6 +180,7 @@ jobs:
       - name: Trivy container scan (app libraries — fail on fixed HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: "v0.77.0"
           image-ref: "optoutos:ci"
           format: "table"
           vuln-type: "library"
@@ -190,6 +191,7 @@ jobs:
       - name: Trivy container scan (base OS packages — advisory report)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: "v0.77.0"
           image-ref: "optoutos:ci"
           format: "table"
           vuln-type: "os"
