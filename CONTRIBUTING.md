@@ -20,7 +20,7 @@
    git push -u origin HEAD
    gh pr create
    ```
-   All CI jobs (Core, CLI, Web GUI, and Docker Image Build & Smoke Test) must pass before merging.
+   All CI jobs (Security, Core, CLI, Web GUI, and Docker Image Build & Smoke Test) must pass before merging.
 5. **Merge and clean up:**
    This repository uses **Squash and merge** only (`PR_TITLE` + `PR_BODY`), so the PR title must follow Conventional Commits and becomes the single linear commit on `main`. Never force-push `main` (use `--force-with-lease` only on your own unmerged feature branch). Remote branches auto-delete on merge; prune locally:
    ```bash
@@ -77,8 +77,8 @@ Any change to a `packages/core/src/brokers/*.ts` adapter must be backed by
 ## Code style
 
 - TypeScript, strict mode. Rslint (typescript-go native, ESLint-compatible
-  flat config, replaces ESLint + @typescript-eslint — see rslint.shared.ts)
-  + Prettier enforced in CI.
+  flat config, replaces ESLint + @typescript-eslint — see `rslint.shared.ts`)
+  enforced in CI.
 - No `any` without a `// eslint-disable-next-line` comment explaining why
   (Rslint understands ESLint-style disable comments).
 - PII is never logged. Loggers/evidence objects must not contain raw PII

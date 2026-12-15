@@ -1,199 +1,236 @@
-# OptOutOS - Development Guide
+# OptOutOS — Development Guide
 
 Instructions for AI coding assistants (and humans) working on this repo.
 Modeled on the `AGENTS.md` convention from
 [hermes-agent](https://github.com/NousResearch/hermes-agent/blob/main/AGENTS.md),
-scaled down to this project's actual size — one root file, no per-area
-split yet (revisit if this file starts getting skimmed instead of read).
+scaled to this project's size — one root file, no per-area split yet.
 
 ## What OptOutOS Is
 
 A FOSS, local-first, privacy-first engine that removes an individual's
-personal data from data-broker/people-search sites. AGPL-3.0. Self-hosted
-by each user (no central service holding anyone's PII). Monorepo:
-`packages/core` (shared engine — broker registry, removal engine, PII
-handling, encrypted household store, adapters), `apps/cli`, `apps/web`
-(Hono, local-only GUI). See `docs/DESIGN.md` for the full architecture and
-the decision log; see `docs/ROADMAP.md` for current status and priorities.
+personal data from data-broker and people-search sites. AGPL-3.0.
+Self-hosted by each user (no central service holding anyone's PII).
+Monorepo:
 
-Two invariants shape almost every design decision here:
+- `packages/core` — shared engine (broker registry, removal engine,
+  request throttler and rate-limit cooldowns, PII minimization,
+  encrypted household store and settings, address normalization,
+  match-gated email deletion letters and optional TLS SMTP/IMAPS
+  transport, Playwright adapters, and self-hosted FlareSolverr /
+  Turnstile solver helpers).
+- `apps/cli` — local-first CLI client (`schedule-run`, household CRUD,
+  dry-run and opt-out commands; PII masked on stdout unless `--show-pii`).
+- `apps/web` — self-hosted Hono 5 Web GUI (local or LAN via Docker,
+  HTTPS by default via `OPTOUTOS_TLS=auto`, vanilla-JS frontend under
+  `apps/web/public/`).
+
+See `docs/DESIGN.md` for architecture and the decision log, and
+`docs/ROADMAP.md` for current status and priorities.
+
+## Non-Negotiable Invariants
 
 - **The privacy-minimization gate (`runRemoval()` in
   `packages/core/src/brokers/engine.ts`) is sacred.** A removal request
-  must never be sent to a broker unless a local-only, on-device match was
-  confirmed first (score ≥ `MATCH_CONFIDENCE_THRESHOLD`). Search uses the
-  minimal PII fields; only a confirmed match unlocks the fuller PII needed
-  to actually submit. Any change that lets `optOut()` get called without
-  going through this gate is a hard regression, not a style nit.
-- **The repo does not and will not contain PII.** Test fixtures use
-  synthetic identities (Zaphod Beeblebrox, John Smith) or your own
-  data if you explicitly choose to test with it locally — never commit
-  real captured PII, even redacted-looking, to this repo. This applies to
-  chat/session output too when working in an AI agent session.
+  (web form or email deletion letter) must never be sent unless a
+  local-only, on-device match was confirmed first (score ≥
+  `MATCH_CONFIDENCE_THRESHOLD` of `0.6` and `MIN_EVIDENCE_WEIGHT` of
+  `0.85`). Search uses minimal PII (`searchFields`); only a confirmed
+  match unlocks the fields needed to submit. Cooldown short-circuits
+  (`RATE_LIMIT_COOLDOWN`) must fail closed with `transport: "none"` and
+  zero PII sent.
+- **The repo and audit logs never contain real PII or secrets.** Test
+  fixtures use synthetic identities (e.g., Zaphod Beeblebrox, John Smith,
+  `@example.com`). Never commit real captured PII, even partially
+  redacted. `JsonlRunLogger` must never write PII-shaped URLs, emails,
+  or raw candidate fields (including inside `evidence` strings) to
+  `.runs.jsonl`. Decrypted household JSON must never pass through CLI
+  argv (e.g., `bws --value`). Enforced by
+  `packages/core/src/repo-hygiene.test.ts` and Gitleaks in CI.
+- **Layering rule (apps must not depend on apps).** `apps/cli` and
+  `apps/web` depend ONLY on `packages/core`, never on each other. Any
+  logic needed by both surfaces belongs in `packages/core`.
+- **Anti-bot vs. paywall-bypass policy split (`THREAT_MODEL.md`).**
+  Self-hosted, real-browser solvers (FlareSolverr / Turnstile solver)
+  are allowed; paid third-party CAPTCHA APIs (even free tiers) are
+  permanently out of scope. Payment paywalls are a separate category —
+  never bypassed without explicit user opt-in (`allowPaywallBypass`,
+  off by default, configurable via encrypted vault Settings or
+  `OPTOUTOS_ALLOW_PAYWALL_BYPASS`).
 
-## Layering rule (apps must not depend on apps)
+## Git & PR Workflow (GitHub Flow)
 
-`apps/cli` and `apps/web` must depend ONLY on `packages/core`, never on
-each other. When a feature the web GUI needs already exists in the CLI
-(household mutation commands, broker registry), MOVE that logic into
-`packages/core` and have both apps import it from there — don't
-re-implement it in the second app or import across apps directly. This
-happened twice already (`person-commands.ts`, `brokers/registry.ts`) —
-check for the same pattern before adding new cross-app functionality.
+See `CONTRIBUTING.md` for full details:
+
+- **Never commit or push directly to `main`.** A repo hook
+  (`.githooks/pre-push`, configured by `npm install`) guards against
+  accidental pushes to `main`.
+- Branch from synced `main` using `<type>/<short-slug>` (`feat/`,
+  `fix/`, `chore/`, `docs/`, `refactor/`, `ci/`), make atomic
+  Conventional Commits, open a Pull Request, wait for all CI jobs to
+  pass, and squash-merge.
 
 ## Contribution Rubric
 
 ### What we want
 
 - **Fix real bugs, well.** Reproduce against the live broker or a real
-  captured fixture, point to the exact failure, fix the actual class of
-  bug — not just the symptom that was reported. CheckPeople's no-match
-  detector looked fixed after testing against a synthetic empty query;
-  it wasn't sound until tested against a real common name too (see
-  "Verification discipline" below).
-- **Expand broker coverage, including hard brokers.** Per the scope
-  policy (issue #11, closed): no broker is ever dropped from the roadmap
-  for having an unusual shape (account-gating, email-only confirmation,
-  paywalled results, real reCAPTCHA). Deprioritize by implementation
-  effort; never permanently exclude.
+  captured fixture, identify the root cause, and fix the class of bug.
+- **Expand broker coverage, including hard brokers.** Per issue #11, no
+  broker is permanently dropped for having an unusual shape —
+  deprioritize by effort/yield instead.
 - **Real live verification over green mocks.** Anything touching a
-  broker's actual search/opt-out flow, the encrypted store's
-  read/write path, or the web GUI's HTTP surface must be exercised for
-  real — a real HTTP round-trip against the compiled server, a real
-  temp encrypted file, a real (or captured-and-replayed) broker page —
-  not just a mocked unit test. Unit tests alone have missed real bugs
-  here more than once (the Fastify→Hono swap; a wrong passphrase
-  silently "succeeding" against an existing encrypted store).
-- **Behavior contracts over snapshots.** A test should assert a
-  relationship ("this detector returns false for both an empty query
-  AND a real common name"), not freeze a value that's expected to
-  change.
+  broker adapter, encrypted store read/write, email transport, Docker
+  runtime, or Web GUI HTTP surface must be exercised for real (real
+  HTTP round-trip, real encrypted temp file, real browser/DOM check, or
+  real captured fixture), not just mocked unit tests.
+- **Behavior contracts over brittle snapshots.** Test invariants and
+  relationships rather than freezing incidental details.
 - **Keep docs synced in the same PR.** `docs/*.md` is the source of
-  truth; the GitHub wiki is a separate clone that drifts independently
-  and has gone a full day+ stale before. Moving/renaming a broker's
-  status, closing an issue, or shipping a GUI slice means updating
-  `docs/ROADMAP.md` / `docs/BROKER_STATUS.md` and (at session
-  wrap-up, not necessarily every commit) the wiki.
+  truth (`docs/ROADMAP.md`, `docs/DESIGN.md`, `docs/BROKER_STATUS.md`).
+  The GitHub wiki (`optoutos.wiki`, separate git remote) drifts
+  independently and should be synced after merges that change status or
+  coverage.
 
 ### What we don't want
 
-- **Removal submitted without a confirmed match.** No exception, no
-  "just this once for testing" — this is the one rule the whole
-  engine exists to enforce. Testing against your own real household
-  data with dry-run mode is fine and encouraged; testing `optOut()`
-  against a broker without a genuine match is not.
-- **Paid third-party CAPTCHA-solving services**, even on their free
-  tiers (2Captcha, CapSolver, Scrappey, etc.). Self-hosted, real-browser,
-  locally-run solvers only (Turnstile via EzSolver-style; reCAPTCHA v2
-  image/audio puzzle-solving is policy-approved but no compliant
-  automatable option has been found yet — see issue #12). See
-  `THREAT_MODEL.md` for the full anti-bot vs. paywall-bypass policy
-  split.
-- **Bypassing a payment paywall without the explicit opt-in.** A
-  payment paywall is the broker's own product, not an anti-bot filter —
-  treated as a materially different category (`RunRemovalOptions.
-  allowPaywallBypass`, off by default, single global env toggle, never
-  a per-run flag). See DESIGN.md decision #11.
-- **A detector "verified" against only a synthetic empty-match query.**
-  Any HTML-based match/no-match detector must be validated against BOTH
-  a guaranteed-empty query AND a real/common-name query before being
-  called sound — CheckPeople's detector shipped, then was proven unsound,
-  by exactly this gap.
-- **Hand-editing a captured test fixture to "fix" a CodeQL finding**
-  without checking whether the fixture is load-bearing for real parser
-  coverage first. Prefer excluding the fixture directory from the
-  relevant scanner via config over silently trimming content a real test
-  depends on.
+- **Removal submitted without a confirmed local match** — no exceptions.
+- **Paid third-party CAPTCHA-solving services**, even on free tiers.
+- **Bypassing a payment paywall without explicit opt-in.**
+- **A match/no-match detector "verified" against only an empty query** —
+  validate HTML parsers against both a guaranteed-empty query and a
+  common-name query.
+- **Hand-editing captured test fixtures** to silence a scanner finding —
+  exclude the fixture directory via scanner config instead
+  (`.github/codeql-config.yml`, Semgrep `--exclude '**/__fixtures__/**'`).
 
-## Verification discipline (non-negotiable)
+## Verification Discipline (Non-Negotiable)
 
-- A "clean install" claim means a REAL `rm -rf node_modules
-  package-lock.json` + fresh `npm install`, not a reused lockfile — a
-  stale lockfile hid a real TypeScript 7 / `@typescript-eslint`
-  incompatibility for a full round once.
-- After any change: `npm run lint && npm run typecheck && npm run build
-  && npm test` in EACH of `packages/core`, `apps/cli`, `apps/web` — not
-  just the package you touched, since `packages/core` changes ripple
-  into both apps.
-- TDD is expected: write the failing test, confirm RED, then implement,
-  confirm GREEN.
-- New dependencies get checked for recent CVEs/advisories (not just
-  "does `npm install` succeed") before being pinned — both
-  `@fastify/static` and later `hono`/`@hono/node-server` had real
-  recent path-traversal CVEs; pin to a version past the fix, not
-  "latest".
+- **TDD is required** (`CONTRIBUTING.md`): write the failing test (RED),
+  implement the minimal fix (GREEN), and refactor while staying green.
+- **Verify all three workspaces** from repo root after any change:
+  ```bash
+  npm run build && npm run lint && npm run typecheck && npm test
+  ```
+  If touching `apps/web/public/app.js`, also run
+  `node --check apps/web/public/app.js`.
+- **Clean-install claims** mean a real `rm -rf node_modules` + fresh
+  `npm ci` (or `npm install` when updating dependencies), not a reused
+  tree.
+- **Check new dependencies for recent CVEs** before pinning — pin past
+  known fixes rather than blindly taking `"latest"`.
 
-## Broker adapters
+## Broker Adapters & Request Throttling
 
-Read `docs/ADAPTER_GUIDE.md` before writing or modifying a broker
-adapter — it documents the three proven scraping patterns this repo
-actually uses (direct Playwright, FlareSolverr raw-HTML + cheerio,
-Turnstile solver), the anti-bot-vs-paywall distinction, and the
-verification discipline specific to adapters. Read `docs/BROKER_STATUS.md`
-for the current live-verified status of every broker before assuming a
-finding is still true — broker postures drift (Spokeo went from
-`/optout`-only 403 to a domain-wide block between rounds; CheckPeople's
-reachability finding reversed between rounds).
+- Read `docs/ADAPTER_GUIDE.md` before writing or modifying a broker
+  adapter and `docs/BROKER_STATUS.md` for live-verified broker posture.
+- `SearchCapability` uses four states: `"working"`,
+  `"requires_flaresolverr"`, `"requires_turnstile_solver"`, and
+  `"blocked_manual"`.
+- Consecutive requests to the same broker or shared-WAF owner family
+  (`spokeo` + `thatsthem`; `usphonebook` + `advancedbackgroundchecks`)
+  are paced by `BrokerThrottler` (`packages/core/src/brokers/throttler.ts`)
+  with jittered gaps and automatic exponential rate-limit cooldowns.
+  Tests that run multi-broker/multi-person loops should inject a
+  zero-delay `new BrokerThrottler({ minDelayMs: 0, jitterMs: 0 })`
+  rather than waiting on default 10–18 s live pacing.
+
+## Email Deletion & Transport (`packages/core/src/email/`)
+
+- Zero-credential `mailto:` / Copy letters remain the default path.
+- Optional automated TLS SMTP (`465` TLS / `587` mandatory `STARTTLS`)
+  and read-only IMAPS (`993`, `EXAMINE` + `BODY.PEEK`) use zero runtime
+  dependencies (`node:net`/`node:tls`), store App Passwords encrypted
+  in the household vault only (masked in API/UI responses), and enforce
+  rolling 24-hour send caps and reply deduplication.
 
 ## Web GUI (`apps/web`)
 
-Local-only (binds `127.0.0.1` only, never `0.0.0.0` — no remote-access
-mode). Hono (not Fastify — see DESIGN.md decision #12 for the framework
-comparison). Unlock is BWS-backed as the primary path, in-memory
-passphrase prompt as the fallback; see `packages/core/src/web/unlock.ts`.
-Any route that reads/writes the household store must go through the
-same locked/unlocked gate as the existing routes
-(`resolveHouseholdStore()` in `apps/web/src/server.ts`) — there is no
-"trusted" caller that skips it.
+- Built with Hono 5 + `@hono/node-server` (`apps/web/public/` is a
+  no-build vanilla-JS frontend).
+- Binds `127.0.0.1:4173` by default; supports Docker/LAN deployment
+  (`docs/DOCKER.md`) with default self-signed HTTPS (`OPTOUTOS_TLS=auto`),
+  `HttpOnly; SameSite=Strict; Secure` session cookies, strict CSP and
+  Origin checks, configurable inactivity auto-lock (which cancels active
+  runs), and exponential unlock brute-force backoff.
+- Unlock supports Bitwarden Secrets Manager (`BWS_ACCESS_TOKEN`, gated
+  on `OPTOUTOS_WEB_UNLOCK_SECRET` when bound to a non-loopback host) and
+  direct passphrase fallback (`packages/core/src/web/unlock.ts`).
+- Every route touching household data, encrypted settings, or network
+  status probes (`?probe=1`) must enforce the unlocked session gate
+  (`resolveHouseholdStore()` / `isSessionUnlocked()` in
+  `apps/web/src/server.ts`). Never return PII from cooldown/status
+  endpoints.
 
-## CI
+## CI & Security
 
-`.github/workflows/ci.yml` runs one job per package (`core`, `cli`,
-`web`) — all three are required status checks on `main`'s branch
-protection. If you add a new `apps/*` or `packages/*` package, add its CI
-job AND its required-status-check context in the same PR — `apps/web`
-went unmonitored by CI for its first four merges to `main` because this
-step was missed when the package was created.
-
-## Kanban board (`optoutos`)
-
-`kanban.dispatch_in_gateway` is deliberately kept `false` for cost
-control — a standing decision, not an oversight. Verify it is still
-`false` before assuming dispatch is idle; it has silently reverted to
-`true` before. Workers must use `request-review`, never
-`kanban_complete` directly — a human does the merge, full clean-install
-verification, and push.
+- `.github/workflows/ci.yml` runs five jobs on every push and PR:
+  1. `Security (Audit, Gitleaks, Semgrep)` — `npm audit --omit=dev --audit-level=high`,
+     Gitleaks v8.30.1 (`.gitleaks.toml`), and Semgrep OSS SAST.
+  2. `Lint, Typecheck, Test` (`packages/core`)
+  3. `CLI Lint, Typecheck, Test` (`apps/cli`)
+  4. `Web GUI Lint, Typecheck, Test` (`apps/web`)
+  5. `Docker Image Build & Smoke Test` — multi-stage CIS-hardened image
+     build, Trivy v0.77.0 container scans (blocking on fixed
+     HIGH/CRITICAL app-library CVEs), non-root/Playwright check, and
+     default-HTTPS + DISA STIG header smoke test.
+- All GitHub Actions `uses:` references must be pinned to full 40-char
+  commit SHAs (enforced by `packages/core/src/repo-hygiene.test.ts`).
+- `.github/workflows/codeql.yml` uses `.github/codeql-config.yml`
+  (excluding captured HTML fixtures) and is gated on
+  `github.event.repository.private == false` while the repo is private
+  on GitHub Free.
+- If you add a new `apps/*` or `packages/*` workspace, add its CI job
+  in the same PR.
 
 ## Project Structure
 
 ```
 optoutos/
-├── packages/core/     — shared engine: brokers/, people/, pii.ts, scheduling/,
-│                        logging/, web/ (unlock), flaresolverr.ts
-│   └── src/brokers/__fixtures__/  — captured real-site HTML, cheerio parser tests
-│                                     only (excluded from CodeQL — .github/codeql-config.yml)
-├── apps/cli/          — local-first CLI client
-├── apps/web/           — local-only web GUI (Hono; public/ = vanilla-JS frontend)
-├── docs/               — source of truth: DESIGN.md, ROADMAP.md, BROKER_STATUS.md,
-│                          ADAPTER_GUIDE.md, SCHEDULING.md, REQUIREMENTS.md
-├── THREAT_MODEL.md     — anti-bot policy, paywall-bypass policy, hard lines
+├── packages/core/       — shared engine:
+│   └── src/
+│       ├── address/         — USPS Pub 28 + opt-in Census address helpers
+│       ├── brokers/         — registry, engine, throttler, detection, 12 adapters
+│       │   └── __fixtures__/ — captured real-site HTML for cheerio parser tests
+│       ├── email/           — privacy-law letters, reply triage, TLS SMTP/IMAPS
+│       ├── evidence/        — non-PII evidence types
+│       ├── logging/         — PII-stripped JSONL audit logger
+│       ├── people/          — encrypted household store, settings, matching, CRUD
+│       ├── pii-sources/     — PII source abstractions
+│       ├── scheduling/      — recurring schedule-run engine
+│       ├── web/             — BWS + passphrase unlock helpers
+│       ├── flaresolverr.ts  — FlareSolverr client
+│       └── turnstile-*.ts   — Turnstile solver client + page callback helper
+├── apps/cli/            — local-first CLI client
+├── apps/web/            — Hono 5 Web GUI (public/ = vanilla-JS frontend)
+├── docs/                — authoritative documentation:
+│                          DESIGN.md, ROADMAP.md, BROKER_STATUS.md,
+│                          ADAPTER_GUIDE.md, DOCKER.md, FLARESOLVERR.md,
+│                          PEOPLE_STORE.md, REQUIREMENTS.md, SCHEDULING.md,
+│                          SECURITY_BENCHMARKS.md, SPIKE_FINDINGS.md
+├── Dockerfile           — multi-stage CIS-hardened Playwright container
+├── compose.yml          — hardened Compose stack (+ optional solver/CLI profiles)
+├── THREAT_MODEL.md      — anti-bot policy, paywall-bypass policy, hard lines
+├── SECURITY.md          — security reporting and data-handling guarantees
+├── CONTRIBUTING.md      — GitHub Flow, TDD workflow, adapter rules
+├── rslint.shared.ts     — shared Rslint rules imported per package
+├── .githooks/           — pre-push guard blocking direct pushes to main
+├── .gitleaks.toml       — scoped secret-scanner allowlist
 └── .github/
-    ├── workflows/ci.yml        — lint/typecheck/build/test per package
-    ├── workflows/codeql.yml    — advanced CodeQL setup (not GitHub's config-less default)
-    └── codeql-config.yml       — paths-ignore for captured fixtures
+    ├── workflows/ci.yml      — Security, Core, CLI, Web, and Docker CI jobs
+    ├── workflows/codeql.yml  — CodeQL (active when repo is public)
+    ├── codeql-config.yml     — paths-ignore for captured fixtures
+    └── dependabot.yml        — npm, Docker, and Actions updates (7-day cooldown)
 ```
 
 The GitHub wiki (`optoutos.wiki`, separate git remote) is a human-facing
-summary of `docs/` — check it for staleness at session wrap-up, it drifts
-independently and is not auto-synced.
+summary of `docs/` — check it for staleness after merges.
 
 ## Linting
 
 Rslint (`@rslint/core`), not ESLint/`@typescript-eslint` — TypeScript
-7.0's Go-based compiler broke `@typescript-eslint` compatibility outright.
-Each package has its own `rslint.config.ts` co-located with its own
-`tsconfig.json` and importing shared rules from root `rslint.shared.ts` —
-a root-level config referencing files across package directories
-silently drops type-aware rules with no warning (verified: 66/69 vs
-69/69 rules with an injected violation). Don't consolidate configs across
-packages.
+7.0's Go-based compiler broke `@typescript-eslint` compatibility. Each
+package has its own `rslint.config.ts` co-located with its own
+`tsconfig.json` and importing shared rules from root `rslint.shared.ts`.
+A single root config referencing files across workspaces silently drops
+type-aware rules with no warning (66/69 vs. 69/69 rules). Never
+consolidate configs across packages.
