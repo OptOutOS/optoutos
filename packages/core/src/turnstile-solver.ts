@@ -26,10 +26,19 @@ export interface TurnstileSolveResult {
   elapsedSeconds: number;
 }
 
+function safeHostForError(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return "[invalid-url]";
+  }
+}
+
 export class TurnstileSolverClient {
   constructor(private readonly baseUrl: string) {}
 
   async solve(sitekey: string, siteurl: string, timeoutSeconds = 45): Promise<TurnstileSolveResult> {
+    const targetHost = safeHostForError(siteurl);
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}/solve`, {
@@ -39,7 +48,7 @@ export class TurnstileSolverClient {
       });
     } catch (err) {
       throw new TurnstileSolverError(
-        `Could not reach Turnstile solver service at ${this.baseUrl}: ${err instanceof Error ? err.message : String(err)}`,
+        `Could not reach Turnstile solver service at ${this.baseUrl} for ${targetHost}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -47,7 +56,7 @@ export class TurnstileSolverClient {
 
     if (!res.ok || !data.token) {
       throw new TurnstileSolverError(
-        `Turnstile solver service failed to solve ${siteurl}: ${data.error ?? "unknown error"}`,
+        `Turnstile solver service failed to solve ${targetHost}: ${data.error ?? "unknown error"}`,
       );
     }
 

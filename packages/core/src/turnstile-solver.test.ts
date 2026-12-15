@@ -70,6 +70,37 @@ describe("TurnstileSolverClient", () => {
     await expect(client.solve("0xkey", "https://example.com/")).rejects.toThrow(TurnstileSolverError);
   });
 
+  it("redacts PII URL paths from TurnstileSolverError messages on both HTTP and network failures", async () => {
+    const piiUrl = "https://thatsthem.com/name/Jane-Secret/Seattle-WA";
+    fetchSpy.mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({ error: "timeout" }),
+    } as Response);
+
+    const client = new TurnstileSolverClient("http://localhost:8191");
+    let httpErr = "";
+    try {
+      await client.solve("0xkey", piiUrl);
+    } catch (err) {
+      httpErr = err instanceof Error ? err.message : String(err);
+    }
+    expect(httpErr).toContain("thatsthem.com");
+    expect(httpErr).not.toContain("Jane");
+    expect(httpErr).not.toContain("Secret");
+    expect(httpErr).not.toContain("Seattle");
+
+    fetchSpy.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+    let netErr = "";
+    try {
+      await client.solve("0xkey", piiUrl);
+    } catch (err) {
+      netErr = err instanceof Error ? err.message : String(err);
+    }
+    expect(netErr).toContain("thatsthem.com");
+    expect(netErr).not.toContain("Jane");
+    expect(netErr).not.toContain("Secret");
+  });
+
   it("respects a custom timeout parameter", async () => {
     fetchSpy.mockResolvedValue({
       ok: true,

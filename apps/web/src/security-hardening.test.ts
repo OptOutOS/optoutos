@@ -173,4 +173,134 @@ describe("Web security hardening (DISA ASD STIG V6R5 + CIS controls)", () => {
     const afterExpiry = await app.request("/api/people", { headers: { Cookie: cookie } });
     expect(afterExpiry.status).toBe(423);
   });
+
+  it("refuses unauthenticated BWS unlock on non-loopback LAN origins unless OPTOUTOS_WEB_UNLOCK_SECRET is verified", async () => {
+    process.env.BWS_ACCESS_TOKEN = "token-value";
+    process.env.OPTOUTOS_BWS_SECRET_ID = "secret-123";
+    const origSecret = process.env.OPTOUTOS_WEB_UNLOCK_SECRET;
+    const origAllow = process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN;
+    delete process.env.OPTOUTOS_WEB_UNLOCK_SECRET;
+    delete process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN;
+
+    try {
+      const mockBws = () => ({
+        name: "mock-bws",
+        load: async () => ({ people: [], relationships: [] }),
+        save: async () => {},
+      });
+
+      const unguardedLan = buildServer({
+        allowedOrigin: "https://203.0.113.10:4173",
+        createBwsStore: mockBws,
+      });
+      const blocked = await unguardedLan.request("/api/unlock", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://203.0.113.10:4173",
+        },
+        body: JSON.stringify({}),
+      });
+      expect(blocked.status).toBe(403);
+
+      process.env.OPTOUTOS_WEB_UNLOCK_SECRET = "lan-secret-phrase-42";
+      const guardedLan = buildServer({
+        allowedOrigin: "https://203.0.113.10:4173",
+        createBwsStore: mockBws,
+      });
+      const wrongSecret = await guardedLan.request("/api/unlock", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://203.0.113.10:4173",
+        },
+        body: JSON.stringify({ unlockSecret: "wrong" }),
+      });
+      expect(wrongSecret.status).toBe(401);
+
+      const okSecret = await guardedLan.request("/api/unlock", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://203.0.113.10:4173",
+        },
+        body: JSON.stringify({ unlockSecret: "lan-secret-phrase-42" }),
+      });
+      expect(okSecret.status).toBe(200);
+    } finally {
+      if (origSecret === undefined) delete process.env.OPTOUTOS_WEB_UNLOCK_SECRET;
+      else process.env.OPTOUTOS_WEB_UNLOCK_SECRET = origSecret;
+      if (origAllow === undefined) delete process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN;
+      else process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN = origAllow;
+    }
+  });
+
+  it("rate-limits repeated failed passphrase unlocks with HTTP 429 and Retry-After", async () => {
+    let clock = 1_700_000_000_000;
+    const app = buildServer({ now: () => clock });
+
+    // Create vault first
+    const initRes = await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase: "real-password", confirmPassphrase: "real-password" }),
+    });
+    const initCookie = extractSessionCookie(initRes);
+    await app.request("/api/people", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: initCookie },
+      body: JSON.stringify({ firstName: "Jane", lastName: "Doe" }),
+    });
+    await app.request("/api/lock", { method: "POST", headers: { Cookie: initCookie } });
+
+    // 3 failed attempts -> 401
+    for (let i = 0; i < 3; i++) {
+      const bad = await app.request("/api/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passphrase: "wrong-password" }),
+      });
+      expect(bad.status).toBe(401);
+    }
+
+    // 4th attempt immediately -> 429 Too Many Requests with Retry-After
+    const throttled = await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase: "real-password" }),
+    });
+    expect(throttled.status).toBe(429);
+    expect(Number(throttled.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+
+    // Advance clock past backoff -> correct passphrase succeeds
+    clock += 5_000;
+    const recovered = await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase: "real-password" }),
+    });
+    expect(recovered.status).toBe(200);
+  });
+
+  it("requires session authentication for GET /api/system/status?probe=1 and while unlocked", async () => {
+    const app = buildServer();
+
+    // While locked, ?probe=1 is rejected so unauthenticated LAN callers can't trigger outbound probes
+    const lockedProbe = await app.request("/api/system/status?probe=1");
+    expect(lockedProbe.status).toBe(423);
+
+    const unlockRes = await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase: "strong-pass", confirmPassphrase: "strong-pass" }),
+    });
+    const cookie = extractSessionCookie(unlockRes);
+
+    // While unlocked, missing cookie gets 401 on /api/system/status and ?probe=1
+    expect((await app.request("/api/system/status")).status).toBe(401);
+    expect((await app.request("/api/system/status?probe=1")).status).toBe(401);
+
+    // Valid cookie works
+    expect((await app.request("/api/system/status?probe=1", { headers: { Cookie: cookie } })).status).toBe(200);
+  });
 });

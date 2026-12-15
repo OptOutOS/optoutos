@@ -82,40 +82,45 @@ npm run web
 
 Then open **https://127.0.0.1:4173** in your browser (binds to `127.0.0.1` over HTTPS with an auto-generated, persisted self-signed cert in `~/.optoutos/tls` by default; pass `--tls=off` only behind a local TLS reverse proxy).
 - **Local encrypted file (default):** uses `~/.optoutos/household.enc.json` (override with `--store <path>` or `OPTOUTOS_WEB_STORE_PATH`). First launch prompts to create and confirm a passphrase.
-- **Bitwarden Secrets Manager:** set `BWS_ACCESS_TOKEN` and `OPTOUTOS_BWS_SECRET_ID` before launching, then click **Unlock with Bitwarden**.
-- **Optional local solvers:** set `FLARESOLVERR_URL` (e.g., `http://127.0.0.1:8191`) to unlock Cloudflare-challenged search on Advanced Background Checks (Spokeo, Intelius, and US Phone Book search directly via headless Chromium without FlareSolverr), and `TURNSTILE_SOLVER_URL` for local Turnstile solving.
+- **Bitwarden Secrets Manager:** set `BWS_ACCESS_TOKEN` and `OPTOUTOS_BWS_SECRET_ID` before launching, then click **Unlock Vault** (on non-loopback LAN/NAS origins, also set `OPTOUTOS_WEB_UNLOCK_SECRET`, or set `OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN=1` only behind an authenticating reverse proxy).
+- **Optional local solvers:** set `FLARESOLVERR_URL` (e.g., `http://127.0.0.1:8191`) to unlock Cloudflare-challenged search on Advanced Background Checks (BeenVerified 38-state directory, Spokeo, Intelius, That'sThem, and US Phone Book search directly via headless Chromium without FlareSolverr), and `TURNSTILE_SOLVER_URL` for local Turnstile solving.
 - **Run safety:** the Web UI defaults to **Search only (Dry run)** on every screen load and resets after every run; live removal requires switching to Execute (or approving a specific verified record in the Review modal) and checking the explicit confirmation box.
 
 ## Status
 
-🚧 Working spike / pre-alpha with a hardened core — not yet an MVP. 3/11
-registered brokers support live direct search (Spokeo, Intelius, and US
-Phone Book), 1 requires local FlareSolverr (Advanced Background Checks),
-and 7 are manual-only (honestly reporting `requires_manual_verification`
-with 0 PII sent; Radaris.com is no longer operating as a live people-search
-broker following its 2026-08-27 NJ court-ordered transfer). A functional
-local Web UI (BWS and passphrase unlock, encrypted **Settings** modal for
-solvers, paywall bypass, and idle auto-lock, CSP-safe tooltips, full
+🚧 Working spike / pre-alpha with a hardened core — not yet an MVP. **5/12
+registered brokers** support live direct headless-Chromium search
+(BeenVerified 38-state `/people/` directory, Intelius, Spokeo, That'sThem
+with local Turnstile-solver support, and US Phone Book), **1** requires
+local FlareSolverr (Advanced Background Checks), **4** are verified
+manual-only (CheckPeople, InfoTracer, PublicDataUSA, and Whitepages —
+honestly reporting `requires_manual_verification` with 0 PII sent), and
+**2** are offline/transferred (ClustrMaps DNS-sinkholed to `127.0.0.1`;
+Radaris.com transferred under its 2026-08-27 NJ court order). A functional
+local Web UI (BWS and passphrase unlock with exponential brute-force
+backoff and fail-closed LAN BWS unlock guard, encrypted **Settings** modal
+for solvers, paywall bypass, and idle auto-lock, CSP-safe tooltips, full
 household and relationship CRUD with offline USPS Pub 28 address
 standardization + opt-in US Census Geocoder verification, per-person
 authorized-agent capacity roles, per-person broker dashboard, issue #15 run
-control with mandatory search-only default, live progress, Review & Request
-Transparency modal showing minimum-evidence-gated match signals, tie
-warnings, persistent encrypted **"Not me"** dismissals + cross-broker
-doppelgänger scoring, exact sent/withheld fields, targeted per-record
-takedown, **issue #9 match-gated Email Deletion Letter & Follow-Up workflow**
-across 9 brokers with verified compliance emails, 25 privacy-law
-jurisdictions + California DROP, local Paste Broker Reply triage, and
-encrypted request lifecycle tracking, plus a non-PII audit log viewer) is
-built and packaged as a CIS-hardened multi-stage Docker / Rancher Desktop
-container (`Dockerfile`, `compose.yml`, `docs/DOCKER.md`,
-`docs/SECURITY_BENCHMARKS.md`), backed by **467 passing tests** (including a
-CI repo-hygiene PII/secret leak-check guardrail and a live CI CIS-hardened
-container build, default-HTTPS, and DISA STIG header smoke test). Zero real
-removal submissions have completed end to end yet. See
-[docs/ROADMAP.md](docs/ROADMAP.md) for the honest current state and
-priorities, and the [wiki's Project Status & MVP page](https://github.com/OptOutOS/optoutos/wiki/Project-Status-and-MVP)
-for a human-readable summary.
+control with mandatory search-only default, live progress, lock-triggered
+run cancellation, Review & Request Transparency modal showing
+minimum-evidence-gated match signals, tie warnings, persistent encrypted
+**"Not me"** dismissals + cross-broker doppelgänger scoring, exact
+sent/withheld fields, targeted per-record takedown, **issue #9
+match-gated Email Deletion Letter & Follow-Up workflow** across 9 brokers
+with verified compliance emails, 25 privacy-law jurisdictions + California
+DROP, local Paste Broker Reply triage, and encrypted request lifecycle
+tracking, plus a non-PII audit log viewer) is built and packaged as a
+CIS-hardened multi-stage Docker / Rancher Desktop container (`Dockerfile`,
+`compose.yml`, `docs/DOCKER.md`, `docs/SECURITY_BENCHMARKS.md`), backed by
+**516 passing tests** (including a CI repo-hygiene PII/secret leak-check
+guardrail and a live CI CIS-hardened container build, default-HTTPS, and
+DISA STIG header smoke test). Zero real removal submissions have completed
+end to end yet. See [docs/ROADMAP.md](docs/ROADMAP.md) for the honest
+current state and priorities, and the [wiki's Project Status & MVP
+page](https://github.com/OptOutOS/optoutos/wiki/Project-Status-and-MVP) for
+a human-readable summary.
 
 ## Contributing
 

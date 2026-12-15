@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { access } from "node:fs/promises";
 import type { TlsMaterial } from "./tls.js";
-import { chromium, type Page } from "playwright";
+import type { Page } from "playwright";
 import {
+  launchStealthBrowserPage,
   resolveUnlockSource,
   InMemoryPassphraseSession,
   LocalEncryptedFileStore,
@@ -185,24 +186,11 @@ function formatZodError(err: { issues: Array<{ path?: unknown[]; message?: strin
 }
 
 async function defaultWithBrowserPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
-  const browser = await chromium.launch({
-    headless: true,
-    args: ["--disable-blink-features=AutomationControlled"],
-  });
+  const session = await launchStealthBrowserPage();
   try {
-    const context = await browser.newContext({
-      userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      viewport: { width: 1366, height: 900 },
-      locale: "en-US",
-    });
-    await context.addInitScript(() => {
-      Object.defineProperty(navigator, "webdriver", { get: () => undefined });
-    });
-    const page = await context.newPage();
-    return await fn(page);
+    return await fn(session.page);
   } finally {
-    await browser.close();
+    await session.close();
   }
 }
 
@@ -256,7 +244,34 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   let lastActivityAt: number | null = null;
   const runJobs = new Map<string, RunJobRecord>();
   const emailStatusQueues = new Map<string, Promise<unknown>>();
+  let storeWriteQueue: Promise<unknown> = Promise.resolve();
   let activeRunId: string | null = null;
+  let activeRunController: AbortController | null = null;
+  let unlockFailedAttempts = 0;
+  let unlockLockedUntil = 0;
+  let unlockInFlight = false;
+
+  function withStoreWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    const next = storeWriteQueue.then(fn, fn);
+    storeWriteQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  function isLoopbackOriginUrl(origin: string): boolean {
+    try {
+      const parsed = new URL(origin);
+      return (
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "[::1]"
+      );
+    } catch {
+      return false;
+    }
+  }
 
   const now = options.now ?? (() => Date.now());
   const defaultIdleMinutes = parseSessionIdleMinutes(process.env.OPTOUTOS_SESSION_IDLE_MINUTES);
@@ -304,6 +319,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   function lockSession(reason: "manual" | "idle_timeout"): void {
     const wasUnlocked = isSessionUnlocked();
     const expiredMinutes = idleTimeoutMinutes || DEFAULT_SESSION_IDLE_MINUTES;
+    activeRunController?.abort();
+    activeRunController = null;
+    activeRunId = null;
     passphraseSession.lock();
     bwsUnlocked = false;
     sessionToken = null;
@@ -413,8 +431,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const path = c.req.path;
     const isPublicEndpoint =
       path === "/api/unlock" ||
-      path === "/api/unlock/status" ||
-      path === "/api/system/status";
+      path === "/api/unlock/status";
     if (!isPublicEndpoint && isSessionUnlocked()) {
       const provided = parseCookieValue(c.req.header("cookie"), SESSION_COOKIE_NAME);
       if (!tokensEqual(provided, sessionToken)) {
@@ -462,6 +479,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   app.get("/api/system/status", async (c) => {
     const effective = resolveEffectiveSettings(savedSettings, process.env, defaultIdleMinutes);
     const shouldProbe = c.req.query("probe") === "1";
+    if (shouldProbe && !isSessionUnlocked()) {
+      return c.json(
+        { error: "Household store is locked. Unlock OptOutOS before probing solver endpoints." },
+        423,
+      );
+    }
     const flaresolverrReachable =
       shouldProbe && effective.flaresolverrUrl
         ? await probeFlareSolverr(effective.flaresolverrUrl)
@@ -609,12 +632,15 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         ? new Date(lastActivityAt + sessionIdleTimeoutMs).toISOString()
         : null;
     if (source.kind === "bws") {
+      const isNonLoopbackLan = Boolean(allowedOrigin && !isLoopbackOriginUrl(allowedOrigin));
+      const allowUnauthBwsLan = process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN === "1";
       return c.json({
         source: source.kind,
         locked,
         storeConfigured: true,
         storeExists: true,
         storeLabel: `Bitwarden Secrets Manager (${source.secretId.slice(0, 8)}...)`,
+        bwsLanUnlockSecretRequired: isNonLoopbackLan && !allowUnauthBwsLan,
         idleTimeoutMinutes,
         expiresAt,
       });
@@ -632,11 +658,33 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   });
 
   app.post("/api/unlock", async (c) => {
+    const currentMs = now();
+    if (unlockLockedUntil > currentMs) {
+      const retryAfterSec = Math.max(1, Math.ceil((unlockLockedUntil - currentMs) / 1000));
+      c.header("Retry-After", String(retryAfterSec));
+      return c.json(
+        { error: `Too many failed unlock attempts. Retry in ${retryAfterSec}s.` },
+        429,
+      );
+    }
+    if (unlockInFlight) {
+      c.header("Retry-After", "1");
+      return c.json({ error: "Another unlock attempt is already in progress. Retry shortly." }, 429);
+    }
+
+    const recordUnlockFailure = () => {
+      unlockFailedAttempts += 1;
+      if (unlockFailedAttempts >= 3) {
+        const backoffMs = Math.min(30_000, 1_000 * 2 ** (unlockFailedAttempts - 3));
+        unlockLockedUntil = now() + backoffMs;
+      }
+    };
+
     const source = resolveUnlockSource();
     const isSecureCookie = Boolean(options.tlsEnabled) || c.req.url.startsWith("https://");
     const body = await c
-      .req.json<{ passphrase?: string; confirmPassphrase?: string }>()
-      .catch(() => ({}) as { passphrase?: string; confirmPassphrase?: string });
+      .req.json<{ passphrase?: string; confirmPassphrase?: string; unlockSecret?: string }>()
+      .catch(() => ({}) as { passphrase?: string; confirmPassphrase?: string; unlockSecret?: string });
 
     if (source.kind === "bws") {
       // BWS mode never accepts a raw passphrase over HTTP; reject explicitly
@@ -648,8 +696,30 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         );
       }
 
+      // Non-loopback LAN/NAS deployments MUST NOT allow unauthenticated 1-click BWS unlock
+      // unless explicitly fronted by an authenticating reverse proxy (OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN=1).
+      const isNonLoopbackLan = Boolean(allowedOrigin && !isLoopbackOriginUrl(allowedOrigin));
+      const allowUnauthBwsLan = process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN === "1";
+      const requiredLanSecret = process.env.OPTOUTOS_WEB_UNLOCK_SECRET?.trim();
+      if (isNonLoopbackLan && !allowUnauthBwsLan) {
+        if (!requiredLanSecret) {
+          return c.json(
+            {
+              error:
+                "Refusing unauthenticated Bitwarden unlock on a LAN origin. Set OPTOUTOS_WEB_UNLOCK_SECRET (or OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN=1 behind an authenticating reverse proxy).",
+            },
+            403,
+          );
+        }
+        if (!tokensEqual(body?.unlockSecret, requiredLanSecret)) {
+          recordUnlockFailure();
+          return c.json({ error: "Invalid unlock secret." }, 401);
+        }
+      }
+
       // Verify BWS access works before marking the session unlocked.
       let loadedSettings: HouseholdSettings | undefined;
+      unlockInFlight = true;
       try {
         const hh = await createBwsStore(source.secretId).load();
         loadedSettings = hh.settings;
@@ -662,8 +732,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           },
           502,
         );
+      } finally {
+        unlockInFlight = false;
       }
 
+      unlockFailedAttempts = 0;
+      unlockLockedUntil = 0;
       bwsUnlocked = true;
       sessionToken = randomBytes(32).toString("base64url");
       lastActivityAt = now();
@@ -689,14 +763,20 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     } else {
       // RETURNING UNLOCK: verify AES-GCM decryption BEFORE unlocking.
       const storePath = process.env.OPTOUTOS_WEB_STORE_PATH!;
+      unlockInFlight = true;
       try {
         const hh = await new LocalEncryptedFileStore(storePath, passphrase).load();
         loadedSettings = hh.settings;
       } catch {
+        recordUnlockFailure();
         return c.json({ error: "Incorrect passphrase." }, 401);
+      } finally {
+        unlockInFlight = false;
       }
     }
 
+    unlockFailedAttempts = 0;
+    unlockLockedUntil = 0;
     passphraseSession.unlock(passphrase);
     sessionToken = randomBytes(32).toString("base64url");
     lastActivityAt = now();
@@ -1519,6 +1599,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     // Launch asynchronously so long browser searches return immediately with
     // 202 and the WebUI can poll GET /api/runs/:jobId for live progress.
+    const runController = new AbortController();
+    activeRunController = runController;
     void (async () => {
       try {
         await withBrowserPage(async (page) => {
@@ -1532,6 +1614,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             allowPaywallBypass,
             candidateId,
             logger,
+            signal: runController.signal,
+            serializeSave: withStoreWriteLock,
             onProgress: (ev) => {
               if (ev.phase === "starting") {
                 job.currentBroker = { brokerId: ev.brokerId, brokerName: ev.brokerName };
@@ -1545,13 +1629,19 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             },
           });
         });
-        job.status = "completed";
+        job.status = runController.signal.aborted ? "failed" : "completed";
+        if (runController.signal.aborted) {
+          job.error = "Run cancelled because the session was locked.";
+        }
       } catch (err) {
         job.status = "failed";
         job.error = err instanceof Error ? err.message : String(err);
       } finally {
         job.currentBroker = null;
         job.completedAt = new Date().toISOString();
+        if (activeRunController === runController) {
+          activeRunController = null;
+        }
         if (activeRunId === jobId) {
           activeRunId = null;
         }

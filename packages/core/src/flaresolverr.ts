@@ -169,7 +169,7 @@ export class FlareSolverrClient {
 
     if (this.isLikelyStillChallenged(solution.response)) {
       throw new FlareSolverrError(
-        `FlareSolverr reported success for ${url} but the response body still ` +
+        `FlareSolverr reported success for ${targetHost} but the response body still ` +
           `looks like an unresolved interactive challenge (e.g. Turnstile) — ` +
           `FlareSolverr cannot solve interactive CAPTCHAs, only passive JS checks.`,
       );

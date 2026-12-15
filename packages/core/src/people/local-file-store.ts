@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { HouseholdSchema, type Household } from "./types.js";
@@ -36,7 +36,9 @@ interface OnDiskFormat {
  * is a weaker passphrase). See docs/PEOPLE_STORE.md for backup guidance.
  *
  * The file on disk is AES-256-GCM ciphertext plus a public salt/IV/auth tag
- * — never plaintext PII, verified in local-file-store.test.ts.
+ * — never plaintext PII, verified in local-file-store.test.ts. Saves are
+ * written atomically via a sibling temp file (mode 0o600 + fsync + rename)
+ * so mid-write crashes never corrupt the vault.
  */
 export class LocalEncryptedFileStore implements PeopleStore {
   readonly name = "local-encrypted-file";
@@ -84,6 +86,21 @@ export class LocalEncryptedFileStore implements PeopleStore {
     };
 
     await mkdir(dirname(this.filePath), { recursive: true });
-    await writeFile(this.filePath, JSON.stringify(onDisk, null, 2), "utf-8");
+    const tmpPath = `${this.filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    const payload = JSON.stringify(onDisk, null, 2);
+
+    try {
+      const handle = await open(tmpPath, "wx", 0o600);
+      try {
+        await handle.writeFile(payload, "utf-8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(tmpPath, this.filePath);
+    } catch (err) {
+      await unlink(tmpPath).catch(() => {});
+      throw err;
+    }
   }
 }

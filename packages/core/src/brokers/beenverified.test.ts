@@ -17,7 +17,7 @@ function loadFixture(): string {
 }
 
 describe("parseBeenVerifiedResults", () => {
-  it("parses all 30 real Person records from captured BeenVerified /people/ HTML", () => {
+  it("parses all 30 synthetic Person records from sanitized BeenVerified /people/ HTML", () => {
     const candidates = parseBeenVerifiedResults(loadFixture());
     expect(candidates).toHaveLength(30);
   });
@@ -27,22 +27,22 @@ describe("parseBeenVerifiedResults", () => {
     const first = candidates[0];
 
     expect(first).toBeDefined();
-    expect(first?.observedName).toBe("John W Smith");
-    expect(first?.candidateId).toBe("john-w-smith-257843159");
-    expect(first?.profileUrl).toBe("https://www.beenverified.com/people/john-w-smith-257843159/");
+    expect(first?.observedName).toBe("John A Smith");
+    expect(first?.candidateId).toBe("john-a-smith-900000001");
+    expect(first?.profileUrl).toBe("https://www.beenverified.com/people/john-a-smith-900000001/");
     expect(first?.observedCity).toBe("Fairbanks");
     expect(first?.observedState).toBe("AK");
-    expect(first?.observedZip).toBe("99706");
-    expect(first?.observedAgeRange).toBe("85");
-    expect(first?.observedPhone).toBe("907-458-8555");
-    expect(first?.observedRelatives).toEqual(["Shauna E Smith", "Patricia M Smith"]);
+    expect(first?.observedZip).toBe("99701");
+    expect(first?.observedAgeRange).toBe("35");
+    expect(first?.observedPhone).toBe("907-555-0101");
+    expect(first?.observedRelatives).toEqual(["Alex A Smith", "Jordan A Smith"]);
 
     const second = candidates[1];
-    expect(second?.observedName).toBe("John Richard Smith");
-    expect(second?.observedAgeRange).toBe("67");
+    expect(second?.observedName).toBe("John Synthetic Smith");
+    expect(second?.observedAgeRange).toBe("42");
     expect(second?.observedCity).toBe("Wasilla");
     expect(second?.observedState).toBe("AK");
-    expect(second?.extra?.priorLocations).toContain("Dearborn, MI");
+    expect(second?.extra?.priorLocations).toContain("Exampleville, MI");
   });
 
   it("returns an empty array for HTML with no Person JSON-LD or search-result cards", () => {
@@ -131,7 +131,7 @@ describe("BeenVerifiedAdapter.search", () => {
       expect.any(Object),
     );
     expect(results).toHaveLength(30);
-    expect(results[0]?.observedName).toBe("John W Smith");
+    expect(results[0]?.observedName).toBe("John A Smith");
   });
 
   it("returns [] on a genuine HTTP 404 directory miss (verified fake-name behavior)", async () => {

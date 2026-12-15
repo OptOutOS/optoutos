@@ -55,6 +55,41 @@ describe("BitwardenSecretsPeopleStore", () => {
     expect(loaded.people).toEqual([]);
   });
 
+  it("returns an empty household when the BWS secret value is blank/uninitialized", async () => {
+    process.env.BWS_ACCESS_TOKEN = "test-token";
+    mockExecFile.mockImplementation((_cmd, _args, cb) => {
+      cb(null, { stdout: JSON.stringify({ value: "   " }), stderr: "" });
+    });
+
+    const store = new BitwardenSecretsPeopleStore(secretId);
+    const loaded = await store.load();
+
+    expect(loaded.people).toEqual([]);
+  });
+
+  it("fails closed (throws) on transient bws CLI/network/auth errors instead of returning an empty household", async () => {
+    process.env.BWS_ACCESS_TOKEN = "test-token";
+    mockExecFile.mockImplementation((_cmd, _args, cb) => {
+      cb(new Error("Request timed out / 401 Unauthorized"), {
+        stdout: "",
+        stderr: "Error: 401 Unauthorized",
+      });
+    });
+
+    const store = new BitwardenSecretsPeopleStore(secretId);
+    await expect(store.load()).rejects.toThrow(/Bitwarden Secrets Manager/i);
+  });
+
+  it("fails closed (throws) when the BWS secret contains malformed JSON instead of wiping on next save", async () => {
+    process.env.BWS_ACCESS_TOKEN = "test-token";
+    mockExecFile.mockImplementation((_cmd, _args, cb) => {
+      cb(null, { stdout: JSON.stringify({ value: "{corrupt-json" }), stderr: "" });
+    });
+
+    const store = new BitwardenSecretsPeopleStore(secretId);
+    await expect(store.load()).rejects.toThrow(/Bitwarden Secrets Manager/i);
+  });
+
   it("calls 'bws secret edit' with the serialized household on save", async () => {
     process.env.BWS_ACCESS_TOKEN = "test-token";
     mockExecFile.mockImplementation((_cmd, _args, cb) => {

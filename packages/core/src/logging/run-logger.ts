@@ -85,7 +85,7 @@ function sanitizeEvidence(
   const clean: Record<string, string | number | boolean> = {};
   for (const [key, value] of Object.entries(evidence)) {
     if (PII_SHAPED_EVIDENCE_KEYS.has(key)) continue;
-    clean[key] = value;
+    clean[key] = typeof value === "string" ? sanitizeErrorText(value) : value;
   }
   return clean;
 }
@@ -117,7 +117,10 @@ export class JsonlRunLogger {
     };
 
     await mkdir(dirname(this.path), { recursive: true });
-    await appendFile(this.path, `${JSON.stringify(entry)}\n`, "utf-8");
+    await appendFile(this.path, `${JSON.stringify(entry)}\n`, {
+      encoding: "utf-8",
+      mode: 0o600,
+    });
   }
 
   async readAll(): Promise<RunLogEntry[]> {
@@ -129,11 +132,17 @@ export class JsonlRunLogger {
       throw err;
     }
 
-    return raw
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-      .map((line) => JSON.parse(line) as RunLogEntry);
+    const entries: RunLogEntry[] = [];
+    for (const rawLine of raw.split("\n")) {
+      const line = rawLine.trim();
+      if (line.length === 0) continue;
+      try {
+        entries.push(JSON.parse(line) as RunLogEntry);
+      } catch {
+        // Tolerate torn/corrupted JSONL lines instead of crashing the entire history view.
+      }
+    }
+    return entries;
   }
 
   /**

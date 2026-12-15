@@ -110,4 +110,19 @@ describe("LocalEncryptedFileStore", () => {
       }),
     ).rejects.toThrow();
   });
+
+  it("writes atomically via a temporary file without leaving leftover .tmp files behind", async () => {
+    const { readdir } = await import("node:fs/promises");
+    const store = new LocalEncryptedFileStore(filePath, "test-passphrase");
+    await store.save({ people: [personA], relationships: [] });
+    await store.save({
+      people: [{ ...personA, firstName: "Updated" }],
+      relationships: [],
+    });
+
+    const files = await readdir(dir);
+    expect(files).toEqual(["household.enc.json"]);
+    const loaded = await store.load();
+    expect(loaded.people[0].firstName).toBe("Updated");
+  });
 });

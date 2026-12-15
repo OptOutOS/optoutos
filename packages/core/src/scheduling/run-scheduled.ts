@@ -66,6 +66,10 @@ export async function runScheduledChecks(
   const now = options.now ?? new Date();
 
   const household = await store.load();
+  const historyUpdates = new Map<
+    string,
+    Map<string, { lastRunAt: string; lastStatus: "submitted" | "confirmed" | "no_match_found" | "dry_run_match_found" | "requires_manual_verification" | "failed" }>
+  >();
   let ranCount = 0;
   let skippedCount = 0;
   let errorCount = 0;
@@ -81,17 +85,22 @@ export async function runScheduledChecks(
       const profile = personToPiiProfile(person, household);
 
       try {
-        const result = await runRemoval(adapter, page, profile, { dryRun, allowPaywallBypass });
+        const result = await runRemoval(adapter, page, profile, {
+          dryRun,
+          allowPaywallBypass,
+          dismissedCandidates: person.dismissedCandidates,
+        });
 
         if (result.status === "failed") {
           errorCount++;
         }
 
-        person.brokerRunHistory[adapter.brokerId] = {
-          ...person.brokerRunHistory[adapter.brokerId],
+        const personMap = historyUpdates.get(person.id) ?? new Map();
+        personMap.set(adapter.brokerId, {
           lastRunAt: result.timestamp,
           lastStatus: result.status,
-        };
+        });
+        historyUpdates.set(person.id, personMap);
 
         if (logger) {
           try {
@@ -108,11 +117,12 @@ export async function runScheduledChecks(
         // function itself), and must still not abort the remaining pairs.
         errorCount++;
         const timestamp = new Date().toISOString();
-        person.brokerRunHistory[adapter.brokerId] = {
-          ...person.brokerRunHistory[adapter.brokerId],
+        const personMap = historyUpdates.get(person.id) ?? new Map();
+        personMap.set(adapter.brokerId, {
           lastRunAt: timestamp,
           lastStatus: "failed",
-        };
+        });
+        historyUpdates.set(person.id, personMap);
 
         if (logger) {
           try {
@@ -134,7 +144,21 @@ export async function runScheduledChecks(
     }
   }
 
-  await store.save(household);
+  // Reload the latest household right before saving and merge only the updated
+  // brokerRunHistory rollups so concurrent edits made mid-run survive intact.
+  const fresh = await store.load();
+  for (const [personId, brokerUpdates] of historyUpdates.entries()) {
+    const freshPerson = fresh.people.find((p) => p.id === personId);
+    if (!freshPerson) continue;
+    for (const [brokerId, update] of brokerUpdates.entries()) {
+      freshPerson.brokerRunHistory[brokerId] = {
+        ...freshPerson.brokerRunHistory[brokerId],
+        lastRunAt: update.lastRunAt,
+        lastStatus: update.lastStatus,
+      };
+    }
+  }
+  await store.save(fresh);
 
   return { ranCount, skippedCount, errorCount };
 }
