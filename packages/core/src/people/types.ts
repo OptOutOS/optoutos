@@ -73,12 +73,29 @@ export const DismissedCandidateSchema = z.object({
 
 export type DismissedCandidate = z.infer<typeof DismissedCandidateSchema>;
 
+export const AUTHORIZATION_ROLES = ["self", "minor_child", "authorized_adult"] as const;
+export type AuthorizationRole = (typeof AUTHORIZATION_ROLES)[number];
+export const AuthorizationRoleSchema = z.enum(AUTHORIZATION_ROLES);
+
 export const PersonRecordSchema = z.object({
   id: uuidSchema,
   firstName: z.string(),
   lastName: z.string(),
   middleName: z.string().optional(),
   dateOfBirth: z.string().optional(), // ISO 8601 date
+  /**
+   * Legal capacity in which OptOutOS submits opt-out/deletion requests for this
+   * household member. Defaults logically to "self" when omitted.
+   *   - "self": primary user acting for themselves
+   *   - "minor_child": parent or legal guardian acting for a minor child
+   *   - "authorized_adult": authorized agent acting for an adult with explicit permission
+   */
+  authorizationRole: AuthorizationRoleSchema.optional(),
+  /**
+   * For "authorized_adult" profiles, records locally whether signed written
+   * permission (e.g. per Cal. 11 CCR § 7063) is on file.
+   */
+  writtenPermissionOnFile: z.boolean().optional(),
   emails: z.array(z.string().email()).default([]),
   phones: z.array(z.string()).default([]),
   addresses: z

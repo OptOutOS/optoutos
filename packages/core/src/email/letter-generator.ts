@@ -4,6 +4,7 @@ import {
   type MatchScoreResult,
 } from "../brokers/matching.js";
 import type { PiiField, PiiProfile } from "../pii.js";
+import type { AuthorizationRole } from "../people/types.js";
 import { resolveJurisdiction } from "./jurisdictions.js";
 
 export const MAX_MAILTO_URL_LENGTH = 1800;
@@ -33,6 +34,10 @@ export interface DraftRemovalEmailInput {
   referenceId?: string;
   /** Optional allowlist of trusted broker hosts (e.g. ["spokeo.com"]); untrusted profileUrl hosts are omitted. */
   allowedProfileHosts?: readonly string[];
+  /** Capacity in which the request is submitted ("self" by default). */
+  authorizationRole?: AuthorizationRole;
+  /** For "authorized_adult": whether signed written permission (e.g. 11 CCR § 7063) is on file. */
+  writtenPermissionOnFile?: boolean;
 }
 
 export interface DraftFollowUpEmailInput {
@@ -49,6 +54,8 @@ export interface DraftFollowUpEmailInput {
   jurisdictionId?: string;
   /** Optional allowlist of trusted broker hosts; untrusted profileUrl hosts are omitted. */
   allowedProfileHosts?: readonly string[];
+  authorizationRole?: AuthorizationRole;
+  writtenPermissionOnFile?: boolean;
 }
 
 export interface EmailLetterDraft {
@@ -65,6 +72,8 @@ export interface EmailLetterDraft {
   readonly regulatorName: string;
   readonly regulatorUrl: string;
   readonly extraPortalNote?: string;
+  /** Optional guidance note shown in the UI when acting for a minor child or authorized adult. */
+  readonly authorizationCapacityNote?: string;
   /** Exact transparency disclosure mirroring OutboundRequestDisclosure. */
   readonly fieldsIncluded: PiiField[];
   readonly valuesIncluded: Record<string, string>;
@@ -203,6 +212,38 @@ function buildDisclosure(
   };
 }
 
+function authorizationFraming(
+  person: PiiProfile,
+  role: AuthorizationRole | undefined,
+  writtenPermissionOnFile: boolean | undefined,
+): {
+  initialClause: string;
+  followUpPrefix: string;
+  capacityNote?: string;
+} {
+  const name = `${person.firstName} ${person.lastName}`;
+  if (role === "minor_child") {
+    return {
+      initialClause: `as the parent or legal guardian of ${name}, a minor, `,
+      followUpPrefix: `Acting as the parent or legal guardian of ${name}, `,
+      capacityNote:
+        "Parent / legal guardian request: privacy statutes recognize parental deletion and opt-out rights for minor children (brokers may request reasonable verification of parental status).",
+    };
+  }
+  if (role === "authorized_adult") {
+    const permissionClause = writtenPermissionOnFile
+      ? " with signed written permission on file (available upon request under applicable law, such as 11 CCR § 7063)"
+      : " with their permission (direct confirmation or signed permission can be provided upon request)";
+    return {
+      initialClause: `as an authorized agent on behalf of ${name}${permissionClause}, `,
+      followUpPrefix: `Acting as an authorized agent on behalf of ${name}, `,
+      capacityNote:
+        "Authorized agent request: brokers may ask the named adult to confirm permission directly or verify via their own email address. Never sign any 'under penalty of perjury' verification declaration on another adult's behalf.",
+    };
+  }
+  return { initialClause: "", followUpPrefix: "" };
+}
+
 function commonDraft(
   referenceId: string,
   to: string,
@@ -210,6 +251,7 @@ function commonDraft(
   body: string,
   jurisdiction: ReturnType<typeof resolveJurisdiction>,
   disclosure: Pick<EmailLetterDraft, "fieldsIncluded" | "valuesIncluded" | "fieldsWithheld">,
+  authorizationCapacityNote?: string,
 ): EmailLetterDraft {
   return {
     referenceId,
@@ -224,6 +266,7 @@ function commonDraft(
     regulatorName: jurisdiction.regulatorName,
     regulatorUrl: jurisdiction.regulatorUrl,
     ...(jurisdiction.extraPortalNote ? { extraPortalNote: jurisdiction.extraPortalNote } : {}),
+    ...(authorizationCapacityNote ? { authorizationCapacityNote } : {}),
     ...disclosure,
   };
 }
@@ -260,11 +303,16 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
     ? ` Their city/state is ${locationText(input.person.addresses[0]!)}.`
     : "";
   const entityName = input.legalEntityName ?? input.brokerName;
+  const auth = authorizationFraming(
+    input.person,
+    input.authorizationRole,
+    input.writtenPermissionOnFile,
+  );
   const subject = `Data Deletion and Opt-Out Request [${referenceId}]`;
   const body = [
     `To the ${entityName} Privacy / Compliance Team,`,
     "",
-    `I am submitting a request under ${jurisdiction.statuteName} (${jurisdiction.citation}). ${jurisdiction.legalDemandText}`,
+    `I am submitting a request ${auth.initialClause}under ${jurisdiction.statuteName} (${jurisdiction.citation}). ${jurisdiction.legalDemandText}`,
     "",
     `Please locate and delete or suppress ${listingReference(profileUrl, input.match.candidate.candidateId)} for ${input.person.firstName} ${input.person.lastName}, using ${replyEmail} as the reply-to contact.${location}`,
     "",
@@ -275,7 +323,7 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
     `Request reference: [${referenceId}]`,
   ].join("\n");
 
-  return commonDraft(referenceId, to, subject, body, jurisdiction, disclosure);
+  return commonDraft(referenceId, to, subject, body, jurisdiction, disclosure, auth.capacityNote);
 }
 
 /** Draft a privacy-minimized follow-up for an existing removal request. */
@@ -294,21 +342,26 @@ export function draftFollowUpEmail(input: DraftFollowUpEmailInput): EmailLetterD
     ? ` City/state for identification is ${locationText(input.person.addresses[0]!)}.`
     : "";
   const entityName = input.legalEntityName ?? input.brokerName;
+  const auth = authorizationFraming(
+    input.person,
+    input.authorizationRole,
+    input.writtenPermissionOnFile,
+  );
   let subject: string;
   let message: string;
 
   switch (input.kind) {
     case "refuse_id":
       subject = `Response to Verification Request [${referenceId}]${ticket}`;
-      message = `${jurisdiction.idRefusalText} I decline to provide government-issued identification, date of birth, Social Security number, or street address. The already-identified ${target}, together with my reply-to email ${replyEmail}, is sufficient to locate and suppress this public listing.${location}${ticketSentence}`;
+      message = `${auth.followUpPrefix}${jurisdiction.idRefusalText} I decline to provide government-issued identification, date of birth, Social Security number, or street address. The already-identified ${target}, together with reply-to email ${replyEmail}, is sufficient to locate and suppress this public listing.${location}${ticketSentence}`;
       break;
     case "overdue_reminder":
       subject = `Overdue Deletion Request Reminder [${referenceId}]${ticket}`;
-      message = `I am following up on my deletion and opt-out request${input.originalSentAt ? ` sent on ${input.originalSentAt}` : ""}. The response window under ${jurisdiction.statuteName} (${jurisdiction.citation}) is ${jurisdiction.responseDeadlineDays} days. Please promptly confirm deletion or suppression of ${target}, using my reply-to email ${replyEmail}.${location}${ticketSentence}`;
+      message = `${auth.followUpPrefix}I am following up on the deletion and opt-out request${input.originalSentAt ? ` sent on ${input.originalSentAt}` : ""}. The response window under ${jurisdiction.statuteName} (${jurisdiction.citation}) is ${jurisdiction.responseDeadlineDays} days. Please promptly confirm deletion or suppression of ${target}, using reply-to email ${replyEmail}.${location}${ticketSentence}`;
       break;
     case "final_notice":
       subject = `Final Notice: Deletion Request [${referenceId}]${ticket}`;
-      message = `This is a Final Notice regarding my request to delete or suppress ${target}. Please confirm completion within 7 calendar days. If you do not confirm, I may file a formal complaint with the ${jurisdiction.regulatorName} at ${jurisdiction.regulatorUrl}. My reply-to email is ${replyEmail}.${location}${ticketSentence}`;
+      message = `${auth.followUpPrefix}This is a Final Notice regarding the request to delete or suppress ${target}. Please confirm completion within 7 calendar days. If you do not confirm, a formal complaint may be filed with the ${jurisdiction.regulatorName} at ${jurisdiction.regulatorUrl}. The reply-to email is ${replyEmail}.${location}${ticketSentence}`;
       break;
     default: {
       const exhaustive: never = input.kind;
@@ -326,5 +379,5 @@ export function draftFollowUpEmail(input: DraftFollowUpEmailInput): EmailLetterD
     `Please reference [${referenceId}] in your written response.`,
   ].join("\n");
 
-  return commonDraft(referenceId, to, subject, body, jurisdiction, disclosure);
+  return commonDraft(referenceId, to, subject, body, jurisdiction, disclosure, auth.capacityNote);
 }

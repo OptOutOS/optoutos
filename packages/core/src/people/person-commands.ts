@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PiiProfile } from "../pii.js";
 import type { PeopleStore } from "./store.js";
 import type {
+  AuthorizationRole,
   BrokerEmailRequest,
   DismissedCandidate,
   Household,
@@ -26,6 +27,8 @@ export interface PersonFieldsInput {
   addresses?: { street: string; city: string; state: string; zip: string }[];
   dateOfBirth?: string | null;
   notes?: string | null;
+  authorizationRole?: AuthorizationRole | null;
+  writtenPermissionOnFile?: boolean | null;
 }
 
 function normalizeOptionalString(value: string | null | undefined): string | undefined {
@@ -50,6 +53,10 @@ export async function addPerson(
     addresses: fields.addresses?.map((a) => ({ ...a, country: "US" })) ?? [],
     dateOfBirth: normalizeOptionalString(fields.dateOfBirth),
     notes: normalizeOptionalString(fields.notes),
+    ...(fields.authorizationRole ? { authorizationRole: fields.authorizationRole } : {}),
+    ...(typeof fields.writtenPermissionOnFile === "boolean"
+      ? { writtenPermissionOnFile: fields.writtenPermissionOnFile }
+      : {}),
     brokerRunHistory: {},
     dismissedCandidates: [],
   };
@@ -85,6 +92,15 @@ export async function editPerson(
       dateOfBirth: normalizeOptionalString(fields.dateOfBirth),
     }),
     ...(fields.notes !== undefined && { notes: normalizeOptionalString(fields.notes) }),
+    ...(fields.authorizationRole !== undefined && {
+      authorizationRole: fields.authorizationRole ?? undefined,
+    }),
+    ...(fields.writtenPermissionOnFile !== undefined && {
+      writtenPermissionOnFile:
+        typeof fields.writtenPermissionOnFile === "boolean"
+          ? fields.writtenPermissionOnFile
+          : undefined,
+    }),
   };
 
   const people = household.people.map((p) => (p.id === id ? updated : p));
