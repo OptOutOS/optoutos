@@ -1939,6 +1939,26 @@ function renderReviewModal() {
       "Compare observed name, age, cities, prior addresses, and relatives against your vault profile. Mark wrong people as \"Not me\" to suppress them on future searches and flag matching doppelgängers on other brokers.";
     candSec.appendChild(desc);
 
+    if (activeScored.length >= 2) {
+      const topScore = Math.max(...activeScored.map((m) => m.score || 0));
+      const tied = topScore >= 0.3
+        ? activeScored.filter((m) => Math.abs((m.score || 0) - topScore) <= 0.01)
+        : [];
+      if (tied.length >= 2) {
+        const tieBox = document.createElement("div");
+        tieBox.className = "callout callout-warn";
+        const tt = document.createElement("div");
+        tt.className = "callout-title";
+        tt.textContent = `${tied.length} listings tied at ${Math.round(topScore * 100)}% confidence`;
+        const tp = document.createElement("p");
+        tp.className = "callout-body";
+        tp.textContent =
+          "Multiple people match equally on the currently stored fields. Add a city, ZIP code, date of birth, phone, or email in your vault profile (or mark wrong people \"Not me\") to disambiguate before requesting removal.";
+        tieBox.append(tt, tp);
+        candSec.appendChild(tieBox);
+      }
+    }
+
     if (activeScored.length === 0) {
       const allDismissedBox = document.createElement("div");
       allDismissedBox.className = "callout callout-info";
