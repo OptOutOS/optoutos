@@ -1251,10 +1251,10 @@ function updateRelationshipPreview() {
   sub.className = "rel-preview-sub";
 
   if (type === "parent") {
-    sub.textContent = `(${nameB} is ${nameA}'s child)`;
+    sub.textContent = `(${nameB} is the child of ${nameA})`;
     relPreview.append(strongA, " is the parent of ", strongB, " ", sub);
   } else if (type === "child") {
-    sub.textContent = `(${nameB} is ${nameA}'s parent)`;
+    sub.textContent = `(${nameB} is the parent of ${nameA})`;
     relPreview.append(strongA, " is the child of ", strongB, " ", sub);
   } else if (type === "spouse") {
     sub.textContent = "(symmetric)";
