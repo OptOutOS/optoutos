@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { main } from "./index.js";
+import { main, sanitizeCliResultForStdout } from "./index.js";
 import { writeFile, unlink } from "node:fs/promises";
 
 describe("main (CLI command dispatch)", () => {
@@ -87,5 +87,47 @@ describe("main (CLI command dispatch)", () => {
     } finally {
       await unlink(profilePath).catch(() => {});
     }
+  });
+
+  it("redacts plaintext PII values from CLI stdout results by default unless showPii is true", () => {
+    const rawResult = {
+      broker: "spokeo",
+      status: "dry_run_match_found" as const,
+      timestamp: "2026-12-14T00:00:00.000Z",
+      evidence: { candidatesReturned: 1 },
+      scoredCandidates: [
+        {
+          candidate: { candidateId: "/secret/1", observedName: "Jane Secret", observedPhone: "206-555-0199" },
+          score: 0.92,
+          matchedFields: ["name"],
+          signals: [{ field: "name", weight: 0.3, matched: true, observed: "Jane Secret" }],
+        },
+      ],
+      requestDisclosure: {
+        phase: "search" as const,
+        transport: "playwright" as const,
+        targetUrl: "https://www.spokeo.com/Jane-Secret/Washington/Seattle",
+        fieldsSent: ["firstName", "lastName"],
+        valuesSent: { firstName: "Jane", lastName: "Secret" },
+        fieldsWithheld: ["emails"],
+        optOutPreview: {
+          optOutUrl: "https://www.spokeo.com/optout",
+          requiredFields: ["emails"],
+          valuesWouldSend: { emails: "jane@secret.example" },
+          capability: "manual_captcha" as const,
+          reason: "CAPTCHA required",
+        },
+      },
+    };
+
+    const redacted = JSON.stringify(sanitizeCliResultForStdout(rawResult, false));
+    expect(redacted).not.toContain("Jane");
+    expect(redacted).not.toContain("Secret");
+    expect(redacted).not.toContain("206-555-0199");
+    expect(redacted).not.toContain("jane@secret.example");
+
+    const verbose = JSON.stringify(sanitizeCliResultForStdout(rawResult, true));
+    expect(verbose).toContain("Jane");
+    expect(verbose).toContain("jane@secret.example");
   });
 });

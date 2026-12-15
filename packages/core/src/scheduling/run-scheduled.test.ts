@@ -251,4 +251,84 @@ describe("runScheduledChecks", () => {
 
     expect(paywallSearchSpy).not.toHaveBeenCalled();
   });
+
+  it("honors person.dismissedCandidates so unattended scheduled runs never opt out dismissed strangers", async () => {
+    const person = makePerson({
+      addresses: [{ street: "123 Main St", city: "Seattle", state: "WA", zip: "98101", country: "US" }],
+      dismissedCandidates: [
+        {
+          brokerId: "usphonebook",
+          candidateId: "/wrong-john-smith",
+          observedRelatives: [],
+          dismissedAt: "2026-09-01T00:00:00.000Z",
+        },
+      ],
+    });
+    const household = { people: [person] };
+    const store = makeFakeStore(household);
+    const adapter: BrokerAdapter = {
+      ...makeFakeAdapter("usphonebook", {
+        broker: "usphonebook",
+        status: "submitted",
+        timestamp: "2026-09-09T00:00:00.000Z",
+        evidence: {},
+      }),
+      search: vi.fn(async () => [
+        {
+          candidateId: "/wrong-john-smith",
+          observedName: "John Smith",
+          observedCity: "Seattle",
+          observedState: "WA",
+          observedZip: "98101",
+        },
+      ]),
+    };
+
+    const summary = await runScheduledChecks({
+      store,
+      adapters: [adapter],
+      page: fakePage,
+      dryRun: false,
+      now: new Date("2026-09-09T00:00:00.000Z"),
+    });
+
+    expect(adapter.optOut).not.toHaveBeenCalled();
+    expect(summary.ranCount).toBe(1);
+    expect(household.people[0].brokerRunHistory.usphonebook.lastStatus).toBe("no_match_found");
+  });
+
+  it("reloads and merges household on save so concurrent edits during a scheduled run are preserved", async () => {
+    const person = makePerson();
+    const addedPerson = makePerson({
+      id: "33333333-3333-4333-8333-333333333333",
+      firstName: "Concurrent",
+      lastName: "Member",
+    });
+    const household = { people: [person] };
+    const store = makeFakeStore(household);
+    const adapter: BrokerAdapter = {
+      ...makeFakeAdapter("spokeo", {
+        broker: "spokeo",
+        status: "no_match_found",
+        timestamp: "2026-09-09T00:00:00.000Z",
+        evidence: {},
+      }),
+      search: vi.fn(async () => {
+        household.people = [{ ...person, firstName: "EditedMidRun" }, addedPerson];
+        return [];
+      }),
+    };
+
+    await runScheduledChecks({
+      store,
+      adapters: [adapter],
+      page: fakePage,
+      dryRun: true,
+      now: new Date("2026-09-09T00:00:00.000Z"),
+    });
+
+    expect(household.people).toHaveLength(2);
+    expect(household.people[0].firstName).toBe("EditedMidRun");
+    expect(household.people[0].brokerRunHistory.spokeo.lastStatus).toBe("no_match_found");
+  });
 });

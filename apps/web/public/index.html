@@ -52,13 +52,17 @@
         </p>
       </div>
 
-      <!-- Bitwarden Secrets Manager one-click unlock -->
+      <!-- Bitwarden Secrets Manager unlock -->
       <div id="bws-unlock-box" class="bws-box" hidden>
         <div class="callout callout-emerald">
           <div class="callout-title">Server environment authenticated</div>
           <p class="callout-body">
-            Credentials load via <code>BWS_ACCESS_TOKEN</code> in server memory only — no passphrase is sent over HTTP and household PII stays off local disk.
+            Credentials load via <code>BWS_ACCESS_TOKEN</code> in server memory only — household PII stays off local disk.
           </p>
+        </div>
+        <div id="bws-lan-secret-row" class="field" hidden>
+          <label for="bws-lan-secret-input">LAN unlock secret</label>
+          <input id="bws-lan-secret-input" type="password" autocomplete="current-password" placeholder="Enter OPTOUTOS_WEB_UNLOCK_SECRET…" />
         </div>
         <button id="bws-unlock-button" type="button" class="btn btn-primary btn-lg btn-block">
           <span>Unlock Vault</span>

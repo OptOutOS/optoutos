@@ -40,6 +40,10 @@ export interface RunBrokersForPersonOptions {
   logger?: JsonlRunLogger;
   /** Optional progress hook for UI/CLI streaming feedback. */
   onProgress?: (event: BrokerRunProgressEvent) => void;
+  /** Optional AbortSignal to stop between brokers and skip persisting after lock/cancel. */
+  signal?: AbortSignal;
+  /** Optional serializer (e.g. per-server write mutex) around the final reload-merge-save step. */
+  serializeSave?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 export interface RunBrokersForPersonSummary {
@@ -75,6 +79,8 @@ export async function runBrokersForPerson(
     candidateId,
     logger,
     onProgress,
+    signal,
+    serializeSave,
   } = options;
   const now = options.now ?? new Date();
 
@@ -87,11 +93,14 @@ export async function runBrokersForPerson(
   const profile = personToPiiProfile(person, household);
   const results: BrokerRunResult[] = [];
   const skippedBrokers: string[] = [];
+  const historyUpdates = new Map<string, { lastRunAt: string; lastStatus: BrokerRunResult["status"] }>();
   let ranCount = 0;
   let skippedCount = 0;
   let errorCount = 0;
 
   for (let i = 0; i < adapters.length; i++) {
+    if (signal?.aborted) break;
+
     const adapter = adapters[i];
     if (dueOnly && !isDue(person, adapter.brokerId, now)) {
       skippedCount++;
@@ -137,14 +146,13 @@ export async function runBrokersForPerson(
       errorCount++;
     }
 
-    person.brokerRunHistory[adapter.brokerId] = {
-      ...person.brokerRunHistory[adapter.brokerId],
+    historyUpdates.set(adapter.brokerId, {
       lastRunAt: result.timestamp,
       lastStatus: result.status,
-    };
+    });
     results.push(result);
 
-    if (logger) {
+    if (logger && !signal?.aborted) {
       try {
         await logger.record({ personId: person.id, result });
       } catch {
@@ -162,8 +170,29 @@ export async function runBrokersForPerson(
     });
   }
 
-  if (ranCount > 0) {
-    await store.save(household);
+  if (ranCount > 0 && !signal?.aborted) {
+    const persist = async () => {
+      if (signal?.aborted) return;
+      // Reload the latest household right before saving and merge ONLY this run's
+      // brokerRunHistory timestamps/statuses so concurrent person/settings/email/
+      // dismissal edits made during a long browser run are never clobbered.
+      const fresh = await store.load();
+      const freshPerson = fresh.people.find((p) => p.id === personId);
+      if (!freshPerson) return;
+      for (const [brokerId, update] of historyUpdates.entries()) {
+        freshPerson.brokerRunHistory[brokerId] = {
+          ...freshPerson.brokerRunHistory[brokerId],
+          lastRunAt: update.lastRunAt,
+          lastStatus: update.lastStatus,
+        };
+      }
+      await store.save(fresh);
+    };
+    if (serializeSave) {
+      await serializeSave(persist);
+    } else {
+      await persist();
+    }
   }
 
   return {

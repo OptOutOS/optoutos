@@ -246,4 +246,99 @@ describe("runBrokersForPerson", () => {
       }),
     ).rejects.toThrow(/not found/i);
   });
+
+  it("reloads and merges brokerRunHistory on save so concurrent edits mid-run are never clobbered", async () => {
+    const person = makePerson();
+    const otherPerson = makePerson({
+      id: "22222222-2222-4222-8222-222222222222",
+      firstName: "Alice",
+      lastName: "AddedMidRun",
+    });
+    const store = makeFakeStore({ people: [person], relationships: [] });
+    const concurrentEmailRequest = {
+      ref: "req-midrun01",
+      state: "sent" as const,
+      sentAt: "2026-12-14T00:00:00.000Z",
+      dueAt: "2027-01-28T00:00:00.000Z",
+      refusalCount: 0,
+      lastUpdatedAt: "2026-12-14T00:00:00.000Z",
+    };
+
+    const adapter: BrokerAdapter = {
+      ...makeAdapter("usphonebook", []),
+      search: vi.fn(async () => {
+        // Simulate a concurrent UI save while Playwright is running:
+        // new person added, settings updated, dismissal added, and emailRequest saved.
+        store.current = {
+          people: [
+            {
+              ...person,
+              firstName: "Jonathan",
+              dismissedCandidates: [
+                {
+                  brokerId: "spokeo",
+                  candidateId: "/wrong-person",
+                  observedRelatives: [],
+                  dismissedAt: "2026-12-14T00:00:00.000Z",
+                },
+              ],
+              brokerRunHistory: {
+                usphonebook: {
+                  lastRunAt: "2026-12-13T00:00:00.000Z",
+                  lastStatus: "dry_run_match_found",
+                  emailRequest: concurrentEmailRequest,
+                },
+              },
+            },
+            otherPerson,
+          ],
+          relationships: [],
+          settings: { sessionIdleMinutes: 30, allowPaywallBypass: false },
+        };
+        return [];
+      }),
+    };
+
+    await runBrokersForPerson({
+      store,
+      personId: person.id,
+      adapters: [adapter],
+      page: fakePage,
+    });
+
+    expect(store.current.people).toHaveLength(2);
+    expect(store.current.people[0].firstName).toBe("Jonathan");
+    expect(store.current.people[0].dismissedCandidates).toHaveLength(1);
+    expect(store.current.people[0].brokerRunHistory.usphonebook.lastStatus).toBe("no_match_found");
+    expect(store.current.people[0].brokerRunHistory.usphonebook.emailRequest).toEqual(concurrentEmailRequest);
+    expect(store.current.settings?.sessionIdleMinutes).toBe(30);
+  });
+
+  it("stops immediately and skips store.save() when AbortSignal aborts mid-run (e.g. session lock)", async () => {
+    const person = makePerson();
+    const store = makeFakeStore({ people: [person], relationships: [] });
+    const controller = new AbortController();
+
+    const firstAdapter: BrokerAdapter = {
+      ...makeAdapter("usphonebook", []),
+      search: vi.fn(async () => {
+        controller.abort();
+        return [];
+      }),
+    };
+    const secondAdapter = makeAdapter("spokeo", []);
+
+    const summary = await runBrokersForPerson({
+      store,
+      personId: person.id,
+      adapters: [firstAdapter, secondAdapter],
+      page: fakePage,
+      signal: controller.signal,
+    });
+
+    expect(firstAdapter.search).toHaveBeenCalledTimes(1);
+    expect(secondAdapter.search).not.toHaveBeenCalled();
+    expect(store.saveCount).toBe(0);
+    expect(summary.ranCount).toBe(1);
+  });
 });
