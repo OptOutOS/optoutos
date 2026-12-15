@@ -1,0 +1,109 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { buildServer as rawBuildServer } from "./server.js";
+import { withCookieJar } from "./test-cookie-jar.js";
+
+const buildServer: typeof rawBuildServer = (options) => withCookieJar(rawBuildServer(options));
+
+describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-solver)", () => {
+  let tempDir: string;
+  let storePath: string;
+  const savedEnv = { ...process.env };
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "optoutos-web-settings-"));
+    storePath = join(tempDir, "household.enc.json");
+    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    delete process.env.BWS_ACCESS_TOKEN;
+    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    delete process.env.FLARESOLVERR_URL;
+    delete process.env.TURNSTILE_SOLVER_URL;
+    delete process.env.OPTOUTOS_ALLOW_PAYWALL_BYPASS;
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    process.env = { ...savedEnv };
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("saves Turnstile, FlareSolverr, Paywall Bypass, and idle timeout into the encrypted vault and reflects them in /api/system/status", async () => {
+    const app = buildServer();
+
+    const unlockRes = await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        passphrase: "correct-horse-battery-staple",
+        confirmPassphrase: "correct-horse-battery-staple",
+      }),
+    });
+    expect(unlockRes.status).toBe(200);
+
+    const saveRes = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        flaresolverrUrl: "http://byparr:8191",
+        flaresolverrTimeoutMs: 120_000,
+        turnstileSolverUrl: "http://127.0.0.1:5000",
+        allowPaywallBypass: true,
+        sessionIdleMinutes: 25,
+      }),
+    });
+    expect(saveRes.status).toBe(200);
+    const saved = (await saveRes.json()) as {
+      effective: {
+        flaresolverrUrl: string | null;
+        flaresolverrTimeoutMs: number;
+        turnstileSolverUrl: string | null;
+        allowPaywallBypass: boolean;
+        sessionIdleMinutes: number;
+      };
+    };
+    expect(saved.effective.flaresolverrUrl).toBe("http://byparr:8191");
+    expect(saved.effective.turnstileSolverUrl).toBe("http://127.0.0.1:5000");
+    expect(saved.effective.allowPaywallBypass).toBe(true);
+    expect(saved.effective.sessionIdleMinutes).toBe(25);
+
+    // /api/system/status immediately reflects vault-saved settings
+    const statusRes = await app.request("/api/system/status");
+    expect(statusRes.status).toBe(200);
+    const status = (await statusRes.json()) as {
+      flaresolverrConfigured: boolean;
+      turnstileSolverConfigured: boolean;
+      paywallBypassEnabled: boolean;
+    };
+    expect(status.flaresolverrConfigured).toBe(true);
+    expect(status.turnstileSolverConfigured).toBe(true);
+    expect(status.paywallBypassEnabled).toBe(true);
+  });
+
+  it("blocks SSRF solver URLs on PUT /api/settings and POST /api/settings/test-solver", async () => {
+    const app = buildServer();
+    await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        passphrase: "correct-horse-battery-staple",
+        confirmPassphrase: "correct-horse-battery-staple",
+      }),
+    });
+
+    const badSave = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turnstileSolverUrl: "http://169.254.169.254/latest/meta-data" }),
+    });
+    expect(badSave.status).toBe(400);
+
+    const badTest = await app.request("/api/settings/test-solver", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "flaresolverr", url: "https://2captcha.com" }),
+    });
+    expect(badTest.status).toBe(400);
+  });
+});

@@ -167,21 +167,35 @@
 
       <!-- System Readiness Panel -->
       <div class="sidebar-status">
-        <div class="nav-section-label">Engine Status</div>
+        <div class="sidebar-status-header">
+          <div class="nav-section-label">Engine Status</div>
+          <button id="open-settings-button" type="button" class="btn btn-ghost btn-xs" title="Configure solvers, paywall bypass, and session timeout">
+            Settings
+          </button>
+        </div>
         <div class="status-list">
-          <div id="status-flaresolverr" class="status-row" title="Set FLARESOLVERR_URL (e.g. http://127.0.0.1:8191) for Cloudflare-protected search adapters.">
+          <div id="status-flaresolverr" class="status-row">
             <span class="status-dot dot-muted"></span>
-            <span class="status-name">FlareSolverr</span>
+            <span class="status-name">
+              FlareSolverr
+              <button type="button" class="info-tip" aria-label="About FlareSolverr / Byparr" data-tooltip="Optional local Cloudflare clearance proxy (FlareSolverr or drop-in Byparr) used for brokers behind JS challenges like Advanced Background Checks. Never sends data to third-party APIs.">?</button>
+            </span>
             <span class="status-val">Checking…</span>
           </div>
-          <div id="status-turnstile" class="status-row" title="Set TURNSTILE_SOLVER_URL for self-hosted Turnstile solving.">
+          <div id="status-turnstile" class="status-row">
             <span class="status-dot dot-muted"></span>
-            <span class="status-name">Turnstile</span>
+            <span class="status-name">
+              Turnstile
+              <button type="button" class="info-tip" aria-label="About Turnstile Solver" data-tooltip="Optional self-hosted Cloudflare Turnstile solver (e.g. EzSolver / Turnstile-Solver) on your local machine or Docker network. Configure its local URL in Settings.">?</button>
+            </span>
             <span class="status-val">—</span>
           </div>
-          <div id="status-paywall" class="status-row" title="Opt-in via OPTOUTOS_ALLOW_PAYWALL_BYPASS=1.">
+          <div id="status-paywall" class="status-row">
             <span class="status-dot dot-muted"></span>
-            <span class="status-name">Paywall Bypass</span>
+            <span class="status-name">
+              Paywall Bypass
+              <button type="button" class="info-tip" aria-label="About Free Paywall Bypass" data-tooltip="Opt-in flag allowing adapters with a verified, free non-paid opt-out path to skip broker upsell screens. OptOutOS never pays brokers or stores payment info.">?</button>
+            </span>
             <span class="status-val">Off</span>
           </div>
           <div id="status-brokers" class="status-row">
@@ -252,7 +266,10 @@
           </div>
           <div class="kpi-card">
             <div class="kpi-top">
-              <span class="kpi-label">Match Threshold</span>
+              <span class="kpi-label">
+                Match Threshold
+                <button type="button" class="info-tip" aria-label="How confidence scoring works" data-tooltip="OptOutOS scores each broker card locally against your vault profile using weighted fields (name, city, state, ZIP, street, age, phone, email, relatives) with a minimum evidence floor. Name alone caps at 35% so strangers never pass the 60% takedown gate.">?</button>
+              </span>
               <span class="kpi-icon kpi-icon-emerald" data-icon="shield"></span>
             </div>
             <div class="kpi-value">60%</div>
@@ -625,6 +642,107 @@
       </div>
     </div>
   </div>
+
+  <!-- ==================== MODAL: ENGINE & PRIVACY SETTINGS ==================== -->
+  <div id="settings-modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="settings-modal-title">Engine &amp; Privacy Settings</h2>
+          <p class="modal-subtitle">Saved inside your encrypted household vault. Overrides startup environment defaults until cleared or locked.</p>
+        </div>
+        <button id="settings-close-button" type="button" class="btn btn-ghost btn-icon-only" aria-label="Close settings">✕</button>
+      </div>
+      <form id="settings-form" class="modal-body">
+        <div id="settings-error" class="callout callout-danger" hidden></div>
+        <div id="settings-feedback" class="callout callout-info" hidden></div>
+
+        <div class="form-section">
+          <div class="form-section-title">Self-Hosted Anti-Bot Solvers</div>
+          <p class="field-hint">Only localhost, private LAN IPs (10.x / 172.16–31.x / 192.168.x), and internal Docker Compose hostnames are permitted — external solver APIs are blocked.</p>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label for="setting-flaresolverr-url">
+                FlareSolverr / Byparr URL
+                <button type="button" class="info-tip" aria-label="FlareSolverr / Byparr URL help" data-tooltip="Local HTTP endpoint for FlareSolverr or drop-in Byparr (for example http://flaresolverr:8191 or http://byparr:8191 inside Docker Compose). Leave blank to fall back to FLARESOLVERR_URL.">?</button>
+              </label>
+              <span id="setting-source-flaresolverr" class="badge badge-xs badge-muted">default</span>
+            </div>
+            <div class="input-with-action">
+              <input id="setting-flaresolverr-url" type="url" placeholder="http://flaresolverr:8191" autocomplete="off">
+              <button id="test-flaresolverr-button" type="button" class="btn btn-secondary btn-sm">Test</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label for="setting-flaresolverr-timeout">
+                Solver Timeout (seconds)
+                <button type="button" class="info-tip" aria-label="Solver timeout help" data-tooltip="How long to wait for FlareSolverr/Byparr to launch a browser and clear a Cloudflare challenge (10–300 seconds; default 90s for slower NAS hosts).">?</button>
+              </label>
+              <span id="setting-source-timeout" class="badge badge-xs badge-muted">default</span>
+            </div>
+            <input id="setting-flaresolverr-timeout" type="number" min="10" max="300" step="5" placeholder="90">
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label for="setting-turnstile-url">
+                Turnstile Solver URL
+                <button type="button" class="info-tip" aria-label="Turnstile Solver URL help" data-tooltip="Optional self-hosted Cloudflare Turnstile solver endpoint (e.g. http://127.0.0.1:5000). Leave blank to fall back to TURNSTILE_SOLVER_URL or disable.">?</button>
+              </label>
+              <span id="setting-source-turnstile" class="badge badge-xs badge-muted">default</span>
+            </div>
+            <div class="input-with-action">
+              <input id="setting-turnstile-url" type="url" placeholder="http://127.0.0.1:5000" autocomplete="off">
+              <button id="test-turnstile-button" type="button" class="btn btn-secondary btn-sm">Test</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <div class="form-section-title">Opt-In Features &amp; Session Hardening</div>
+
+          <label class="toggle-row" for="setting-paywall-bypass">
+            <div class="toggle-copy">
+              <div class="field-label-row">
+                <span class="toggle-title">
+                  Allow Free Paywall Bypass
+                  <button type="button" class="info-tip" aria-label="Paywall Bypass help" data-tooltip="When enabled, broker adapters with a verified free opt-out route may skip broker upsell gates. Off by default. OptOutOS never submits payment details.">?</button>
+                </span>
+                <span id="setting-source-paywall" class="badge badge-xs badge-muted">default</span>
+              </div>
+              <span class="field-hint">Mirrors OPTOUTOS_ALLOW_PAYWALL_BYPASS=1 when enabled.</span>
+            </div>
+            <input id="setting-paywall-bypass" type="checkbox" class="toggle-checkbox">
+          </label>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label for="setting-idle-minutes">
+                Session Inactivity Auto-Lock (minutes)
+                <button type="button" class="info-tip" aria-label="Session auto-lock help" data-tooltip="DISA ASD STIG V-222389: automatically locks your vault and clears the in-memory passphrase after this many minutes of idle time (paused during active runs). Set 0 to disable.">?</button>
+              </label>
+              <span id="setting-source-idle" class="badge badge-xs badge-muted">default</span>
+            </div>
+            <input id="setting-idle-minutes" type="number" min="0" max="1440" step="1" placeholder="15">
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="settings-reset-button" type="button" class="btn btn-ghost">Reset to Env/Defaults</button>
+          <div class="modal-footer-right">
+            <button id="settings-cancel-button" type="button" class="btn btn-secondary">Cancel</button>
+            <button id="settings-save-button" type="submit" class="btn btn-primary">Save Settings</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Accessible Tooltip Popover -->
+  <div id="global-tooltip" class="tooltip-popover" role="tooltip" hidden></div>
 
   <!-- Toast Stack -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>

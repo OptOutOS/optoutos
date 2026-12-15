@@ -50,9 +50,30 @@ export class FlareSolverrError extends Error {}
  */
 export const DEFAULT_FLARESOLVERR_TIMEOUT_MS = 90000;
 
+let runtimeFlareSolverrConfig: { url?: string; timeoutMs?: number } | null = null;
+
+/**
+ * Sets or clears an in-memory FlareSolverr/Byparr override loaded from the
+ * unlocked household vault settings (Web UI Settings modal). Cleared on lock.
+ */
+export function setRuntimeFlareSolverrConfig(
+  config: { url?: string; timeoutMs?: number } | null,
+): void {
+  runtimeFlareSolverrConfig = config;
+}
+
 export function getFlareSolverrTimeoutFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): number {
+  if (
+    env === process.env &&
+    runtimeFlareSolverrConfig?.timeoutMs !== undefined &&
+    Number.isFinite(runtimeFlareSolverrConfig.timeoutMs) &&
+    runtimeFlareSolverrConfig.timeoutMs >= 10000 &&
+    runtimeFlareSolverrConfig.timeoutMs <= 300000
+  ) {
+    return Math.round(runtimeFlareSolverrConfig.timeoutMs);
+  }
   const raw = env.FLARESOLVERR_TIMEOUT_MS?.trim();
   if (!raw) return DEFAULT_FLARESOLVERR_TIMEOUT_MS;
   const parsed = Number(raw);
@@ -176,9 +197,9 @@ export class FlareSolverrClient {
   }
 }
 
-/** Reads FLARESOLVERR_URL from the environment; undefined if not configured. */
+/** Reads runtime vault override or FLARESOLVERR_URL from the environment; undefined if not configured. */
 export function getFlareSolverrClientFromEnv(): FlareSolverrClient | undefined {
-  const url = process.env.FLARESOLVERR_URL;
+  const url = runtimeFlareSolverrConfig?.url?.trim() || process.env.FLARESOLVERR_URL?.trim();
   return url ? new FlareSolverrClient(url) : undefined;
 }
 
