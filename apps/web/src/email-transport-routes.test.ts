@@ -1,0 +1,280 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import type { BrokerAdapter } from "@optoutos/core";
+import { buildServer as rawBuildServer } from "./server.js";
+import { withCookieJar } from "./test-cookie-jar.js";
+
+const buildServer: typeof rawBuildServer = (options) => withCookieJar(rawBuildServer(options));
+const ORIGIN = "http://127.0.0.1:4173";
+
+function buildMockBroker(): BrokerAdapter {
+  return {
+    brokerId: "spokeo",
+    brokerName: "Spokeo",
+    legalEntityName: "Spokeo, Inc.",
+    complianceEmail: "privacy@spokeo.com",
+    optOutUrl: "https://www.spokeo.com/optout",
+    searchUrl: "https://www.spokeo.com",
+    method: "email",
+    searchCapability: "working",
+    optOutCapability: "manual_email",
+    searchFields: ["firstName", "lastName", "addresses"],
+    requiredFields: ["firstName", "lastName", "emails", "addresses"],
+    async search() {
+      return [
+        {
+          candidateId: "cand-1",
+          observedName: "Jane Doe",
+          observedCity: "Seattle",
+          observedState: "WA",
+          profileUrl: "https://www.spokeo.com/Jane-Doe/Washington/Seattle/p123",
+        },
+      ];
+    },
+    async optOut() {
+      return {
+        broker: "spokeo",
+        status: "requires_manual_verification",
+        timestamp: new Date().toISOString(),
+        evidence: { method: "manual_email" },
+      };
+    },
+  };
+}
+
+describe("Web API automated SMTP / IMAP email transport routes", () => {
+  let tmpDir: string;
+  let storePath: string;
+  const origStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+  const origToken = process.env.BWS_ACCESS_TOKEN;
+  const origSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
+
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "optoutos-email-web-"));
+    storePath = join(tmpDir, "household.enc.json");
+    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    delete process.env.BWS_ACCESS_TOKEN;
+    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+  });
+
+  afterEach(() => {
+    if (origStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
+    else process.env.OPTOUTOS_WEB_STORE_PATH = origStorePath;
+    if (origToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
+    else process.env.BWS_ACCESS_TOKEN = origToken;
+    if (origSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    else process.env.OPTOUTOS_BWS_SECRET_ID = origSecret;
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  async function authed(app: ReturnType<typeof buildServer>, path: string, init?: RequestInit) {
+    return app.request(path, {
+      ...init,
+      headers: {
+        Origin: ORIGIN,
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...(init?.headers ?? {}),
+      },
+    });
+  }
+
+  async function unlockAndSeed(app: ReturnType<typeof buildServer>) {
+    const unlockRes = await authed(app, "/api/unlock", {
+      method: "POST",
+      body: JSON.stringify({ passphrase: "test-pass", confirmPassphrase: "test-pass" }),
+    });
+    expect(unlockRes.status).toBe(200);
+
+    const personRes = await authed(app, "/api/people", {
+      method: "POST",
+      body: JSON.stringify({
+        firstName: "Jane",
+        lastName: "Doe",
+        emails: ["jane@example.com"],
+        phones: [],
+        addresses: [{ street: "100 Main St", city: "Seattle", state: "WA", zip: "98101", country: "US" }],
+      }),
+    });
+    expect(personRes.status).toBe(201);
+    const created = (await personRes.json()) as { id: string };
+    return created.id;
+  }
+
+  it("masks SMTP/IMAP passwords in GET/PUT /api/settings and tests via /api/settings/test-email", async () => {
+    const testSmtpFn = vi.fn().mockResolvedValue({ ok: true as const, host: "smtp.purelymail.com", port: 465 });
+    const testImapFn = vi.fn().mockResolvedValue({
+      ok: true as const,
+      host: "imap.purelymail.com",
+      port: 993,
+      mailbox: "INBOX",
+    });
+
+    const app = buildServer({ testSmtpFn, testImapFn });
+    await unlockAndSeed(app);
+
+    const putRes = await authed(app, "/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({
+        emailTransport: {
+          providerPreset: "purelymail",
+          smtpHost: "smtp.purelymail.com",
+          smtpPort: 465,
+          smtpSecurity: "tls",
+          imapHost: "imap.purelymail.com",
+          imapPort: 993,
+          username: "optout@example.com",
+          fromAddress: "optout@example.com",
+          password: "secret-pw",
+          aliasStrategy: "symbolic_subaddress",
+          maxEmailsPerDay: 15,
+        },
+      }),
+    });
+    expect(putRes.status).toBe(200);
+    const putText = await putRes.text();
+    expect(putText).not.toContain("secret-pw");
+    const putJson = JSON.parse(putText) as {
+      saved: { emailTransport: { hasPassword: boolean } };
+      effective: { emailTransport: { smtpConfigured: boolean; imapConfigured: boolean } };
+    };
+    expect(putJson.saved.emailTransport.hasPassword).toBe(true);
+    expect(putJson.effective.emailTransport.smtpConfigured).toBe(true);
+    expect(putJson.effective.emailTransport.imapConfigured).toBe(true);
+
+    const getRes = await authed(app, "/api/settings");
+    expect(await getRes.text()).not.toContain("secret-pw");
+
+    const testRes = await authed(app, "/api/settings/test-email", {
+      method: "POST",
+      body: JSON.stringify({ target: "both" }),
+    });
+    expect(testRes.status).toBe(200);
+    const testJson = (await testRes.json()) as { ok: boolean; smtp: { ok: boolean }; imap: { ok: boolean } };
+    expect(testJson.ok).toBe(true);
+    expect(testJson.smtp.ok).toBe(true);
+    expect(testJson.imap.ok).toBe(true);
+    expect(testSmtpFn).toHaveBeenCalledWith(
+      expect.objectContaining({ host: "smtp.purelymail.com", password: "secret-pw" }),
+    );
+    expect(testImapFn).toHaveBeenCalledWith(
+      expect.objectContaining({ host: "imap.purelymail.com", password: "secret-pw" }),
+    );
+  });
+
+  it("sends removal email via SMTP with per-broker alias, enforces daily cap, syncs IMAP replies, and never logs PII", async () => {
+    const sendSmtpEmailFn = vi.fn().mockResolvedValue({
+      messageId: "<req-sent-1@example.com>",
+      acceptedAt: "2026-12-15T12:00:00.000Z",
+      serverResponse: "250 OK",
+    });
+    const fetchImapRepliesFn = vi.fn().mockResolvedValue([
+      {
+        seq: 10,
+        messageId: "<broker-done-1@spokeo.example.com>",
+        from: "privacy@spokeo.com",
+        to: "optout_spokeo@example.com",
+        subject: "Re: Deletion Request",
+        date: "Tue, 15 Dec 2026 14:00:00 +0000",
+        text: "We have deleted your listing from our database. Ticket #SPK-55412.",
+      },
+    ]);
+
+    const app = buildServer({
+      getAdapter: (id) => (id === "spokeo" ? buildMockBroker() : undefined),
+      withBrowserPage: async (fn) => fn({} as never),
+      sendSmtpEmailFn,
+      fetchImapRepliesFn,
+      now: () => Date.parse("2026-12-15T12:00:00.000Z"),
+    });
+    const personId = await unlockAndSeed(app);
+
+    await authed(app, "/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({
+        emailTransport: {
+          smtpHost: "smtp.purelymail.com",
+          smtpPort: 465,
+          smtpSecurity: "tls",
+          imapHost: "imap.purelymail.com",
+          imapPort: 993,
+          username: "optout@example.com",
+          fromAddress: "optout@example.com",
+          password: "vault-pw",
+          aliasStrategy: "symbolic_subaddress",
+          maxEmailsPerDay: 1,
+        },
+      }),
+    });
+
+    const runRes = await authed(app, `/api/people/${personId}/runs`, {
+      method: "POST",
+      body: JSON.stringify({ brokerIds: ["spokeo"], mode: "search-only" }),
+    });
+    expect(runRes.status).toBe(202);
+    const { jobId } = (await runRes.json()) as { jobId: string };
+    for (let i = 0; i < 200; i++) {
+      const poll = await authed(app, `/api/runs/${jobId}`);
+      const job = (await poll.json()) as { status: string };
+      if (job.status === "completed") break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const draftRes = await authed(app, `/api/people/${personId}/brokers/spokeo/email-draft`, {
+      method: "POST",
+      body: JSON.stringify({ kind: "initial", candidateId: "cand-1" }),
+    });
+    expect(draftRes.status).toBe(200);
+    const draftJson = (await draftRes.json()) as {
+      draft: { body: string };
+      emailTransport: { smtpConfigured: boolean; replyAlias: string };
+    };
+    expect(draftJson.emailTransport.smtpConfigured).toBe(true);
+    expect(draftJson.emailTransport.replyAlias).toBe("optout_spokeo@example.com");
+    expect(draftJson.draft.body).toContain("optout_spokeo@example.com");
+
+    const sendRes = await authed(app, `/api/people/${personId}/brokers/spokeo/email-send`, {
+      method: "POST",
+      body: JSON.stringify({ kind: "initial", candidateId: "cand-1" }),
+    });
+    expect(sendRes.status).toBe(200);
+    const sendJson = (await sendRes.json()) as {
+      sent: { replyAlias: string; messageId: string };
+      emailRequest: { state: string; transport: string; replyAlias: string };
+    };
+    expect(sendJson.sent.replyAlias).toBe("optout_spokeo@example.com");
+    expect(sendJson.emailRequest.transport).toBe("smtp");
+    expect(sendSmtpEmailFn).toHaveBeenCalledTimes(1);
+
+    // Second send inside 24h cap returns 429
+    const rateLimited = await authed(app, `/api/people/${personId}/brokers/spokeo/email-send`, {
+      method: "POST",
+      body: JSON.stringify({ kind: "overdue_reminder" }),
+    });
+    expect(rateLimited.status).toBe(429);
+
+    const syncRes = await authed(app, `/api/people/${personId}/brokers/spokeo/email-sync`, {
+      method: "POST",
+    });
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      newRepliesCount: number;
+      classification: { category: string };
+      emailRequest: { state: string; brokerTicketId?: string };
+    };
+    expect(syncJson.newRepliesCount).toBe(1);
+    expect(syncJson.classification.category).toBe("done_claimed");
+    expect(syncJson.emailRequest.state).toBe("done_claimed");
+    expect(syncJson.emailRequest.brokerTicketId).toBe("SPK-55412");
+
+    // Verify .runs.jsonl NEVER recorded PII, alias addresses, or passwords!
+    const logContent = readFileSync(join(tmpDir, "household.enc.json.runs.jsonl"), "utf-8");
+    expect(logContent).not.toContain("jane@example.com");
+    expect(logContent).not.toContain("optout_spokeo@example.com");
+    expect(logContent).not.toContain("vault-secret-pw");
+    expect(logContent).not.toContain("Jane Doe");
+    expect(logContent).toContain('"transport":"smtp"');
+    expect(logContent).toContain('"transport":"imap"');
+  });
+});
