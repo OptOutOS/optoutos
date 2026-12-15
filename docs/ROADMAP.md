@@ -1,9 +1,11 @@
 # Roadmap
 
 Where OptOutOS actually stands, and what's next. Updated 2026-12-14 (Round
-17 — CIS/STIG hardening, persistent "Not me" dismissals, minimum-evidence
-confidence scoring, encrypted Web UI Settings + tooltips, USPS Pub 28 /
-opt-in US Census address verification, and authorized-agent capacity roles).
+19 — full-repo security & concurrency hardening: fail-closed BWS store,
+atomic vault writes, reload-merge concurrency safety, CLI/Web parity,
+scrubbed evidence/error URLs, fail-closed LAN BWS unlock guard, unlock
+brute-force backoff, plus Round 18's BeenVerified 38-state and That'sThem
+live search adapters and ClustrMaps offline stub).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for why this project is **not yet an MVP**, despite substantial
 working infrastructure.
@@ -15,10 +17,11 @@ install it, add themselves, and have it **actually search AND remove** their
 data from a meaningful fraction of the 12 target brokers, unattended,
 repeatably. Concretely:
 
-- [ ] Real working `search()` for **at least half** (6+/12) of the target
-      brokers (currently: **3/12 direct** — `intelius`, `spokeo`,
-      `usphonebook` — plus `advancedbackgroundchecks` with local
-      FlareSolverr).
+- [x] Real working `search()` for **at least half** (6+/12) of the target
+      brokers — ✅ **6/12 reached in Round 18**: **5 direct** (`beenverified`
+      38-state `/people/` directory, `intelius`, `spokeo`, `thatsthem` with
+      local Turnstile solver fallback, and `usphonebook`) plus
+      `advancedbackgroundchecks` with local FlareSolverr.
 - [ ] At least one **successful, verified, real removal submission** end to
       end (currently: **zero** — automated web paths either require a live
       confirmed match or fail closed on active CAPTCHA/account gates, and
@@ -59,57 +62,59 @@ Transparency, match-gated email deletion letters + reply triage, TDD
 discipline, and CI/security hygiene) is genuinely solid — but real
 end-to-end verified removals on most brokers still remain ahead.
 
-## What's built and verified (as of 2026-12-14, Round 17)
+## What's built and verified (as of 2026-12-14, Round 19)
 
-- `packages/core`: broker registry (11 registered adapters + ClustrMaps
-  unreachable placeholder note, honestly-reported search/opt-out
-  capabilities, verified `complianceEmail`/`legalEntityName`/
-  `complianceSource`/`sharedPortalFamily` metadata on 9/11 adapters, and
-  Radaris updated for its 2026-08-27 NJ court-ordered transfer), removal
-  engine with the privacy-minimization gate, minimum-evidence denominator
-  (`MIN_EVIDENCE_WEIGHT = 0.85`), fail-closed corroboration guard, ambiguity
-  tie detection, persistent encrypted "Not me" dismissals + cross-broker
-  doppelgänger scoring, and per-record `candidateId` targeting, multi-person
-  encrypted household store (`LocalEncryptedFileStore` with scrypt N=32768
-  and `BitwardenSecretsPeopleStore`) with encrypted `HouseholdSettings`,
+- `packages/core`: broker registry (**all 12 target brokers registered**,
+  honestly-reported search/opt-out capabilities, verified `complianceEmail`/
+  `legalEntityName`/`complianceSource`/`sharedPortalFamily` metadata on 9/12
+  adapters including `privacyrequest@whitepages.com`, ClustrMaps offline stub
+  for its DNS `127.0.0.1` sinkhole, and Radaris updated for its 2026-08-27
+  NJ court-ordered transfer), removal engine with the privacy-minimization
+  gate, minimum-evidence denominator (`MIN_EVIDENCE_WEIGHT = 0.85`),
+  fail-closed corroboration guard, ambiguity tie detection, persistent
+  encrypted "Not me" dismissals + cross-broker doppelgänger scoring, and
+  per-record `candidateId` targeting, multi-person encrypted household store
+  (`LocalEncryptedFileStore` with scrypt N=32768 + atomic `0o600` fsync
+  writes, and fail-closed `BitwardenSecretsPeopleStore`) with encrypted
+  `HouseholdSettings`, reload-and-merge save concurrency safety,
   `authorizationRole` (`self` / `minor_child` / `authorized_adult`),
   relationship-aware scoring, and encrypted `BrokerEmailRequestSchema`
   lifecycle persistence, offline USPS Pub 28 address standardization +
-  opt-in US Census Geocoder verification (`address/validate.ts`),
-  FlareSolverr/Byparr and Turnstile solver integrations with runtime
-  overrides and SSRF local-only URL validation, **direct live search for 3
-  brokers** (`intelius`, `spokeo`, `usphonebook`) plus
-  `advancedbackgroundchecks` via FlareSolverr, **email deletion &
-  reply-triage engine** (`packages/core/src/email/`: `jurisdictions.ts`,
-  `letter-generator.ts`, `reply-classifier.ts`), recurring-run scheduling +
-  scrubbed non-PII JSONL audit logging (`scheduling/`,
-  `logging/run-logger.ts`), and **CI repo-hygiene leak-check guardrail**
-  (`repo-hygiene.test.ts` scanning tracked and untracked non-ignored files
-  for paths, RFC1918 IPs, tokens, PEM keys, secrets, and non-allowlisted
-  emails).
+  opt-in US Census Geocoder verification (`address/validate.ts`), shared
+  stealth Playwright launcher (`browser.ts`), FlareSolverr/Byparr and
+  Turnstile solver integrations with hostname-only error redaction, runtime
+  overrides, and SSRF local-only URL validation, **live search for 6/12
+  brokers** (`beenverified` 38-state directory, `intelius`, `spokeo`,
+  `thatsthem`, `usphonebook`, plus `advancedbackgroundchecks` via
+  FlareSolverr), **email deletion & reply-triage engine**
+  (`packages/core/src/email/`: `jurisdictions.ts`, `letter-generator.ts`,
+  `reply-classifier.ts`), recurring-run scheduling + scrubbed non-PII JSONL
+  audit logging (`scheduling/`, `logging/run-logger.ts` with recursive
+  evidence-value scrubbing and torn-line recovery), and **CI repo-hygiene
+  leak-check guardrail** (`repo-hygiene.test.ts`).
 - `apps/cli`: `list-brokers`, `run` (profile-file or household-backed,
-  dry-run by default), `person add/edit/list/link`, `schedule-run`
-  (`--store`, `--broker`, `--execute`).
+  dry-run by default, PII-redacted stdout by default with `--show-pii`
+  opt-in, honoring vault settings, dismissals, and run logging), `person
+  add/edit/list/link`, `schedule-run` (`--store`, `--broker`, `--execute`,
+  honoring vault settings, dismissals, and reload-merge saves).
 - `apps/web`: Hono 5 local/LAN Web UI (`127.0.0.1:4173`, `npm run web`)
   with default HTTPS, `HttpOnly; SameSite=Strict; Secure` session cookies,
-  configurable inactivity auto-lock, strict CSP/clickjacking/Origin guards,
-  BWS and passphrase unlock, encrypted **Settings** modal (solvers, timeout,
-  paywall bypass, session timeout) with live **Test** buttons and CSP-safe
-  `?` tooltips, household/relationship CRUD with per-address Verify
-  (USPS Pub 28 + opt-in US Census) and authorization capacity roles,
-  per-person broker dashboard with email status pills, search-only-by-default
-  run control, Review & Request Transparency modal (including tie warnings,
-  "Not me" dismissals, Section 4 truthful Email Deletion Letter drafting,
-  PII inclusion/withholding cards, `mailto:` / Copy actions, Paste Broker
-  Reply triage, and regulator escalation), and non-PII audit log viewer.
+  configurable inactivity auto-lock (which also cancels in-flight browser
+  runs), strict CSP/clickjacking/Origin guards, BWS and passphrase unlock
+  with exponential brute-force/scrypt-DoS backoff and fail-closed LAN BWS
+  unlock guard (`OPTOUTOS_WEB_UNLOCK_SECRET`), authenticated
+  `/api/system/status` probes, encrypted **Settings** modal, household and
+  relationship CRUD, per-person broker dashboard, search-only-by-default
+  run control, Review & Request Transparency modal, and non-PII audit log
+  viewer.
 - **Tooling**: linting on **Rslint** (`@rslint/core`) with TypeScript 7.0
   native `.ts` config loading on Node 22.
 - CI/security: GitHub Actions CI (`lint`, `typecheck`, `build`, `test`
   across `packages/core`, `apps/cli`, and `apps/web`, plus CIS-hardened
   Docker image build with `--cap-drop=ALL --read-only` Playwright,
   default-HTTPS, and DISA STIG header smoke test), Dependabot alerts and
-  version updates, CI repo-hygiene PII/secret leak test, and **467 tests
-  passing across 51 test files** (349 core + 40 CLI + 78 web). The
+  version updates, CI repo-hygiene PII/secret leak test, and **516 tests
+  passing across 55 test files** (393 core + 41 CLI + 82 web). The
   repository follows GitHub Flow with a client-side `.githooks/pre-push`
   guard and is currently private on GitHub Free, so CodeQL is gated on
   `repository.private == false` (advanced setup excluding
@@ -117,7 +122,7 @@ end-to-end verified removals on most brokers still remain ahead.
   secret scanning are inactive while private.
 - Governance docs: README, THREAT_MODEL (incl. ToS risk note and the revised
   anti-bot policy), SECURITY, CONTRIBUTING, REQUIREMENTS, DESIGN,
-  BROKER_STATUS (15 verification rounds), FLARESOLVERR, PEOPLE_STORE,
+  BROKER_STATUS (18 verification rounds), FLARESOLVERR, PEOPLE_STORE,
   SCHEDULING, and ADAPTER_GUIDE.
 
 ## Immediate next steps (in priority order, revised 2026-09-09, Round 8)

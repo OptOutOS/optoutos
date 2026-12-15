@@ -11,7 +11,7 @@ export type RunSource =
 export type ParsedArgs =
   | { command: "help" }
   | { command: "list-brokers" }
-  | { command: "run"; broker: string; execute: boolean; source: RunSource }
+  | { command: "run"; broker: string; execute: boolean; showPii?: boolean; source: RunSource }
   | { command: "person-add"; store: StoreSelector; fields: PersonFieldsInput & { firstName: string; lastName: string } }
   | { command: "person-edit"; store: StoreSelector; id: string; fields: PersonFieldsInput }
   | { command: "person-list"; store: StoreSelector }
@@ -76,6 +76,7 @@ function parseRun(rest: string[]): ParsedArgs {
   const flags = parseFlags(rest);
   const broker = flags.get("--broker");
   const execute = flags.has("--execute");
+  const showPii = flags.has("--show-pii");
   const profilePath = flags.get("--profile");
   const personId = flags.get("--person");
 
@@ -88,12 +89,12 @@ function parseRun(rest: string[]): ParsedArgs {
   }
 
   if (profilePath) {
-    return { command: "run", broker, execute, source: { kind: "profile-file", path: profilePath } };
+    return { command: "run", broker, execute, ...(showPii ? { showPii: true } : {}), source: { kind: "profile-file", path: profilePath } };
   }
 
   if (personId) {
     const store = parseStoreSelector(flags);
-    return { command: "run", broker, execute, source: { kind: "household", store, personId } };
+    return { command: "run", broker, execute, ...(showPii ? { showPii: true } : {}), source: { kind: "household", store, personId } };
   }
 
   throw new Error(

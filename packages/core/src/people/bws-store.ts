@@ -5,49 +5,93 @@ import type { PeopleStore } from "./store.js";
 
 const execFileAsync = promisify(execFile);
 
+function isBwsNotFoundError(err: unknown): boolean {
+  const parts: string[] = [];
+  if (err instanceof Error) parts.push(err.message);
+  if (err && typeof err === "object") {
+    const rec = err as { stderr?: unknown; stdout?: unknown };
+    if (typeof rec.stderr === "string") parts.push(rec.stderr);
+    if (typeof rec.stdout === "string") parts.push(rec.stdout);
+  }
+  const combined = parts.join("\n");
+  return /\bnot[\s_-]*found\b|\b404\b|does\s+not\s+exist/i.test(combined);
+}
+
 /**
- * Bitwarden Secrets Manager-backed household store. Recommended for
- * multi-device/production use — Bitwarden handles encryption at rest and
- * backup; the household JSON never touches this machine's disk, only
- * process memory.
+ * PeopleStore backed by Bitwarden Secrets Manager (`bws` CLI).
+ * Stores the entire household JSON as a single BWS secret identified by
+ * `secretId`, authenticated via `BWS_ACCESS_TOKEN` in the environment.
  *
- * Reads BWS_ACCESS_TOKEN from the environment only (never persisted, never
- * logged) — same convention as BitwardenSecretsPiiSource in pii-sources/.
+ * Security / durability properties:
+ * - Zero plaintext household data on local disk — BWS handles encryption at rest.
+ * - Fails closed on transient CLI/network/auth/parse errors so a later `save()`
+ *   can never silently overwrite an existing household secret with `{}`.
+ * - Note: `bws secret edit` v2.1.0 only accepts `--value` via CLI argv (no stdin
+ *   option), documented in THREAT_MODEL.md for shared-host deployments.
  */
 export class BitwardenSecretsPeopleStore implements PeopleStore {
-  readonly name = "bitwarden-secrets-manager";
+  readonly name = "bws";
 
   constructor(private readonly secretId: string) {}
 
   private requireToken(): void {
     if (!process.env.BWS_ACCESS_TOKEN) {
       throw new Error(
-        "BWS_ACCESS_TOKEN is not set. Refusing to proceed without a credential source.",
+        "BWS_ACCESS_TOKEN environment variable is required for BitwardenSecretsPeopleStore",
       );
     }
   }
 
   async load(): Promise<Household> {
     this.requireToken();
+    let stdout: string;
+    try {
+      const res = await execFileAsync("bws", [
+        "secret",
+        "get",
+        this.secretId,
+        "--output",
+        "json",
+      ]);
+      stdout = res.stdout;
+    } catch (err) {
+      // Only treat an explicit "secret not found" as an uninitialized vault.
+      // Any network, auth, timeout, or CLI error MUST fail closed so callers
+      // never save an empty household over an existing Bitwarden secret.
+      if (isBwsNotFoundError(err)) {
+        return HouseholdSchema.parse({});
+      }
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Failed to load household from Bitwarden Secrets Manager: ${detail}`,
+        { cause: err },
+      );
+    }
 
     try {
-      const { stdout } = await execFileAsync("bws", ["secret", "get", this.secretId, "--output", "json"]);
-      const parsed = JSON.parse(stdout) as { value: string };
+      const parsed = JSON.parse(stdout) as { value?: unknown };
+      if (typeof parsed.value !== "string" || parsed.value.trim() === "") {
+        return HouseholdSchema.parse({});
+      }
       return HouseholdSchema.parse(JSON.parse(parsed.value));
-    } catch {
-      // Secret doesn't exist yet (first run) or bws itself failed — start
-      // from an empty household rather than surfacing a raw CLI error for
-      // what is, in the common case, just "nothing saved yet".
-      return HouseholdSchema.parse({});
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Failed to parse household from Bitwarden Secrets Manager: ${detail}`,
+        { cause: err },
+      );
     }
   }
 
   async save(household: Household): Promise<void> {
-    // Validate BEFORE calling out to bws — never let malformed data reach
-    // the secrets manager.
-    const validated = HouseholdSchema.parse(household);
     this.requireToken();
-
-    await execFileAsync("bws", ["secret", "edit", this.secretId, "--value", JSON.stringify(validated)]);
+    const validated = HouseholdSchema.parse(household);
+    await execFileAsync("bws", [
+      "secret",
+      "edit",
+      this.secretId,
+      "--value",
+      JSON.stringify(validated),
+    ]);
   }
 }

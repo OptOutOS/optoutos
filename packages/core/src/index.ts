@@ -1,4 +1,5 @@
 export * from "./pii.js";
+export * from "./browser.js";
 export * from "./flaresolverr.js";
 export * from "./turnstile-solver.js";
 export * from "./turnstile-page-helper.js";

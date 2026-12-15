@@ -512,6 +512,14 @@ async function refreshUnlockStatus() {
     }
 
     bwsUnlockBox.hidden = !isBws;
+    const bwsLanSecretRow = document.getElementById("bws-lan-secret-row");
+    const bwsLanSecretInput = document.getElementById("bws-lan-secret-input");
+    if (bwsLanSecretRow) {
+      bwsLanSecretRow.hidden = !(isBws && status.bwsLanUnlockSecretRequired);
+    }
+    if (bwsLanSecretInput) {
+      bwsLanSecretInput.value = "";
+    }
     firstTimeCallout.hidden = !isFirstTimeSetup;
     storeUnconfiguredWarning.hidden = isBws || status.storeConfigured;
     unlockForm.hidden = isBws || !status.storeConfigured;
@@ -572,7 +580,14 @@ bwsUnlockButton.addEventListener("click", async () => {
   unlockError.hidden = true;
   bwsUnlockButton.disabled = true;
   try {
-    await api("/api/unlock", { method: "POST", body: JSON.stringify({}) });
+    const bwsLanSecretInput = document.getElementById("bws-lan-secret-input");
+    const bwsLanSecretRow = document.getElementById("bws-lan-secret-row");
+    const payload =
+      bwsLanSecretRow && !bwsLanSecretRow.hidden && bwsLanSecretInput
+        ? { unlockSecret: bwsLanSecretInput.value }
+        : {};
+    await api("/api/unlock", { method: "POST", body: JSON.stringify(payload) });
+    if (bwsLanSecretInput) bwsLanSecretInput.value = "";
     showToast("Bitwarden vault unlocked.");
     await refreshUnlockStatus();
   } catch (err) {

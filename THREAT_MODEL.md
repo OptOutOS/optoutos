@@ -154,3 +154,9 @@ independently verified data path qualifies.
   mode to limit blast radius of a compromised broker-adapter script or dependency?
 - Should evidence storage encrypt at the field level (broker name in cleartext, PII
   fields encrypted) to allow audit/search without decrypting PII?
+- **Known `bws` CLI v2.1.0 limitation (shared-host deployments):** `bws secret edit`
+  currently accepts the secret value only via `--value <json>` (no stdin or file-input
+  flag exists in `bws` v2.1.0). Inside an isolated single-tenant Docker container (the
+  recommended deployment) only the container PID namespace sees `argv`; on multi-user
+  shared hosts, prefer `LocalEncryptedFileStore` or replace `bws` subprocess writes with
+  the official Bitwarden SDK when available.

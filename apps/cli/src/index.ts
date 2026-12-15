@@ -1,10 +1,14 @@
 import { readFile } from "node:fs/promises";
-import { chromium } from "playwright";
 import {
   PiiProfileSchema,
+  launchStealthBrowserPage,
   runRemoval,
+  runBrokersForPerson,
   runScheduledChecks,
   readAllowPaywallBypassFromEnv,
+  resolveEffectiveSettings,
+  setRuntimeFlareSolverrConfig,
+  setRuntimeTurnstileSolverConfig,
   JsonlRunLogger,
   runLogPathFor,
   getBrokerAdapter,
@@ -13,11 +17,70 @@ import {
   editPerson,
   listPeople,
   linkPeople,
-  personToPiiProfile,
+  type HouseholdSettings,
   type PiiProfile,
+  type BrokerRunResult,
 } from "@optoutos/core";
 import { parseArgs, type StoreSelector } from "./args.js";
 import { resolveStore } from "./store-factory.js";
+
+function applyVaultRuntimeSettings(settings: HouseholdSettings | undefined): void {
+  setRuntimeFlareSolverrConfig(
+    settings && (settings.flaresolverrUrl !== undefined || settings.flaresolverrTimeoutMs !== undefined)
+      ? { url: settings.flaresolverrUrl, timeoutMs: settings.flaresolverrTimeoutMs }
+      : null,
+  );
+  setRuntimeTurnstileSolverConfig(
+    settings?.turnstileSolverUrl ? { url: settings.turnstileSolverUrl } : null,
+  );
+}
+
+/**
+ * Strips plaintext PII from CLI stdout JSON by default (preventing accidental
+ * leakage into terminal scrollback or cron logs). Pass `--show-pii` to opt in
+ * to printing full candidate/disclosure details locally.
+ */
+export function sanitizeCliResultForStdout(
+  result: BrokerRunResult,
+  showPii = false,
+): Record<string, unknown> {
+  if (showPii) {
+    return result as unknown as Record<string, unknown>;
+  }
+  const { scoredCandidates, requestDisclosure, matchDetails, ...base } = result;
+  return {
+    ...base,
+    ...(matchDetails
+      ? {
+          matchSummary: {
+            score: matchDetails.score,
+            matchedFields: matchDetails.matchedFields,
+          },
+        }
+      : {}),
+    ...(scoredCandidates ? { candidateCount: scoredCandidates.length } : {}),
+    ...(requestDisclosure
+      ? {
+          requestDisclosure: {
+            phase: requestDisclosure.phase,
+            transport: requestDisclosure.transport,
+            fieldsSent: requestDisclosure.fieldsSent,
+            fieldsWithheld: requestDisclosure.fieldsWithheld,
+            ...(requestDisclosure.optOutPreview
+              ? {
+                  optOutPreview: {
+                    optOutUrl: requestDisclosure.optOutPreview.optOutUrl,
+                    requiredFields: requestDisclosure.optOutPreview.requiredFields,
+                    capability: requestDisclosure.optOutPreview.capability,
+                    reason: requestDisclosure.optOutPreview.reason,
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
+  };
+}
 
 const HELP_TEXT = `
 OptOutOS CLI — local-first data-broker removal, run entirely on your machine.
@@ -183,21 +246,23 @@ export async function main(argv: string[]): Promise<number> {
         );
       }
 
-      const allowPaywallBypass = readAllowPaywallBypassFromEnv();
+      const household = await store.load();
+      applyVaultRuntimeSettings(household.settings);
+      const effectiveSettings = resolveEffectiveSettings(household.settings, process.env);
+      const allowPaywallBypass = effectiveSettings.allowPaywallBypass;
       if (allowPaywallBypass) {
         console.log(
-          `[paywall-bypass] Note: OPTOUTOS_ALLOW_PAYWALL_BYPASS is set. Adapters with a verified free paywall-bypass path (most do not have one) may use it as a fallback.`,
+          `[paywall-bypass] Note: Paywall bypass is enabled. Adapters with a verified free paywall-bypass path (most do not have one) may use it as a fallback.`,
         );
       }
 
       const logger = new JsonlRunLogger(runLogPathFor(parsed.store));
-      const browser = await chromium.launch({ headless: true });
+      const session = await launchStealthBrowserPage();
       try {
-        const page = await browser.newPage();
         const summary = await runScheduledChecks({
           store,
           adapters,
-          page,
+          page: session.page,
           dryRun: !parsed.execute,
           allowPaywallBypass,
           logger,
@@ -207,7 +272,8 @@ export async function main(argv: string[]): Promise<number> {
         );
         return summary.errorCount > 0 ? 1 : 0;
       } finally {
-        await browser.close();
+        applyVaultRuntimeSettings(undefined);
+        await session.close();
       }
     } catch (err) {
       console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -223,22 +289,63 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
+  if (parsed.source.kind === "household") {
+    const source = parsed.source;
+    let store;
+    let household;
+    try {
+      store = resolveStore(source.store);
+      household = await store.load();
+    } catch (err) {
+      console.error(`Failed to load PII source: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+
+    const person = household.people.find((p) => p.id === source.personId);
+    if (!person) {
+      console.error(`Person not found: ${source.personId}`);
+      console.error(`Run 'optoutos person list --store ...' to see valid ids.`);
+      return 1;
+    }
+
+    if (!parsed.execute) {
+      console.log(
+        `[dry-run] Note: --execute was not passed. search() runs (read-only); if a confirmed match is found, no removal request will be sent — pass --execute to actually submit.`,
+      );
+    }
+
+    applyVaultRuntimeSettings(household.settings);
+    const allowPaywallBypass = resolveEffectiveSettings(household.settings, process.env).allowPaywallBypass;
+    if (allowPaywallBypass) {
+      console.log(
+        `[paywall-bypass] Note: Paywall bypass is enabled. If this broker's adapter implements a genuine, verified free bypass of a payment paywall (most do not), it may be used as a fallback when the free search finds no match.`,
+      );
+    }
+
+    const logger = new JsonlRunLogger(runLogPathFor(source.store));
+    const session = await launchStealthBrowserPage();
+    try {
+      const summary = await runBrokersForPerson({
+        store,
+        personId: person.id,
+        adapters: [adapter],
+        page: session.page,
+        dryRun: !parsed.execute,
+        allowPaywallBypass,
+        logger,
+      });
+      const result = summary.results[0];
+      console.log(JSON.stringify(sanitizeCliResultForStdout(result, Boolean(parsed.showPii)), null, 2));
+      return result.status === "failed" ? 1 : 0;
+    } finally {
+      applyVaultRuntimeSettings(undefined);
+      await session.close();
+    }
+  }
+
   let profile: PiiProfile;
   try {
-    if (parsed.source.kind === "profile-file") {
-      profile = await loadProfileFromFile(parsed.source.path);
-    } else {
-      const source = parsed.source;
-      const store = resolveStore(source.store);
-      const household = await store.load();
-      const person = household.people.find((p) => p.id === source.personId);
-      if (!person) {
-        console.error(`Person not found: ${source.personId}`);
-        console.error(`Run 'optoutos person list --store ...' to see valid ids.`);
-        return 1;
-      }
-      profile = personToPiiProfile(person, household);
-    }
+    profile = await loadProfileFromFile(parsed.source.path);
   } catch (err) {
     console.error(`Failed to load PII source: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
@@ -257,17 +364,16 @@ export async function main(argv: string[]): Promise<number> {
     );
   }
 
-  const browser = await chromium.launch({ headless: true });
+  const session = await launchStealthBrowserPage();
   try {
-    const page = await browser.newPage();
-    const result = await runRemoval(adapter, page, profile, {
+    const result = await runRemoval(adapter, session.page, profile, {
       dryRun: !parsed.execute,
       allowPaywallBypass,
     });
 
-    console.log(JSON.stringify(result, null, 2));
+    console.log(JSON.stringify(sanitizeCliResultForStdout(result, Boolean(parsed.showPii)), null, 2));
     return result.status === "failed" ? 1 : 0;
   } finally {
-    await browser.close();
+    await session.close();
   }
 }

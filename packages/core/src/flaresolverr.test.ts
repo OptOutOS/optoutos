@@ -75,4 +75,34 @@ describe("FlareSolverr / Byparr client resilience", () => {
     expect(caught).not.toContain("Doe");
     expect(caught).not.toContain("90210");
   });
+
+  it("redacts URL paths containing PII names when FlareSolverr returns an unresolved challenge body", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          status: "ok",
+          solution: {
+            url: "https://www.advancedbackgroundchecks.com/find/name/Jane-Doe?zip=90210",
+            status: 403,
+            response: "<html><title>Just a moment...</title><body>cf-turnstile</body></html>",
+            cookies: [],
+            userAgent: "Mozilla/5.0",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const client = new FlareSolverrClient("http://flaresolverr:8191");
+    let caught = "";
+    try {
+      await client.solve("https://www.advancedbackgroundchecks.com/find/name/Jane-Doe?zip=90210");
+    } catch (err) {
+      caught = err instanceof Error ? err.message : String(err);
+    }
+    expect(caught).toContain("www.advancedbackgroundchecks.com");
+    expect(caught).not.toContain("Jane");
+    expect(caught).not.toContain("Doe");
+    expect(caught).not.toContain("90210");
+  });
 });

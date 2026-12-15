@@ -92,6 +92,43 @@ describe("JsonlRunLogger", () => {
     expect(entry.error).toContain("[redacted-path]");
   });
 
+  it("scrubs URLs, emails, and local paths inside evidence string values (e.g. evidence.reason)", async () => {
+    const logger = new JsonlRunLogger(logPath);
+    await logger.record({
+      personId: "person-1",
+      result: {
+        ...dummyResult,
+        status: "requires_manual_verification",
+        evidence: {
+          blockedCode: "TURNSTILE_CHALLENGE",
+          reason:
+            "Turnstile solver failed for https://thatsthem.com/name/Jane-Secret/Seattle-WA (contact jane@secret.example)",
+        },
+      },
+    });
+
+    const raw = await readFile(logPath, "utf-8");
+    expect(raw).not.toContain("Jane-Secret");
+    expect(raw).not.toContain("Seattle-WA");
+    expect(raw).not.toContain("jane@secret.example");
+    const entry = JSON.parse(raw.trim());
+    expect(entry.evidence.reason).toContain("[redacted-url]");
+    expect(entry.evidence.reason).toContain("[redacted-email]");
+  });
+
+  it("skips torn/corrupted JSONL lines in readAll() instead of crashing the whole log", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    const logger = new JsonlRunLogger(logPath);
+    await logger.record({ personId: "person-1", result: dummyResult });
+    const existing = await readFile(logPath, "utf-8");
+    await writeFile(logPath, `${existing}{"broken-torn-line":\n`, "utf-8");
+    await logger.record({ personId: "person-2", result: dummyResult });
+
+    const all = await logger.readAll();
+    expect(all).toHaveLength(2);
+    expect(all.map((e) => e.personId)).toEqual(["person-1", "person-2"]);
+  });
+
   it("never persists raw name/email/address fields even if accidentally present in evidence", async () => {
     const logger = new JsonlRunLogger(logPath);
     const contaminated: RemovalResult = {
