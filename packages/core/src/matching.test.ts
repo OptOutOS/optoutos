@@ -72,19 +72,19 @@ describe("scoreCandidate", () => {
     expect(result.matchedFields).toEqual([]);
   });
 
-  it("does not penalize a sparse-but-consistent broker listing (score is normalized by available fields)", () => {
+  it("clears the threshold for a consistent name+city+state listing without falsely claiming 100% certainty", () => {
     const candidate: SearchCandidate = {
       candidateId: "c4",
       observedName: "John Smith",
       observedCity: "Seattle",
       observedState: "WA",
-      // No phone/email/zip shown by this broker at all.
+      // No phone/email/zip/age shown by this broker at all.
     };
 
     const result = scoreCandidate(candidate, fullProfile);
 
-    expect(result.score).toBeCloseTo(1.0, 2);
     expect(result.score).toBeGreaterThanOrEqual(MATCH_CONFIDENCE_THRESHOLD);
+    expect(result.score).toBeLessThan(0.9);
   });
 
   it("returns a score of 0 when the candidate has no comparable fields at all", () => {
@@ -166,8 +166,70 @@ describe("scoreCandidate", () => {
     };
 
     const result = scoreCandidate(candidate, multiAddrProfile);
-    expect(result.score).toBeCloseTo(1.0, 2);
+    expect(result.score).toBeGreaterThanOrEqual(0.9);
     expect(result.matchedFields).toEqual(expect.arrayContaining(["name", "city", "state", "zip"]));
+  });
+
+  it("NEVER scores 100% or clears the 60% gate when only first and last name are entered", () => {
+    const nameOnlyProfile: PiiProfile = {
+      firstName: "John",
+      lastName: "Smith",
+      emails: [],
+      phones: [],
+      addresses: [],
+      relatives: [],
+    };
+    const strangerA = scoreCandidate(
+      { candidateId: "s1", observedName: "John Smith", observedCity: "Temple", observedState: "TX" },
+      nameOnlyProfile,
+    );
+    const strangerB = scoreCandidate(
+      { candidateId: "s2", observedName: "John B Smith", observedCity: "Grayslake", observedState: "IL" },
+      nameOnlyProfile,
+    );
+
+    expect(strangerA.score).toBeLessThan(MATCH_CONFIDENCE_THRESHOLD);
+    expect(strangerB.score).toBeLessThan(MATCH_CONFIDENCE_THRESHOLD);
+    expect(strangerA.score).toBeLessThanOrEqual(0.4);
+    expect(strangerA.signals.some((s) => s.field === "corroboration" && !s.matched)).toBe(true);
+  });
+
+  it("keeps name + state alone below the 60% takedown threshold", () => {
+    const stateOnlyProfile: PiiProfile = {
+      firstName: "John",
+      lastName: "Smith",
+      emails: [],
+      phones: [],
+      addresses: [{ street: "", city: "", state: "TX", zip: "", country: "US" }],
+      relatives: [],
+    };
+    const res = scoreCandidate(
+      { candidateId: "tx1", observedName: "John Smith", observedCity: "Austin", observedState: "TX" },
+      stateOnlyProfile,
+    );
+
+    expect(res.score).toBeLessThan(MATCH_CONFIDENCE_THRESHOLD);
+    expect(res.score).toBeLessThan(0.6);
+  });
+
+  it("rewards matching middle name/initial and penalizes contradicting middle name/initial", () => {
+    const profileWithMiddle: PiiProfile = {
+      ...fullProfile,
+      middleName: "Edward",
+    };
+    const sameMiddle = scoreCandidate(
+      { candidateId: "m-ok", observedName: "John E Smith", observedCity: "Seattle", observedState: "WA" },
+      profileWithMiddle,
+    );
+    const wrongMiddle = scoreCandidate(
+      { candidateId: "m-bad", observedName: "John Clifford Smith", observedCity: "Seattle", observedState: "WA" },
+      profileWithMiddle,
+    );
+
+    expect(sameMiddle.matchedFields).toContain("middleName");
+    expect(wrongMiddle.matchedFields).not.toContain("middleName");
+    expect(wrongMiddle.signals.find((s) => s.field === "middleName")?.matched).toBe(false);
+    expect(sameMiddle.score).toBeGreaterThan(wrongMiddle.score);
   });
 
   it("scores observedAgeRange against fullProfile.dateOfBirth when both are present", () => {
@@ -188,6 +250,26 @@ describe("scoreCandidate", () => {
     expect(matchingAge.matchedFields).toContain("age");
     expect(wrongAge.matchedFields).not.toContain("age");
     expect(matchingAge.score).toBeGreaterThan(wrongAge.score);
+  });
+
+  it("flags ambiguous ties when multiple active candidates share the top score", async () => {
+    const { detectAmbiguousMatches } = await import("./index.js");
+    const nameOnlyProfile: PiiProfile = {
+      firstName: "John",
+      lastName: "Smith",
+      emails: [],
+      phones: [],
+      addresses: [],
+      relatives: [],
+    };
+    const scored = [
+      scoreCandidate({ candidateId: "a", observedName: "John Smith", observedCity: "Austin", observedState: "TX" }, nameOnlyProfile),
+      scoreCandidate({ candidateId: "b", observedName: "John Smith", observedCity: "Denver", observedState: "CO" }, nameOnlyProfile),
+    ];
+    const summary = detectAmbiguousMatches(scored);
+    expect(summary.ambiguous).toBe(true);
+    expect(summary.tiedCount).toBe(2);
+    expect(summary.tiedCandidateIds).toEqual(["a", "b"]);
   });
 });
 

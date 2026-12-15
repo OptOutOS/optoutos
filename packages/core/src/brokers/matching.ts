@@ -71,6 +71,52 @@ const NAME_SUFFIXES = new Set(["jr", "sr", "ii", "iii", "iv", "v", "2nd", "3rd",
 const DOPPELGANGER_PENALTY = 0.35;
 
 /**
+ * Minimum denominator used when normalizing field match weights into a 0..1
+ * confidence score. Prevents sparse profiles (e.g., first+last name only, or
+ * name+state only) from dividing by a tiny totalWeight and falsely reaching
+ * 100% or clearing the 60% takedown gate for every stranger sharing a name.
+ */
+export const MIN_EVIDENCE_WEIGHT = 0.85;
+
+export interface AmbiguitySummary {
+  ambiguous: boolean;
+  topScore: number;
+  tiedCount: number;
+  tiedCandidateIds: string[];
+}
+
+/**
+ * Detects when multiple active (non-dismissed) candidates tie for the top
+ * confidence score — e.g., when a profile only contains a name or broad
+ * state and several people match equally.
+ */
+export function detectAmbiguousMatches(
+  scored: readonly MatchScoreResult[],
+  minScoreToFlag = 0.3,
+): AmbiguitySummary {
+  const active = scored.filter((m) => !m.dismissed);
+  if (active.length < 2) {
+    return {
+      ambiguous: false,
+      topScore: active[0]?.score ?? 0,
+      tiedCount: active.length,
+      tiedCandidateIds: active.map((m) => m.candidate.candidateId),
+    };
+  }
+  const topScore = Math.max(...active.map((m) => m.score));
+  if (topScore < minScoreToFlag) {
+    return { ambiguous: false, topScore, tiedCount: 0, tiedCandidateIds: [] };
+  }
+  const tied = active.filter((m) => Math.abs(m.score - topScore) <= 0.01);
+  return {
+    ambiguous: tied.length >= 2,
+    topScore,
+    tiedCount: tied.length,
+    tiedCandidateIds: tied.map((m) => m.candidate.candidateId),
+  };
+}
+
+/**
  * Canonicalizes a broker profile URL for dismissal matching so query params,
  * fragments, host casing, and trailing slashes do not defeat suppression.
  */
@@ -360,6 +406,16 @@ export function scoreCandidate(
     (candName.includes(firstNorm) || (firstNorm.length >= 3 && candName.includes(firstNorm.slice(0, 3))));
   weight("name", !!candidate.observedName, 0.3, nameMatch, candidate.observedName);
 
+  // Middle name / initial: only scored when BOTH the local profile and the broker
+  // display a middle token. A mismatch carries extra weight so a different middle
+  // name actively lowers confidence instead of being silently ignored.
+  const profileMiddle = normalize(fullProfile.middleName);
+  const candMiddle = extractMiddleToken(candidate.observedName);
+  if (profileMiddle && candMiddle) {
+    const midMatch = middleTokensMatch(profileMiddle, candMiddle);
+    weight("middleName", true, midMatch ? 0.1 : 0.15, midMatch, candMiddle.toUpperCase());
+  }
+
   // Age (only scored when BOTH broker shows an age and local profile includes dateOfBirth)
   const profileAge = computeAgeFromDob(fullProfile.dateOfBirth);
   weight(
@@ -437,7 +493,31 @@ export function scoreCandidate(
     weight("relatives", true, 0.1, relativeMatch, candidate.observedRelatives.slice(0, 3).join(", "));
   }
 
-  let normalizedScore = totalWeight > 0 ? score / totalWeight : 0;
+  const denominator = Math.max(totalWeight, MIN_EVIDENCE_WEIGHT);
+  let normalizedScore = totalWeight > 0 ? score / denominator : 0;
+
+  // Fail-closed corroboration guard: name (even with middle name or broad state
+  // alone) is never enough to claim high confidence or pass the 60% takedown gate.
+  const specificCorroborationFields = new Set([
+    "city",
+    "zip",
+    "street",
+    "age",
+    "phone",
+    "email",
+    "relatives",
+  ]);
+  const hasSpecificCorroboration = matchedFields.some((f) => specificCorroborationFields.has(f));
+  if (matchedFields.length > 0 && !hasSpecificCorroboration) {
+    normalizedScore = Math.min(normalizedScore, 0.55);
+    signals.push({
+      field: "corroboration",
+      weight: 0,
+      matched: false,
+      observed: "Name/state alone cannot confirm identity — add city, ZIP, DOB, phone, or email",
+    });
+  }
+
   let doppelgangerMatch: DoppelgangerMatchInfo | undefined;
 
   const doppelganger = findDismissedDoppelganger(
