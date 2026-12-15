@@ -1238,11 +1238,41 @@ input:focus, textarea:focus, select:focus {
 
 /* ==================== RELATIONSHIPS ==================== */
 
+.rel-builder-hint {
+  margin: -0.35rem 0 0.85rem;
+}
 .rel-builder {
   display: grid;
-  grid-template-columns: 1fr 160px 1fr auto;
+  grid-template-columns: 1fr minmax(185px, 210px) 1fr auto;
   gap: 0.75rem;
   align-items: end;
+}
+.rel-submit-wrap {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.rel-preview {
+  margin-top: 0.85rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+  color: var(--text);
+}
+.rel-preview strong {
+  color: var(--text);
+  font-weight: 650;
+}
+.rel-preview .rel-preview-sub {
+  color: var(--muted);
+  margin-left: 0.4rem;
+  font-size: 0.8rem;
+}
+.rel-preview.rel-preview-warn {
+  border-color: var(--amber);
+  color: var(--amber);
 }
 
 .rel-cards { display: grid; gap: 0.65rem; }

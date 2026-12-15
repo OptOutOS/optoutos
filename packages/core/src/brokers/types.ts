@@ -4,7 +4,11 @@ import type { MatchScoreResult, SearchCandidate } from "./matching.js";
 
 export type RemovalMethod = "api" | "form" | "email";
 
-export type SearchCapability = "working" | "requires_flaresolverr" | "blocked_manual";
+export type SearchCapability =
+  | "working"
+  | "requires_flaresolverr"
+  | "requires_turnstile_solver"
+  | "blocked_manual";
 
 export interface SharedPortalFamily {
   readonly portalName: string;
