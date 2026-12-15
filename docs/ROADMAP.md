@@ -1,11 +1,12 @@
 # Roadmap
 
 Where OptOutOS actually stands, and what's next. Updated 2026-12-14 (Round
-15 — CI repo-hygiene leak check, verified broker compliance contacts, and
-match-gated Email Deletion Letter & Reply Triage workflow). This is an
-honesty document, not a marketing one — see "MVP definition" below for why
-this project is **not yet an MVP**, despite substantial working
-infrastructure.
+17 — CIS/STIG hardening, persistent "Not me" dismissals, minimum-evidence
+confidence scoring, encrypted Web UI Settings + tooltips, USPS Pub 28 /
+opt-in US Census address verification, and authorized-agent capacity roles).
+This is an honesty document, not a marketing one — see "MVP definition"
+below for why this project is **not yet an MVP**, despite substantial
+working infrastructure.
 
 ## MVP definition (what "done" looks like for v0.1)
 
@@ -58,44 +59,59 @@ Transparency, match-gated email deletion letters + reply triage, TDD
 discipline, and CI/security hygiene) is genuinely solid — but real
 end-to-end verified removals on most brokers still remain ahead.
 
-## What's built and verified (as of 2026-12-14, Round 15)
+## What's built and verified (as of 2026-12-14, Round 17)
 
 - `packages/core`: broker registry (11 registered adapters + ClustrMaps
   unreachable placeholder note, honestly-reported search/opt-out
   capabilities, verified `complianceEmail`/`legalEntityName`/
   `complianceSource`/`sharedPortalFamily` metadata on 9/11 adapters, and
   Radaris updated for its 2026-08-27 NJ court-ordered transfer), removal
-  engine with the privacy-minimization gate and per-record `candidateId`
-  targeting, multi-person encrypted household store (`LocalEncryptedFileStore`
-  and `BitwardenSecretsPeopleStore`) with relationship-aware scoring and
-  encrypted `BrokerEmailRequestSchema` lifecycle persistence, FlareSolverr
-  and Turnstile solver integrations, **direct live search for 3 brokers**
-  (`intelius`, `spokeo`, `usphonebook`) plus `advancedbackgroundchecks` via
-  FlareSolverr, **email deletion & reply-triage engine**
-  (`packages/core/src/email/`: `jurisdictions.ts`, `letter-generator.ts`,
-  `reply-classifier.ts`), recurring-run scheduling + scrubbed non-PII JSONL
-  audit logging (`scheduling/`, `logging/run-logger.ts`), and **CI
-  repo-hygiene leak-check guardrail** (`repo-hygiene.test.ts` scanning
-  tracked and untracked non-ignored files for paths, RFC1918 IPs, tokens,
-  PEM keys, secrets, and non-allowlisted emails).
+  engine with the privacy-minimization gate, minimum-evidence denominator
+  (`MIN_EVIDENCE_WEIGHT = 0.85`), fail-closed corroboration guard, ambiguity
+  tie detection, persistent encrypted "Not me" dismissals + cross-broker
+  doppelgänger scoring, and per-record `candidateId` targeting, multi-person
+  encrypted household store (`LocalEncryptedFileStore` with scrypt N=32768
+  and `BitwardenSecretsPeopleStore`) with encrypted `HouseholdSettings`,
+  `authorizationRole` (`self` / `minor_child` / `authorized_adult`),
+  relationship-aware scoring, and encrypted `BrokerEmailRequestSchema`
+  lifecycle persistence, offline USPS Pub 28 address standardization +
+  opt-in US Census Geocoder verification (`address/validate.ts`),
+  FlareSolverr/Byparr and Turnstile solver integrations with runtime
+  overrides and SSRF local-only URL validation, **direct live search for 3
+  brokers** (`intelius`, `spokeo`, `usphonebook`) plus
+  `advancedbackgroundchecks` via FlareSolverr, **email deletion &
+  reply-triage engine** (`packages/core/src/email/`: `jurisdictions.ts`,
+  `letter-generator.ts`, `reply-classifier.ts`), recurring-run scheduling +
+  scrubbed non-PII JSONL audit logging (`scheduling/`,
+  `logging/run-logger.ts`), and **CI repo-hygiene leak-check guardrail**
+  (`repo-hygiene.test.ts` scanning tracked and untracked non-ignored files
+  for paths, RFC1918 IPs, tokens, PEM keys, secrets, and non-allowlisted
+  emails).
 - `apps/cli`: `list-brokers`, `run` (profile-file or household-backed,
   dry-run by default), `person add/edit/list/link`, `schedule-run`
   (`--store`, `--broker`, `--execute`).
-- `apps/web`: Hono local-only Web UI (`127.0.0.1:4173`, `npm run web`)
-  with BWS and passphrase unlock, household/relationship CRUD, per-person
-  broker dashboard with email status pills, search-only-by-default run
-  control, Review & Request Transparency modal (including Section 4 Email
-  Deletion Letter drafting, PII inclusion/withholding cards, `mailto:` /
-  Copy actions, Paste Broker Reply triage, and regulator escalation), and
-  non-PII audit log viewer.
+- `apps/web`: Hono 5 local/LAN Web UI (`127.0.0.1:4173`, `npm run web`)
+  with default HTTPS, `HttpOnly; SameSite=Strict; Secure` session cookies,
+  configurable inactivity auto-lock, strict CSP/clickjacking/Origin guards,
+  BWS and passphrase unlock, encrypted **Settings** modal (solvers, timeout,
+  paywall bypass, session timeout) with live **Test** buttons and CSP-safe
+  `?` tooltips, household/relationship CRUD with per-address Verify
+  (USPS Pub 28 + opt-in US Census) and authorization capacity roles,
+  per-person broker dashboard with email status pills, search-only-by-default
+  run control, Review & Request Transparency modal (including tie warnings,
+  "Not me" dismissals, Section 4 truthful Email Deletion Letter drafting,
+  PII inclusion/withholding cards, `mailto:` / Copy actions, Paste Broker
+  Reply triage, and regulator escalation), and non-PII audit log viewer.
 - **Tooling**: linting on **Rslint** (`@rslint/core`) with TypeScript 7.0
   native `.ts` config loading on Node 22.
 - CI/security: GitHub Actions CI (`lint`, `typecheck`, `build`, `test`
-  across `packages/core`, `apps/cli`, and `apps/web`, plus Docker image
-  build and live default-HTTPS container smoke test), Dependabot alerts and
-  version updates, CI repo-hygiene PII/secret leak test, and **433 tests
-  passing across 41 test files** (324 core + 40 CLI + 69 web). The repository is
-  currently private on GitHub Free, so CodeQL is gated on
+  across `packages/core`, `apps/cli`, and `apps/web`, plus CIS-hardened
+  Docker image build with `--cap-drop=ALL --read-only` Playwright,
+  default-HTTPS, and DISA STIG header smoke test), Dependabot alerts and
+  version updates, CI repo-hygiene PII/secret leak test, and **467 tests
+  passing across 51 test files** (349 core + 40 CLI + 78 web). The
+  repository follows GitHub Flow with a client-side `.githooks/pre-push`
+  guard and is currently private on GitHub Free, so CodeQL is gated on
   `repository.private == false` (advanced setup excluding
   `__fixtures__/**`, ready if made public) and GitHub branch protection /
   secret scanning are inactive while private.

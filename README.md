@@ -94,19 +94,25 @@ Phone Book), 1 requires local FlareSolverr (Advanced Background Checks),
 and 7 are manual-only (honestly reporting `requires_manual_verification`
 with 0 PII sent; Radaris.com is no longer operating as a live people-search
 broker following its 2026-08-27 NJ court-ordered transfer). A functional
-local Web UI (BWS and passphrase unlock, full household and relationship
-CRUD, per-person broker dashboard, issue #15 run control with mandatory
-search-only default, live progress, Review & Request Transparency modal
-showing candidate match signals and exact sent/withheld fields, targeted
-per-record takedown, **issue #9 match-gated Email Deletion Letter &
-Follow-Up workflow** across 9 brokers with verified compliance emails, 25
-privacy-law jurisdictions + California DROP, local Paste Broker Reply
-triage, and encrypted request lifecycle tracking, plus a non-PII audit log
-viewer) is built and packaged as a multi-stage Docker / Rancher Desktop
-container (`Dockerfile`, `compose.yml`, `docs/DOCKER.md`), backed by 433
-passing tests (including a CI repo-hygiene PII/secret leak-check guardrail
-and a live CI container build and default-HTTPS smoke test). Zero real removal
-submissions have completed end to end yet. See
+local Web UI (BWS and passphrase unlock, encrypted **Settings** modal for
+solvers, paywall bypass, and idle auto-lock, CSP-safe tooltips, full
+household and relationship CRUD with offline USPS Pub 28 address
+standardization + opt-in US Census Geocoder verification, per-person
+authorized-agent capacity roles, per-person broker dashboard, issue #15 run
+control with mandatory search-only default, live progress, Review & Request
+Transparency modal showing minimum-evidence-gated match signals, tie
+warnings, persistent encrypted **"Not me"** dismissals + cross-broker
+doppelgänger scoring, exact sent/withheld fields, targeted per-record
+takedown, **issue #9 match-gated Email Deletion Letter & Follow-Up workflow**
+across 9 brokers with verified compliance emails, 25 privacy-law
+jurisdictions + California DROP, local Paste Broker Reply triage, and
+encrypted request lifecycle tracking, plus a non-PII audit log viewer) is
+built and packaged as a CIS-hardened multi-stage Docker / Rancher Desktop
+container (`Dockerfile`, `compose.yml`, `docs/DOCKER.md`,
+`docs/SECURITY_BENCHMARKS.md`), backed by **467 passing tests** (including a
+CI repo-hygiene PII/secret leak-check guardrail and a live CI CIS-hardened
+container build, default-HTTPS, and DISA STIG header smoke test). Zero real
+removal submissions have completed end to end yet. See
 [docs/ROADMAP.md](docs/ROADMAP.md) for the honest current state and
 priorities, and the [wiki's Project Status & MVP page](https://github.com/OptOutOS/optoutos/wiki/Project-Status-and-MVP)
 for a human-readable summary.
