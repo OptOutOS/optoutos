@@ -40,7 +40,26 @@ import {
   getHouseholdSettings,
   updateHouseholdSettings,
   resolveEffectiveSettings,
+  resolveEmailTransportRuntimeConfig,
+  sanitizeHouseholdSettingsForClient,
   validateLocalSolverUrl,
+  MAIL_PROVIDER_PRESETS,
+  buildBrokerAliasAddress,
+  countSmtpEmailsSentLast24h,
+  EmailRateLimitError,
+  sendRemovalEmailViaTransport,
+  syncBrokerRepliesViaImap,
+  sendSmtpEmail,
+  testSmtpConnection,
+  testImapConnection,
+  fetchBrokerRepliesViaImap,
+  type EmailTransportSettingsPatch,
+  type SmtpMessage,
+  type SmtpSendResult,
+  type SmtpTransportConfig,
+  type ImapTransportConfig,
+  type ImapReplyQuery,
+  type FetchedImapReply,
   setRuntimeFlareSolverrConfig,
   setRuntimeTurnstileSolverConfig,
   probeTurnstileSolver,
@@ -165,6 +184,11 @@ export interface WebServerOptions {
   sessionIdleTimeoutMs?: number;
   /** Clock provider for deterministic idle-timeout testing (defaults to Date.now). */
   now?: () => number;
+  /** Optional test overrides for SMTP / IMAP network transport calls. */
+  sendSmtpEmailFn?: (config: SmtpTransportConfig, message: SmtpMessage) => Promise<SmtpSendResult>;
+  testSmtpFn?: (config: SmtpTransportConfig) => Promise<{ ok: true; host: string; port: number }>;
+  testImapFn?: (config: ImapTransportConfig) => Promise<{ ok: true; host: string; port: number; mailbox: string }>;
+  fetchImapRepliesFn?: (config: ImapTransportConfig, query: ImapReplyQuery) => Promise<FetchedImapReply[]>;
 }
 
 function isZodError(err: unknown): err is { issues: Array<{ path?: unknown[]; message?: string }> } {
@@ -513,8 +537,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const stored = await getHouseholdSettings(ctx.store);
     applyRuntimeSettings(stored);
     return c.json({
-      saved: stored,
+      saved: sanitizeHouseholdSettingsForClient(stored),
       effective: resolveEffectiveSettings(stored, process.env, defaultIdleMinutes),
+      mailPresets: MAIL_PROVIDER_PRESETS,
     });
   });
 
@@ -576,17 +601,124 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
       patch.sessionIdleMinutes = raw.sessionIdleMinutes;
     }
+    if ("emailTransport" in raw) {
+      if (raw.emailTransport === null) {
+        patch.emailTransport = null;
+      } else if (typeof raw.emailTransport === "object" && !Array.isArray(raw.emailTransport)) {
+        patch.emailTransport = raw.emailTransport as EmailTransportSettingsPatch;
+      } else {
+        return c.json({ error: "emailTransport must be an object or null." }, 400);
+      }
+    }
 
     try {
       const updated = await updateHouseholdSettings(ctx.store, patch);
       applyRuntimeSettings(updated);
       return c.json({
-        saved: updated,
+        saved: sanitizeHouseholdSettingsForClient(updated),
         effective: resolveEffectiveSettings(updated, process.env, defaultIdleMinutes),
+        mailPresets: MAIL_PROVIDER_PRESETS,
       });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
+  });
+
+  app.post("/api/settings/test-email", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const parsed = await c.req.json<unknown>().catch(() => ({}));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsed as Record<string, unknown>;
+    const target =
+      body.target === "smtp" || body.target === "imap" || body.target === "both"
+        ? body.target
+        : "both";
+
+    const stored = await getHouseholdSettings(ctx.store);
+    const override =
+      body.emailTransport &&
+      typeof body.emailTransport === "object" &&
+      !Array.isArray(body.emailTransport)
+        ? (body.emailTransport as EmailTransportSettingsPatch)
+        : undefined;
+
+    const mergedSaved: HouseholdSettings = override
+      ? {
+          ...stored,
+          emailTransport: {
+            ...(stored.emailTransport ?? {}),
+            ...(typeof override.smtpHost === "string" && override.smtpHost.trim()
+              ? { smtpHost: override.smtpHost.trim() }
+              : {}),
+            ...(typeof override.smtpPort === "number" && Number.isInteger(override.smtpPort)
+              ? { smtpPort: override.smtpPort }
+              : {}),
+            ...(override.smtpSecurity === "tls" || override.smtpSecurity === "starttls"
+              ? { smtpSecurity: override.smtpSecurity }
+              : {}),
+            ...(typeof override.imapHost === "string" && override.imapHost.trim()
+              ? { imapHost: override.imapHost.trim() }
+              : {}),
+            ...(typeof override.imapPort === "number" && Number.isInteger(override.imapPort)
+              ? { imapPort: override.imapPort }
+              : {}),
+            ...(typeof override.username === "string" && override.username.trim()
+              ? { username: override.username.trim() }
+              : {}),
+            ...(typeof override.fromAddress === "string" && override.fromAddress.trim()
+              ? { fromAddress: override.fromAddress.trim() }
+              : {}),
+            ...(typeof override.password === "string" && override.password.length > 0
+              ? { password: override.password }
+              : {}),
+            ...(typeof override.imapPassword === "string" && override.imapPassword.length > 0
+              ? { imapPassword: override.imapPassword }
+              : {}),
+          },
+        }
+      : stored;
+
+    const runtime = resolveEmailTransportRuntimeConfig(mergedSaved, process.env);
+    const runTestSmtp = options.testSmtpFn ?? testSmtpConnection;
+    const runTestImap = options.testImapFn ?? testImapConnection;
+
+    const smtpResult: { ok: boolean; host?: string; port?: number; error?: string } | undefined =
+      target === "smtp" || target === "both"
+        ? runtime.smtp
+          ? await runTestSmtp(runtime.smtp)
+              .then((res) => ({ ok: true, host: res.host, port: res.port }))
+              .catch((err: unknown) => ({
+                ok: false,
+                error: err instanceof Error ? err.message : String(err),
+              }))
+          : { ok: false, error: "SMTP host, username, password, and From address are required." }
+        : undefined;
+
+    const imapResult:
+      | { ok: boolean; host?: string; port?: number; mailbox?: string; error?: string }
+      | undefined =
+      target === "imap" || target === "both"
+        ? runtime.imap
+          ? await runTestImap(runtime.imap)
+              .then((res) => ({ ok: true, host: res.host, port: res.port, mailbox: res.mailbox }))
+              .catch((err: unknown) => ({
+                ok: false,
+                error: err instanceof Error ? err.message : String(err),
+              }))
+          : { ok: false, error: "IMAP host, username, and password are required." }
+        : undefined;
+
+    const overallOk =
+      (smtpResult === undefined || smtpResult.ok) && (imapResult === undefined || imapResult.ok);
+
+    return c.json({
+      ok: overallOk,
+      ...(smtpResult !== undefined ? { smtp: smtpResult } : {}),
+      ...(imapResult !== undefined ? { imap: imapResult } : {}),
+    });
   });
 
   app.post("/api/settings/test-solver", async (c) => {
@@ -1086,6 +1218,26 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     }
 
     const existing = person.brokerRunHistory[brokerId]?.emailRequest;
+    const runtimeMail = resolveEmailTransportRuntimeConfig(household.settings, process.env);
+    let replyAlias: string | undefined;
+    if (runtimeMail.smtpConfigured && runtimeMail.fromAddress) {
+      try {
+        replyAlias =
+          existing?.replyAlias ??
+          buildBrokerAliasAddress(
+            {
+              fromAddress: runtimeMail.fromAddress,
+              aliasStrategy: runtimeMail.aliasStrategy,
+              aliasDomain: runtimeMail.aliasDomain,
+              aliasPrefix: runtimeMail.aliasPrefix,
+            },
+            brokerId,
+          );
+      } catch {
+        replyAlias = undefined;
+      }
+    }
+
     let draft;
     try {
       if (kind === "initial") {
@@ -1119,6 +1271,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           allowedProfileHosts,
           authorizationRole: person.authorizationRole,
           writtenPermissionOnFile: person.writtenPermissionOnFile,
+          replyToEmail: replyAlias,
         });
       } else {
         if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
@@ -1155,6 +1308,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           allowedProfileHosts,
           authorizationRole: person.authorizationRole,
           writtenPermissionOnFile: person.writtenPermissionOnFile,
+          replyToEmail: replyAlias,
         });
       }
     } catch (err) {
@@ -1173,6 +1327,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         sharedPortalFamily: adapter.sharedPortalFamily ?? null,
       },
       existingEmailRequest: existing ?? null,
+      emailTransport: {
+        smtpConfigured: runtimeMail.smtpConfigured,
+        imapConfigured: runtimeMail.imapConfigured,
+        replyAlias: replyAlias ?? null,
+        maxEmailsPerDay: runtimeMail.maxEmailsPerDay,
+        sentLast24h: countSmtpEmailsSentLast24h(household, now()),
+      },
     });
   });
 
@@ -1303,6 +1464,283 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
       await record("submitted", { method: "email", replyClass: classification.category, ref: existing.ref });
       return c.json({ classification, emailRequest });
+    });
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/email-send", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const parsedBody = await c.req.json<unknown>().catch(() => undefined);
+    if (
+      parsedBody === undefined ||
+      typeof parsedBody !== "object" ||
+      parsedBody === null ||
+      Array.isArray(parsedBody)
+    ) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsedBody as Record<string, unknown>;
+    const kind = typeof body.kind === "string" ? body.kind : "initial";
+    if (!["initial", "refuse_id", "overdue_reminder", "final_notice"].includes(kind)) {
+      return c.json({ error: "Unknown email draft kind." }, 400);
+    }
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+    const adapter = resolveAdapter(brokerId);
+    if (!adapter) return c.json({ error: "Broker not found." }, 404);
+    if (!adapter.complianceEmail) {
+      return c.json({ error: `${adapter.brokerName} does not have a verified compliance email address.` }, 400);
+    }
+
+    const allowedProfileHosts = [adapter.optOutUrl, adapter.searchUrl]
+      .flatMap((raw) => {
+        if (!raw) return [];
+        try {
+          return [new URL(raw).hostname];
+        } catch {
+          return [];
+        }
+      });
+
+    return serializeEmailStatus(`${personId}:${brokerId}`, async () => {
+      const household = await ctx.store.load();
+      const person = household.people.find((entry) => entry.id === personId);
+      if (!person) return c.json({ error: "Person not found." }, 404);
+
+      const runtimeMail = resolveEmailTransportRuntimeConfig(household.settings, process.env);
+      if (!runtimeMail.smtpConfigured || !runtimeMail.fromAddress) {
+        return c.json(
+          { error: "SMTP email transport is not configured. Open Settings -> Automated Email Transport first." },
+          400,
+        );
+      }
+
+      const existing = person.brokerRunHistory[brokerId]?.emailRequest;
+      let replyAlias: string;
+      try {
+        replyAlias =
+          existing?.replyAlias ??
+          buildBrokerAliasAddress(
+            {
+              fromAddress: runtimeMail.fromAddress,
+              aliasStrategy: runtimeMail.aliasStrategy,
+              aliasDomain: runtimeMail.aliasDomain,
+              aliasPrefix: runtimeMail.aliasPrefix,
+            },
+            brokerId,
+          );
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+
+      let draft;
+      try {
+        if (kind === "initial") {
+          if (typeof body.candidateId !== "string" || body.candidateId.trim().length === 0) {
+            return c.json({ error: "candidateId is required for an initial removal email." }, 400);
+          }
+          const match = Array.from(runJobs.values())
+            .filter((job) => job.personId === person.id)
+            .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+            .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+            .flatMap((result) => result.scoredCandidates ?? [])
+            .find((candidate) => candidate.candidate.candidateId === body.candidateId);
+          if (!match) {
+            return c.json({ error: "No in-memory scored candidate found for this broker. Run a search first." }, 400);
+          }
+          draft = draftRemovalEmail({
+            brokerId,
+            brokerName: adapter.brokerName,
+            legalEntityName: adapter.legalEntityName,
+            complianceEmail: adapter.complianceEmail!,
+            person: personToPiiProfile(person, household),
+            match,
+            jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+            referenceId: existing?.ref,
+            allowedProfileHosts,
+            authorizationRole: person.authorizationRole,
+            writtenPermissionOnFile: person.writtenPermissionOnFile,
+            replyToEmail: replyAlias,
+          });
+        } else {
+          if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
+          const latestConfirmed = Array.from(runJobs.values())
+            .filter((job) => job.personId === person.id)
+            .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+            .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+            .flatMap((result) => result.scoredCandidates ?? [])
+            .find((candidate) => candidate.score >= MATCH_CONFIDENCE_THRESHOLD && candidate.candidate.profileUrl);
+          draft = draftFollowUpEmail({
+            kind: kind as FollowUpEmailKind,
+            brokerId,
+            brokerName: adapter.brokerName,
+            legalEntityName: adapter.legalEntityName,
+            complianceEmail: adapter.complianceEmail!,
+            person: personToPiiProfile(person, household),
+            referenceId: existing.ref,
+            originalSentAt: existing.sentAt,
+            brokerTicketId: existing.brokerTicketId,
+            profileUrl: latestConfirmed?.candidate.profileUrl,
+            jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+            allowedProfileHosts,
+            authorizationRole: person.authorizationRole,
+            writtenPermissionOnFile: person.writtenPermissionOnFile,
+            replyToEmail: replyAlias,
+          });
+        }
+      } catch (err) {
+        if (err instanceof MatchThresholdError) return c.json({ error: err.message }, 400);
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+
+      try {
+        const sent = await sendRemovalEmailViaTransport({
+          draft,
+          brokerId,
+          transport: runtimeMail,
+          household,
+          existingRequest: existing,
+          replyAlias,
+          now: new Date(now()),
+          sendFn: options.sendSmtpEmailFn ?? sendSmtpEmail,
+        });
+
+        const nowIso = sent.sentAt;
+        const dueAt = existing?.dueAt ?? new Date(Date.parse(nowIso) + draft.responseDeadlineDays * 86_400_000).toISOString();
+        const nextState: EmailRequestState =
+          kind === "final_notice"
+            ? "final_notice_sent"
+            : kind === "initial"
+              ? "sent"
+              : (existing?.state ?? "sent");
+
+        const emailRequest: BrokerEmailRequest = {
+          ref: draft.referenceId,
+          state: nextState,
+          sentAt: existing?.sentAt ?? nowIso,
+          dueAt,
+          ...(existing?.brokerTicketId ? { brokerTicketId: existing.brokerTicketId } : {}),
+          refusalCount: existing?.refusalCount ?? 0,
+          lastUpdatedAt: nowIso,
+          transport: "smtp",
+          messageId: sent.messageId,
+          replyAlias: sent.replyAlias,
+          ...(existing?.lastReplyMessageId ? { lastReplyMessageId: existing.lastReplyMessageId } : {}),
+        };
+
+        await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
+        try {
+          const logger = new JsonlRunLogger(ctx.logPath);
+          await logger.record({
+            personId: person.id,
+            result: {
+              broker: brokerId,
+              status: "submitted",
+              timestamp: nowIso,
+              evidence: {
+                method: "email",
+                transport: "smtp",
+                kind,
+                emailState: nextState,
+                ref: emailRequest.ref,
+              },
+            },
+          });
+        } catch {
+          // Audit log failure must not fail an already-persisted encrypted store update.
+        }
+
+        return c.json({
+          sent: {
+            messageId: sent.messageId,
+            sentAt: sent.sentAt,
+            replyAlias: sent.replyAlias,
+          },
+          emailRequest,
+        });
+      } catch (err) {
+        if (err instanceof EmailRateLimitError) {
+          return c.json({ error: err.message }, 429);
+        }
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+      }
+    });
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/email-sync", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+    const adapter = resolveAdapter(brokerId);
+    if (!adapter) return c.json({ error: "Broker not found." }, 404);
+    if (!adapter.complianceEmail) {
+      return c.json({ error: `${adapter.brokerName} does not have a verified compliance email address.` }, 400);
+    }
+
+    return serializeEmailStatus(`${personId}:${brokerId}`, async () => {
+      const household = await ctx.store.load();
+      const person = household.people.find((entry) => entry.id === personId);
+      if (!person) return c.json({ error: "Person not found." }, 404);
+
+      const existing = person.brokerRunHistory[brokerId]?.emailRequest;
+      if (!existing) {
+        return c.json({ error: "No sent email request exists for this broker yet." }, 400);
+      }
+
+      const runtimeMail = resolveEmailTransportRuntimeConfig(household.settings, process.env);
+      if (!runtimeMail.imapConfigured) {
+        return c.json(
+          { error: "IMAP reply polling is not configured. Open Settings -> Automated Email Transport first." },
+          400,
+        );
+      }
+
+      try {
+        const synced = await syncBrokerRepliesViaImap({
+          transport: runtimeMail,
+          brokerComplianceEmail: adapter.complianceEmail!,
+          existingRequest: existing,
+          now: new Date(now()),
+          fetchFn: options.fetchImapRepliesFn ?? fetchBrokerRepliesViaImap,
+        });
+
+        if (synced.newRepliesCount > 0 && synced.classification) {
+          await saveBrokerEmailRequest(ctx.store, person.id, brokerId, synced.updatedRequest);
+          try {
+            const logger = new JsonlRunLogger(ctx.logPath);
+            await logger.record({
+              personId: person.id,
+              result: {
+                broker: brokerId,
+                status: "submitted",
+                timestamp: synced.updatedRequest.lastUpdatedAt,
+                evidence: {
+                  method: "email",
+                  transport: "imap",
+                  replyClass: synced.classification.category,
+                  ref: existing.ref,
+                },
+              },
+            });
+          } catch {
+            // Audit log failure must not fail an already-persisted encrypted store update.
+          }
+        }
+
+        return c.json({
+          fetchedCount: synced.fetchedCount,
+          newRepliesCount: synced.newRepliesCount,
+          latestDate: synced.latestDate ?? null,
+          classification: synced.classification ?? null,
+          emailRequest: synced.updatedRequest,
+        });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+      }
     });
   });
 
