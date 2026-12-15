@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { runScheduledChecks } from "./run-scheduled.js";
+import { BrokerThrottler } from "../brokers/throttler.js";
 import type { PersonRecord } from "../people/types.js";
 import type { PeopleStore } from "../people/store.js";
 import type { BrokerAdapter, RemovalResult } from "../brokers/types.js";
@@ -145,6 +146,7 @@ describe("runScheduledChecks", () => {
       page: fakePage,
       dryRun: true,
       now: new Date("2026-09-09T00:00:00.000Z"),
+      throttler: new BrokerThrottler({ minDelayMs: 0, jitterMs: 0 }),
     });
 
     // 2 people x 2 brokers, all never-run before -> all 4 due.

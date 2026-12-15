@@ -4,6 +4,7 @@ import { personToPiiProfile } from "../people/person-commands.js";
 import type { BrokerAdapter, RemovalResult } from "./types.js";
 import type { MatchScoreResult } from "./matching.js";
 import { runRemoval } from "./engine.js";
+import { orderAdaptersForSpacing, type BrokerThrottler } from "./throttler.js";
 import { isDue } from "../scheduling/scheduler.js";
 import type { JsonlRunLogger } from "../logging/run-logger.js";
 
@@ -44,6 +45,8 @@ export interface RunBrokersForPersonOptions {
   signal?: AbortSignal;
   /** Optional serializer (e.g. per-server write mutex) around the final reload-merge-save step. */
   serializeSave?: <T>(fn: () => Promise<T>) => Promise<T>;
+  /** Optional shared broker throttler / rate-limit cooldown circuit breaker. */
+  throttler?: BrokerThrottler;
 }
 
 export interface RunBrokersForPersonSummary {
@@ -81,6 +84,7 @@ export async function runBrokersForPerson(
     onProgress,
     signal,
     serializeSave,
+    throttler,
   } = options;
   const now = options.now ?? new Date();
 
@@ -90,6 +94,7 @@ export async function runBrokersForPerson(
     throw new Error(`Person not found: ${personId}`);
   }
 
+  const orderedAdapters = orderAdaptersForSpacing(adapters);
   const profile = personToPiiProfile(person, household);
   const results: BrokerRunResult[] = [];
   const skippedBrokers: string[] = [];
@@ -98,10 +103,10 @@ export async function runBrokersForPerson(
   let skippedCount = 0;
   let errorCount = 0;
 
-  for (let i = 0; i < adapters.length; i++) {
+  for (let i = 0; i < orderedAdapters.length; i++) {
     if (signal?.aborted) break;
 
-    const adapter = adapters[i];
+    const adapter = orderedAdapters[i];
     if (dueOnly && !isDue(person, adapter.brokerId, now)) {
       skippedCount++;
       skippedBrokers.push(adapter.brokerId);
@@ -109,7 +114,7 @@ export async function runBrokersForPerson(
         brokerId: adapter.brokerId,
         brokerName: adapter.brokerName,
         index: i,
-        total: adapters.length,
+        total: orderedAdapters.length,
         phase: "skipped",
       });
       continue;
@@ -119,7 +124,7 @@ export async function runBrokersForPerson(
       brokerId: adapter.brokerId,
       brokerName: adapter.brokerName,
       index: i,
-      total: adapters.length,
+      total: orderedAdapters.length,
       phase: "starting",
     });
 
@@ -131,6 +136,8 @@ export async function runBrokersForPerson(
         allowPaywallBypass,
         candidateId,
         dismissedCandidates: person.dismissedCandidates,
+        throttler,
+        signal,
       });
     } catch (err) {
       result = {
