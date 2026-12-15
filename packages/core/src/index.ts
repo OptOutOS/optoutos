@@ -8,6 +8,7 @@ export * from "./brokers/us-states.js";
 export * from "./brokers/matching.js";
 export * from "./brokers/detection.js";
 export * from "./brokers/registry.js";
+export * from "./brokers/throttler.js";
 export * from "./brokers/engine.js";
 export * from "./brokers/run-for-person.js";
 export * from "./brokers/thatsthem.js";

@@ -1,11 +1,17 @@
 import type { PeopleStore } from "./store.js";
 import {
   HouseholdSettingsSchema,
+  type BrokerThrottleSettings,
   type EmailTransportSettings,
   type HouseholdSettings,
 } from "./types.js";
 import { DEFAULT_FLARESOLVERR_TIMEOUT_MS, getFlareSolverrTimeoutFromEnv } from "../flaresolverr.js";
 import { readAllowPaywallBypassFromEnv } from "../brokers/engine.js";
+import {
+  DEFAULT_BROKER_JITTER_MS,
+  DEFAULT_BROKER_MIN_DELAY_MS,
+  DEFAULT_RATE_LIMIT_COOLDOWN_MINUTES,
+} from "../brokers/throttler.js";
 import {
   DEFAULT_MAX_EMAILS_PER_DAY,
   isValidEmailAddress,
@@ -41,6 +47,13 @@ export interface EffectiveEmailTransportSettings {
   source: SettingSource;
 }
 
+export interface EffectiveBrokerThrottleSettings {
+  minDelayMs: number;
+  jitterMs: number;
+  cooldownMinutes: number;
+  source: SettingSource;
+}
+
 export interface EffectiveSettings {
   flaresolverrUrl: string | null;
   flaresolverrTimeoutMs: number;
@@ -48,6 +61,7 @@ export interface EffectiveSettings {
   allowPaywallBypass: boolean;
   sessionIdleMinutes: number;
   emailTransport: EffectiveEmailTransportSettings;
+  brokerThrottle: EffectiveBrokerThrottleSettings;
   sources: {
     flaresolverrUrl: SettingSource;
     flaresolverrTimeoutMs: SettingSource;
@@ -55,7 +69,14 @@ export interface EffectiveSettings {
     allowPaywallBypass: SettingSource;
     sessionIdleMinutes: SettingSource;
     emailTransport: SettingSource;
+    brokerThrottle: SettingSource;
   };
+}
+
+export interface BrokerThrottleSettingsPatch {
+  minDelayMs?: number | null;
+  jitterMs?: number | null;
+  cooldownMinutes?: number | null;
 }
 
 export interface EmailTransportSettingsPatch {
@@ -83,6 +104,7 @@ export interface HouseholdSettingsPatch {
   allowPaywallBypass?: boolean | null;
   sessionIdleMinutes?: number | null;
   emailTransport?: EmailTransportSettingsPatch | null;
+  brokerThrottle?: BrokerThrottleSettingsPatch | null;
 }
 
 export type SanitizedEmailTransportSettings = Omit<
@@ -388,6 +410,32 @@ export async function updateHouseholdSettings(
     else delete next.emailTransport;
   }
 
+  if ("brokerThrottle" in patch) {
+    const tPatch = patch.brokerThrottle;
+    if (tPatch === null) {
+      delete next.brokerThrottle;
+    } else if (tPatch) {
+      const mergedThrottle: BrokerThrottleSettings = { ...(next.brokerThrottle ?? {}) };
+      if ("minDelayMs" in tPatch) {
+        if (tPatch.minDelayMs === null || tPatch.minDelayMs === undefined) delete mergedThrottle.minDelayMs;
+        else mergedThrottle.minDelayMs = tPatch.minDelayMs;
+      }
+      if ("jitterMs" in tPatch) {
+        if (tPatch.jitterMs === null || tPatch.jitterMs === undefined) delete mergedThrottle.jitterMs;
+        else mergedThrottle.jitterMs = tPatch.jitterMs;
+      }
+      if ("cooldownMinutes" in tPatch) {
+        if (tPatch.cooldownMinutes === null || tPatch.cooldownMinutes === undefined) {
+          delete mergedThrottle.cooldownMinutes;
+        } else {
+          mergedThrottle.cooldownMinutes = tPatch.cooldownMinutes;
+        }
+      }
+      if (Object.keys(mergedThrottle).length > 0) next.brokerThrottle = mergedThrottle;
+      else delete next.brokerThrottle;
+    }
+  }
+
   const validated = HouseholdSettingsSchema.parse(next);
   await store.save({
     ...household,
@@ -568,6 +616,27 @@ export function resolveEffectiveSettings(
     source: emailTransportSource,
   };
 
+  const savedThrottle = saved?.brokerThrottle;
+  const envMinDelay = parsePositiveInt(env.OPTOUTOS_BROKER_MIN_DELAY_MS, 0, 120_000);
+  const envJitter = parsePositiveInt(env.OPTOUTOS_BROKER_JITTER_MS, 0, 60_000);
+  const envCooldown = parsePositiveInt(env.OPTOUTOS_BROKER_COOLDOWN_MINUTES, 0, 240);
+  const hasVaultThrottle = Boolean(savedThrottle && Object.keys(savedThrottle).length > 0);
+  const hasEnvThrottle =
+    envMinDelay !== undefined || envJitter !== undefined || envCooldown !== undefined;
+  const brokerThrottleSource: SettingSource = hasVaultThrottle
+    ? "vault"
+    : hasEnvThrottle
+      ? "env"
+      : "default";
+
+  const brokerThrottle: EffectiveBrokerThrottleSettings = {
+    minDelayMs: savedThrottle?.minDelayMs ?? envMinDelay ?? DEFAULT_BROKER_MIN_DELAY_MS,
+    jitterMs: savedThrottle?.jitterMs ?? envJitter ?? DEFAULT_BROKER_JITTER_MS,
+    cooldownMinutes:
+      savedThrottle?.cooldownMinutes ?? envCooldown ?? DEFAULT_RATE_LIMIT_COOLDOWN_MINUTES,
+    source: brokerThrottleSource,
+  };
+
   return {
     flaresolverrUrl,
     flaresolverrTimeoutMs,
@@ -575,6 +644,7 @@ export function resolveEffectiveSettings(
     allowPaywallBypass,
     sessionIdleMinutes,
     emailTransport,
+    brokerThrottle,
     sources: {
       flaresolverrUrl: flaresolverrUrlSource,
       flaresolverrTimeoutMs: flaresolverrTimeoutSource,
@@ -582,6 +652,7 @@ export function resolveEffectiveSettings(
       allowPaywallBypass: allowPaywallBypassSource,
       sessionIdleMinutes: sessionIdleSource,
       emailTransport: emailTransportSource,
+      brokerThrottle: brokerThrottleSource,
     },
   };
 }

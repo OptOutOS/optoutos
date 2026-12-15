@@ -761,6 +761,45 @@
 
           <section class="settings-section">
             <div class="field-label-row">
+              <h3 class="settings-section-title">Broker Request Throttling &amp; Cooldown</h3>
+              <span id="setting-source-throttle" class="badge badge-xs badge-muted">default</span>
+            </div>
+            <p class="field-hint">
+              Paces consecutive searches to the same broker or shared-owner family (e.g., Spokeo &amp; That'sThem, USPhonebook &amp; Advanced Background Checks) and pauses a broker family automatically after HTTP 429 or WAF rate limits to avoid extending VPN/IP blocks.
+            </p>
+            <div class="grid-2">
+              <div class="field">
+                <label for="setting-throttle-min-delay-s">Min Gap (Same Broker / Family)</label>
+                <div class="settings-number-row">
+                  <input id="setting-throttle-min-delay-s" type="number" min="0" max="120" step="1" placeholder="10">
+                  <span class="settings-unit">seconds</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="setting-throttle-jitter-s">Random Jitter</label>
+                <div class="settings-number-row">
+                  <input id="setting-throttle-jitter-s" type="number" min="0" max="60" step="1" placeholder="8">
+                  <span class="settings-unit">seconds</span>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="setting-throttle-cooldown-min">Rate-Limit Circuit-Breaker Cooldown</label>
+              <div class="settings-number-row">
+                <input id="setting-throttle-cooldown-min" type="number" min="0" max="240" step="5" placeholder="30">
+                <span class="settings-unit">minutes (doubles on repeat hits up to 120 min; 0 disables)</span>
+              </div>
+            </div>
+            <div id="setting-cooldowns-row" class="field hidden">
+              <div class="field-label-row">
+                <span id="setting-cooldowns-summary" class="field-hint"></span>
+                <button type="button" id="btn-clear-cooldowns" class="btn btn-secondary btn-xs">Clear Cooldowns</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <div class="field-label-row">
               <h3 class="settings-section-title">Automated Email Transport (SMTP / IMAP)</h3>
               <span id="setting-source-email" class="badge badge-xs badge-muted">default</span>
             </div>

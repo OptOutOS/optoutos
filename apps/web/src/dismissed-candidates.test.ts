@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Page } from "playwright";
-import type { BrokerAdapter, SearchCandidate } from "@optoutos/core";
+import { BrokerThrottler, type BrokerAdapter, type SearchCandidate } from "@optoutos/core";
 import { buildServer as rawBuildServer } from "./server.js";
 import { withCookieJar } from "./test-cookie-jar.js";
 
@@ -97,6 +97,7 @@ describe("Web API — dismissed candidates ('Not me') and cross-broker doppelgä
     const app = buildServer({
       withBrowserPage: async (fn) => fn(fakePage),
       getAdapter: (id) => adapters[id],
+      throttler: new BrokerThrottler({ minDelayMs: 0, jitterMs: 0 }),
     });
 
     // Unlock and create person

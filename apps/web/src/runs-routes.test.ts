@@ -3,7 +3,12 @@ import { rm, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Hono } from "hono";
-import type { BrokerAdapter, RemovalResult } from "@optoutos/core";
+import {
+  BrokerThrottler,
+  SearchBlockedError,
+  type BrokerAdapter,
+  type RemovalResult,
+} from "@optoutos/core";
 import type { Page } from "playwright";
 import { buildServer as rawBuildServer } from "./server.js";
 import { withCookieJar } from "./test-cookie-jar.js";
@@ -313,6 +318,7 @@ describe("run control routes (issue #15)", () => {
     const app = buildServer({
       withBrowserPage: async (fn) => fn({} as Page),
       getAdapter: (id) => (id === "usphonebook" || id === "spokeo" ? multiAdapter : undefined),
+      throttler: new BrokerThrottler({ minDelayMs: 0, jitterMs: 0 }),
     });
     const personId = await unlockAndAddPerson(app);
 
@@ -365,5 +371,83 @@ describe("run control routes (issue #15)", () => {
     expect(rawLogs).not.toContain("john@example.com");
     expect(rawLogs).not.toContain("requestDisclosure");
     expect(rawLogs).not.toContain("scoredCandidates");
+  });
+
+  it("enforces shared rate-limit cooldown across consecutive runs and clears on POST /api/system/cooldowns/reset", async () => {
+    let shouldRateLimit = true;
+    const searchSpy = vi.fn(async () => {
+      if (shouldRateLimit) {
+        throw new SearchBlockedError("WAF_RATE_LIMITED", "Too many requests!!");
+      }
+      return [];
+    });
+    const rateLimitedAdapter: BrokerAdapter = {
+      brokerId: "infotracer",
+      brokerName: "InfoTracer",
+      method: "form",
+      searchUrl: "https://members.infotracer.com/removeMyData/",
+      optOutUrl: "https://members.infotracer.com/removeMyData/",
+      requiredFields: ["firstName", "lastName"],
+      searchFields: ["firstName", "lastName"],
+      search: searchSpy,
+      optOut: vi.fn(),
+    };
+
+    const app = buildServer({
+      withBrowserPage: async (fn) => fn({} as Page),
+      getAdapter: (id) => (id === "infotracer" ? rateLimitedAdapter : undefined),
+      throttler: new BrokerThrottler({ minDelayMs: 0, jitterMs: 0, cooldownMinutes: 30 }),
+    });
+    const personId = await unlockAndAddPerson(app);
+
+    // Run 1 trips WAF_RATE_LIMITED -> activates 30m cooldown
+    const run1Res = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["infotracer"], mode: "search-only" }),
+    });
+    expect(run1Res.status).toBe(202);
+    const run1Job = await waitForJob(app, (await run1Res.json()).jobId);
+    expect(run1Job.results[0].evidence.blockedCode).toBe("WAF_RATE_LIMITED");
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+
+    // Status exposes the active non-PII cooldown
+    const statusRes = await app.request("/api/system/status");
+    const statusBody = await statusRes.json();
+    expect(statusBody.activeCooldowns).toHaveLength(1);
+    expect(statusBody.activeCooldowns[0].brokerId).toBe("infotracer");
+
+    // Run 2 fails closed with RATE_LIMIT_COOLDOWN and sends 0 PII without calling search()
+    const run2Res = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["infotracer"], mode: "search-only" }),
+    });
+    expect(run2Res.status).toBe(202);
+    const run2Job = await waitForJob(app, (await run2Res.json()).jobId);
+    expect(run2Job.results[0].evidence.blockedCode).toBe("RATE_LIMIT_COOLDOWN");
+    expect(run2Job.results[0].requestDisclosure.transport).toBe("none");
+    expect(run2Job.results[0].requestDisclosure.fieldsSent).toEqual([]);
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+
+    // Resetting cooldown allows a fresh search after VPN/IP recovery
+    shouldRateLimit = false;
+    const resetRes = await app.request("/api/system/cooldowns/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(resetRes.status).toBe(200);
+    expect((await resetRes.json()).activeCooldowns).toEqual([]);
+
+    const run3Res = await app.request(`/api/people/${personId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerIds: ["infotracer"], mode: "search-only" }),
+    });
+    expect(run3Res.status).toBe(202);
+    const run3Job = await waitForJob(app, (await run3Res.json()).jobId);
+    expect(run3Job.results[0].status).toBe("no_match_found");
+    expect(searchSpy).toHaveBeenCalledTimes(2);
   });
 });

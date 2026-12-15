@@ -215,7 +215,9 @@ export class SpokeoAdapter implements BrokerAdapter {
           })
         : undefined;
 
-    const tryDirectPlaywright = async (url: string): Promise<{ blocked: boolean; candidates: SearchCandidate[] }> => {
+    const tryDirectPlaywright = async (
+      url: string,
+    ): Promise<{ blocked: boolean; rateLimited: boolean; candidates: SearchCandidate[] }> => {
       try {
         const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25000 });
         await page.waitForTimeout(1200);
@@ -223,14 +225,17 @@ export class SpokeoAdapter implements BrokerAdapter {
         const html = await page.content();
         const parsed = parseSpokeoResults(html);
         if (parsed.length > 0) {
-          return { blocked: false, candidates: parsed };
+          return { blocked: false, rateLimited: false, candidates: parsed };
         }
-        if (status === 403 || status === 429 || (await hasAntiBotMarkerOnPage(page))) {
-          return { blocked: true, candidates: [] };
+        if (status === 429 || /too many requests/i.test(html)) {
+          return { blocked: true, rateLimited: true, candidates: [] };
         }
-        return { blocked: false, candidates: parsed };
+        if (status === 403 || (await hasAntiBotMarkerOnPage(page))) {
+          return { blocked: true, rateLimited: false, candidates: [] };
+        }
+        return { blocked: false, rateLimited: false, candidates: parsed };
       } catch {
-        return { blocked: true, candidates: [] };
+        return { blocked: true, rateLimited: false, candidates: [] };
       }
     };
 
@@ -239,8 +244,23 @@ export class SpokeoAdapter implements BrokerAdapter {
       if (direct.candidates.length > 0 || !fallbackUrl) {
         return direct.candidates;
       }
+      // Pause 2-4s with jitter before firing a state-only fallback navigation.
+      await page.waitForTimeout(2000 + Math.floor(Math.random() * 2000));
       const stateWide = await tryDirectPlaywright(fallbackUrl);
       if (!stateWide.blocked) return stateWide.candidates;
+      if (stateWide.rateLimited) {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          "Spokeo returned HTTP 429 / Too many requests on state-wide fallback search.",
+          { transport: "playwright", targetUrl: fallbackUrl },
+        );
+      }
+    } else if (direct.rateLimited) {
+      throw new SearchBlockedError(
+        "WAF_RATE_LIMITED",
+        "Spokeo returned HTTP 429 / Too many requests on direct browser search.",
+        { transport: "playwright", targetUrl: primaryUrl },
+      );
     }
 
     const flareSolverr = getFlareSolverrClientFromEnv();
