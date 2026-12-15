@@ -1,0 +1,11 @@
+title = "OptOutOS Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore lockfile hashes and inert HTML parser test fixtures"
+paths = [
+  '''^package-lock\.json$''',
+  '''^packages/core/src/brokers/__fixtures__/''',
+]

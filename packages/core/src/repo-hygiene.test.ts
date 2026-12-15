@@ -182,4 +182,33 @@ describe("repository leak scanner", () => {
       expect(tag).toBe(installedVersion);
     }
   });
+
+  it("pins every GitHub Action in .github/workflows to a full 40-char commit SHA", () => {
+    const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const workflows = execFileSync("git", ["ls-files", ".github/workflows/*.yml"], {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+    })
+      .split(/\r?\n/)
+      .filter(Boolean);
+    expect(workflows.length).toBeGreaterThanOrEqual(2);
+
+    const unpinned: string[] = [];
+    for (const relPath of workflows) {
+      const content = readFileSync(resolve(repositoryRoot, relPath), "utf8");
+      const lines = content.split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const match = /^\s*-?\s*uses:\s*([^\s#]+)/.exec(line);
+        if (!match) return;
+        const ref = match[1];
+        if (!ref || ref.startsWith("./") || ref.startsWith("docker://")) return;
+        const atIdx = ref.lastIndexOf("@");
+        const version = atIdx >= 0 ? ref.slice(atIdx + 1) : "";
+        if (!/^[0-9a-f]{40}$/.test(version)) {
+          unpinned.push(`${relPath}:${idx + 1}: ${ref}`);
+        }
+      });
+    }
+    expect(unpinned, unpinned.join("\n")).toEqual([]);
+  });
 });
