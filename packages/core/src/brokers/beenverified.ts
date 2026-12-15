@@ -10,6 +10,9 @@ import {
 import type { SearchCandidate } from "./matching.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
 import { toUsStateCode } from "./us-states.js";
+import { getFlareSolverrClientFromEnv } from "../flaresolverr.js";
+import { getTurnstileSolverClientFromEnv } from "../turnstile-solver.js";
+import { solveTurnstileOnPage } from "../turnstile-page-helper.js";
 
 /**
  * Exact 38 US jurisdictions indexed in BeenVerified's public `/people/`
@@ -249,19 +252,32 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
   readonly requiredFields = ["firstName", "lastName", "addresses"] as const;
   readonly searchCapability = "working" as const;
   readonly searchCapabilityReason =
-    "Live Playwright /people/ directory (38 states, zero CAPTCHA); remaining 13 states (incl. WA/CA/TX) require /svc/optout/search/ (Cloudflare Turnstile).";
+    "Live Playwright /people/ directory (38 states, zero CAPTCHA, with FlareSolverr fallback on Cloudflare 403); remaining 13 states (incl. WA/CA/TX) attempt /svc/optout/search/ when FLARESOLVERR_URL or TURNSTILE_SOLVER_URL is configured.";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
-    "BeenVerified opt-out search at /svc/optout/search/ requires passing Cloudflare Turnstile and confirming by email.";
+    "BeenVerified opt-out search at /svc/optout/search/ requires passing Cloudflare Managed Challenge / Turnstile and confirming by email.";
 
   describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
     const stateCode = toUsStateCode(minimalProfile.addresses?.[0]?.state);
     if (stateCode && !BEENVERIFIED_PUBLIC_DIRECTORY_STATES.has(stateCode)) {
+      const hasSolver = Boolean(getFlareSolverrClientFromEnv() || getTurnstileSolverClientFromEnv());
+      if (!hasSolver) {
+        return {
+          targetUrl: this.optOutUrl,
+          transport: "none",
+          fieldsSent: [],
+          valuesSent: {},
+        };
+      }
+      const valuesSent: Record<string, string> = {};
+      if (minimalProfile.firstName) valuesSent.firstName = minimalProfile.firstName;
+      if (minimalProfile.lastName) valuesSent.lastName = minimalProfile.lastName;
+      valuesSent.state = stateCode;
       return {
         targetUrl: this.optOutUrl,
-        transport: "none",
-        fieldsSent: [],
-        valuesSent: {},
+        transport: "playwright",
+        fieldsSent: ["firstName", "lastName", "addresses"],
+        valuesSent,
       };
     }
 
@@ -278,6 +294,175 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
     };
   }
 
+  /**
+   * Attempts BeenVerified's 50-state `/svc/optout/search/` flow for the 13
+   * jurisdictions omitted from `/people/` when a solver (`FLARESOLVERR_URL`
+   * and/or `TURNSTILE_SOLVER_URL`) is explicitly configured. Fails closed
+   * before sending PII whenever Cloudflare Managed Challenge, Turnstile, or
+   * the opt-out search form inputs cannot be verified.
+   */
+  private async searchViaOptOutPortal(
+    page: Page,
+    firstName: string,
+    lastName: string,
+    stateCode: string,
+  ): Promise<SearchCandidate[]> {
+    const flareSolverr = getFlareSolverrClientFromEnv();
+    const turnstileSolver = getTurnstileSolverClientFromEnv();
+
+    if (!flareSolverr && !turnstileSolver) {
+      throw new SearchBlockedError(
+        "STATE_NOT_IN_PUBLIC_DIRECTORY",
+        `BeenVerified omits ${stateCode} from its public /people/ directory — did not send PII; full 50-state lookup requires ${this.optOutUrl} (configure FLARESOLVERR_URL / TURNSTILE_SOLVER_URL or search manually).`,
+        { transport: "none", targetUrl: this.optOutUrl },
+      );
+    }
+
+    try {
+      // If FlareSolverr is configured, try clearing the Cloudflare Managed Challenge first
+      // and inject any clearance cookies into the Playwright context before loading the SPA.
+      if (flareSolverr) {
+        try {
+          const solution = await flareSolverr.solve(this.optOutUrl);
+          if (solution.cookies.length > 0 && typeof page.context === "function") {
+            const ctx = page.context();
+            if (ctx && typeof ctx.addCookies === "function") {
+              await ctx.addCookies(
+                solution.cookies.map((c) => ({
+                  name: c.name,
+                  value: c.value,
+                  domain: c.domain,
+                  path: c.path || "/",
+                  expires: c.expires,
+                  httpOnly: c.httpOnly,
+                  secure: c.secure,
+                  sameSite: c.sameSite,
+                })),
+              );
+            }
+          }
+        } catch (err) {
+          if (!turnstileSolver) {
+            throw new SearchBlockedError(
+              "CLOUDFLARE_CHALLENGE",
+              `BeenVerified /svc/optout/search/ Cloudflare Managed Challenge could not be cleared via FlareSolverr: ${err instanceof Error ? err.message : String(err)} — did not send PII.`,
+              { transport: "flaresolverr", targetUrl: this.optOutUrl, cause: err },
+            );
+          }
+        }
+      }
+
+      const res = await page.goto(this.optOutUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
+      await page.waitForTimeout(1500);
+      const status = res?.status() ?? 0;
+      let html = await page.content();
+
+      if (
+        status === 403 ||
+        status === 429 ||
+        /performing security verification|just a moment\.\.\./i.test(html)
+      ) {
+        throw new SearchBlockedError(
+          "CLOUDFLARE_CHALLENGE",
+          `BeenVerified /svc/optout/search/ returned HTTP ${status || 403} Cloudflare Managed Challenge — did not send PII.`,
+          { transport: "playwright", targetUrl: this.optOutUrl },
+        );
+      }
+
+      if (/cf-turnstile|challenges\.cloudflare\.com\/turnstile/i.test(html)) {
+        if (!turnstileSolver) {
+          throw new SearchBlockedError(
+            "TURNSTILE_CHALLENGE",
+            "BeenVerified /svc/optout/search/ served Cloudflare Turnstile and TURNSTILE_SOLVER_URL is not configured — did not send PII.",
+            { transport: "playwright", targetUrl: this.optOutUrl },
+          );
+        }
+        try {
+          await solveTurnstileOnPage(page, turnstileSolver);
+          await page.waitForTimeout(1000);
+          html = await page.content();
+        } catch (err) {
+          throw new SearchBlockedError(
+            "TURNSTILE_CHALLENGE",
+            `BeenVerified Turnstile solver failed: ${err instanceof Error ? err.message : String(err)} — did not send PII.`,
+            { transport: "playwright", targetUrl: this.optOutUrl, cause: err },
+          );
+        }
+      }
+
+      const firstInput = page
+        .locator('input[name*="first" i], input[id*="first" i], input[placeholder*="First" i]')
+        .first();
+      const lastInput = page
+        .locator('input[name*="last" i], input[id*="last" i], input[placeholder*="Last" i]')
+        .first();
+
+      if ((await firstInput.count()) === 0 || (await lastInput.count()) === 0) {
+        throw new SearchBlockedError(
+          "OPT_OUT_FORM_UNAVAILABLE",
+          "BeenVerified /svc/optout/search/ did not render verifiable first/last name inputs — did not send PII.",
+          { transport: "playwright", targetUrl: this.optOutUrl },
+        );
+      }
+
+      await firstInput.fill(firstName);
+      await lastInput.fill(lastName);
+
+      const stateSelect = page.locator('select[name*="state" i], select[id*="state" i]').first();
+      if ((await stateSelect.count()) > 0) {
+        await stateSelect.selectOption(stateCode).catch(() => {});
+      }
+
+      const submitBtn = page
+        .locator('button[type="submit"], input[type="submit"], button:has-text("Search")')
+        .first();
+      if ((await submitBtn.count()) === 0) {
+        throw new SearchBlockedError(
+          "OPT_OUT_FORM_UNAVAILABLE",
+          "BeenVerified /svc/optout/search/ submit control not found.",
+          { transport: "playwright", targetUrl: this.optOutUrl },
+        );
+      }
+
+      await Promise.all([
+        page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 20000 }).catch(() => null),
+        submitBtn.click(),
+      ]);
+      await page.waitForTimeout(2500);
+
+      const postHtml = await page.content();
+      if (/performing security verification|just a moment\.\.\./i.test(postHtml)) {
+        throw new SearchBlockedError(
+          "CLOUDFLARE_CHALLENGE",
+          "BeenVerified /svc/optout/search/ re-triggered Cloudflare challenge after submission.",
+          { transport: "playwright", targetUrl: this.optOutUrl },
+        );
+      }
+
+      const parsed = parseBeenVerifiedResults(postHtml);
+      if (parsed.length > 0) {
+        return parsed;
+      }
+
+      if (/\bno\s+(?:matching\s+)?(?:records?|results?|people)\s+found\b|\b0\s+results?\b/i.test(postHtml)) {
+        return [];
+      }
+
+      throw new SearchBlockedError(
+        "UNVERIFIED_RESULT_DOM",
+        "BeenVerified /svc/optout/search/ returned an unrecognized post-submit page without structured Person records or an explicit zero-results notice — failing closed instead of reporting no_match_found.",
+        { transport: "playwright", targetUrl: this.optOutUrl },
+      );
+    } catch (err) {
+      if (err instanceof SearchBlockedError) throw err;
+      throw new SearchBlockedError(
+        "SEARCH_FAILED",
+        `BeenVerified opt-out portal search failed: ${err instanceof Error ? err.message : String(err)}`,
+        { transport: "playwright", targetUrl: this.optOutUrl, cause: err },
+      );
+    }
+  }
+
   async search(page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
     const firstName = minimalProfile.firstName?.trim();
     const lastName = minimalProfile.lastName?.trim();
@@ -285,11 +470,7 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
 
     const stateCode = toUsStateCode(minimalProfile.addresses?.[0]?.state);
     if (stateCode && !BEENVERIFIED_PUBLIC_DIRECTORY_STATES.has(stateCode)) {
-      throw new SearchBlockedError(
-        "STATE_NOT_IN_PUBLIC_DIRECTORY",
-        `BeenVerified omits ${stateCode} from its public /people/ directory — did not send PII; full 50-state lookup requires ${this.optOutUrl} (Cloudflare Turnstile).`,
-        { transport: "none", targetUrl: this.optOutUrl },
-      );
+      return this.searchViaOptOutPortal(page, firstName, lastName, stateCode);
     }
 
     const targetUrl = buildBeenVerifiedSearchUrl(minimalProfile);
@@ -309,6 +490,21 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
       }
 
       if (status === 403 || status === 429 || (await hasAntiBotMarkerOnPage(page))) {
+        const flareSolverr = getFlareSolverrClientFromEnv();
+        if (flareSolverr) {
+          try {
+            const solution = await flareSolverr.solve(targetUrl);
+            if (solution.status === 404) return [];
+            const fsParsed = parseBeenVerifiedResults(solution.response);
+            if (fsParsed.length > 0) return fsParsed;
+          } catch (err) {
+            throw new SearchBlockedError(
+              "ANTIBOT_BLOCKED",
+              `BeenVerified /people/ search blocked (HTTP ${status || "challenge"}) and FlareSolverr fallback failed: ${err instanceof Error ? err.message : String(err)}`,
+              { transport: "flaresolverr", targetUrl, cause: err },
+            );
+          }
+        }
         throw new SearchBlockedError(
           "ANTIBOT_BLOCKED",
           `BeenVerified returned HTTP ${status || "challenge"} / anti-bot check on public directory search.`,
@@ -322,7 +518,7 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
       throw new SearchBlockedError(
         "SEARCH_FAILED",
         `BeenVerified search navigation failed: ${err instanceof Error ? err.message : String(err)}`,
-        { transport: "playwright", targetUrl },
+        { transport: "playwright", targetUrl, cause: err },
       );
     }
   }
