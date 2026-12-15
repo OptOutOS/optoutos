@@ -38,6 +38,8 @@ export interface DraftRemovalEmailInput {
   authorizationRole?: AuthorizationRole;
   /** For "authorized_adult": whether signed written permission (e.g. 11 CCR § 7063) is on file. */
   writtenPermissionOnFile?: boolean;
+  /** Optional override for the reply-to email (e.g. per-broker alias); defaults to person.emails[0]. */
+  replyToEmail?: string;
 }
 
 export interface DraftFollowUpEmailInput {
@@ -56,6 +58,8 @@ export interface DraftFollowUpEmailInput {
   allowedProfileHosts?: readonly string[];
   authorizationRole?: AuthorizationRole;
   writtenPermissionOnFile?: boolean;
+  /** Optional override for the reply-to email (e.g. per-broker alias); defaults to person.emails[0]. */
+  replyToEmail?: string;
 }
 
 export interface EmailLetterDraft {
@@ -124,8 +128,8 @@ function validateComplianceEmail(value: string): string {
   return value.trim();
 }
 
-function validateReplyEmail(person: PiiProfile): string {
-  const email = person.emails[0];
+function validateReplyEmail(person: PiiProfile, overrideEmail?: string): string {
+  const email = overrideEmail?.trim() || person.emails[0];
   if (!email || !isValidEmail(email)) {
     throw new Error("A valid person reply email is required in person.emails[0].");
   }
@@ -181,6 +185,7 @@ function safeHttpsUrl(
 
 function buildDisclosure(
   person: PiiProfile,
+  replyEmail: string,
   profileUrl?: string,
 ): Pick<EmailLetterDraft, "fieldsIncluded" | "valuesIncluded" | "fieldsWithheld"> {
   const address = person.addresses[0];
@@ -191,7 +196,7 @@ function buildDisclosure(
   const valuesIncluded: Record<string, string> = {
     firstName: person.firstName,
     lastName: person.lastName,
-    email: person.emails[0]!.trim(),
+    email: replyEmail,
     ...(includeLocation && address
       ? { location: `${locationText(address)} (city/state only — street and ZIP withheld)` }
       : {}),
@@ -292,13 +297,13 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
   }
 
   const to = validateComplianceEmail(input.complianceEmail);
-  const replyEmail = validateReplyEmail(input.person);
+  const replyEmail = validateReplyEmail(input.person, input.replyToEmail);
   const referenceId = input.referenceId === undefined
     ? generateReferenceId()
     : validateReferenceId(input.referenceId);
   const jurisdiction = resolveJurisdiction(input.jurisdictionId, input.person.addresses);
   const profileUrl = safeHttpsUrl(input.match.candidate.profileUrl, input.allowedProfileHosts);
-  const disclosure = buildDisclosure(input.person, profileUrl);
+  const disclosure = buildDisclosure(input.person, replyEmail, profileUrl);
   const location = hasLocation(input.person.addresses[0])
     ? ` Their city/state is ${locationText(input.person.addresses[0]!)}.`
     : "";
@@ -329,11 +334,11 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
 /** Draft a privacy-minimized follow-up for an existing removal request. */
 export function draftFollowUpEmail(input: DraftFollowUpEmailInput): EmailLetterDraft {
   const to = validateComplianceEmail(input.complianceEmail);
-  const replyEmail = validateReplyEmail(input.person);
+  const replyEmail = validateReplyEmail(input.person, input.replyToEmail);
   const referenceId = validateReferenceId(input.referenceId);
   const jurisdiction = resolveJurisdiction(input.jurisdictionId, input.person.addresses);
   const profileUrl = safeHttpsUrl(input.profileUrl, input.allowedProfileHosts);
-  const disclosure = buildDisclosure(input.person, profileUrl);
+  const disclosure = buildDisclosure(input.person, replyEmail, profileUrl);
   const ticket = ticketText(input.brokerTicketId);
   const safeTicketId = input.brokerTicketId?.trim();
   const target = listingReference(profileUrl);

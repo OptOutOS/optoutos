@@ -1,0 +1,217 @@
+import * as net from "node:net";
+import * as tls from "node:tls";
+import { afterEach, describe, expect, it } from "vitest";
+import { generateLoopbackTestCert } from "./__test-tls.js";
+import {
+  buildRfc5322Message,
+  sendSmtpEmail,
+  SmtpTransportError,
+  testSmtpConnection,
+} from "./smtp-transport.js";
+
+interface CapturedSmtpSession {
+  commands: string[];
+  data: string;
+  upgradedToTls: boolean;
+}
+
+const servers: Array<net.Server | tls.Server> = [];
+
+afterEach(async () => {
+  while (servers.length > 0) {
+    const srv = servers.pop()!;
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  }
+});
+
+function attachMockSmtpHandler(
+  sock: net.Socket | tls.TLSSocket,
+  capture: CapturedSmtpSession,
+  opts: {
+    advertiseStarttls?: boolean;
+    tlsMaterial?: { cert: string; key: string };
+    rejectAuth?: boolean;
+  },
+): void {
+  let buf = "";
+  let inData = false;
+  let dataBuf = "";
+
+  const handleChunk = (chunk: Buffer): void => {
+    buf += chunk.toString("utf-8");
+    while (true) {
+      if (inData) {
+        const endIdx = buf.indexOf("\r\n.\r\n");
+        if (endIdx === -1) return;
+        dataBuf += buf.slice(0, endIdx);
+        buf = buf.slice(endIdx + 5);
+        inData = false;
+        capture.data = dataBuf;
+        sock.write("250 2.0.0 OK queued\r\n");
+        continue;
+      }
+
+      const nl = buf.indexOf("\r\n");
+      if (nl === -1) return;
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 2);
+      capture.commands.push(line);
+
+      if (/^EHLO\b/i.test(line)) {
+        if (opts.advertiseStarttls && !capture.upgradedToTls) {
+          sock.write("250-mock.local\r\n250-STARTTLS\r\n250 AUTH PLAIN\r\n");
+        } else {
+          sock.write("250-mock.local\r\n250 AUTH PLAIN\r\n");
+        }
+      } else if (/^STARTTLS$/i.test(line) && opts.tlsMaterial) {
+        sock.write("220 Ready to start TLS\r\n");
+        sock.off("data", handleChunk);
+        const tlsSock = new tls.TLSSocket(sock, {
+          isServer: true,
+          cert: opts.tlsMaterial.cert,
+          key: opts.tlsMaterial.key,
+        });
+        capture.upgradedToTls = true;
+        attachMockSmtpHandler(tlsSock, capture, { ...opts, advertiseStarttls: false });
+        return;
+      } else if (/^AUTH PLAIN /i.test(line)) {
+        if (opts.rejectAuth) sock.write("535 5.7.8 Authentication failed\r\n");
+        else sock.write("235 2.7.0 Authentication successful\r\n");
+      } else if (/^MAIL FROM:/i.test(line)) {
+        sock.write("250 2.1.0 OK\r\n");
+      } else if (/^RCPT TO:/i.test(line)) {
+        sock.write("250 2.1.5 OK\r\n");
+      } else if (/^DATA$/i.test(line)) {
+        inData = true;
+        sock.write("354 End data with <CR><LF>.<CR><LF>\r\n");
+      } else if (/^QUIT$/i.test(line)) {
+        sock.write("221 2.0.0 Bye\r\n");
+        sock.end();
+      } else {
+        sock.write("500 Unknown command\r\n");
+      }
+    }
+  };
+
+  sock.on("data", handleChunk);
+  if (!capture.upgradedToTls) {
+    sock.write("220 mock.local ESMTP ready\r\n");
+  }
+}
+
+describe("smtp-transport", () => {
+  it("dot-stuffs leading periods and encodes non-ASCII subjects cleanly", () => {
+    const { messageId, wireData } = buildRfc5322Message({
+      from: "optout_spokeo@example.com",
+      to: "privacy@spokeo.com",
+      subject: "Deletion Request — Ref req-1234abcd",
+      text: "Hello\n.leading dot line\n..double dot\nDone",
+      inReplyTo: "<orig@example.com>",
+      references: ["<orig@example.com>"],
+    });
+
+    expect(messageId).toMatch(/^<[^@\s]+@example\.com>$/);
+    expect(wireData).toContain("Subject: =?UTF-8?B?");
+    expect(wireData).toContain("In-Reply-To: <orig@example.com>\r\n");
+    expect(wireData).toContain("References: <orig@example.com>\r\n");
+    expect(wireData).toContain("\r\n..leading dot line\r\n...double dot\r\n");
+    expect(wireData.endsWith("\r\n.\r\n")).toBe(true);
+  });
+
+  it("rejects header injection before touching the network", () => {
+    expect(() =>
+      buildRfc5322Message({
+        from: "optout@example.com",
+        to: "privacy@spokeo.com",
+        subject: "Hi\r\nBcc: attacker@evil.example",
+        text: "Body",
+      }),
+    ).toThrow(SmtpTransportError);
+  });
+
+  it("delivers an authenticated email over implicit TLS (port 465 mode)", async () => {
+    const cert = generateLoopbackTestCert();
+    const capture: CapturedSmtpSession = { commands: [], data: "", upgradedToTls: false };
+    const server = tls.createServer({ cert: cert.cert, key: cert.key }, (sock) => {
+      attachMockSmtpHandler(sock, capture, {});
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+
+    const result = await sendSmtpEmail(
+      {
+        host: "127.0.0.1",
+        port,
+        security: "tls",
+        username: "optout@example.com",
+        password: "test-pw",
+        tlsRejectUnauthorized: false,
+      },
+      {
+        from: "optout_spokeo@example.com",
+        to: "privacy@spokeo.com",
+        subject: "Data Deletion Request [Ref: req-a1b2c3d4]",
+        text: "Please delete my record.\n.Dot line test.",
+      },
+    );
+
+    expect(result.messageId).toMatch(/^<.+@example\.com>$/);
+    expect(result.serverResponse).toContain("250");
+    expect(capture.commands.some((c) => c.startsWith("AUTH PLAIN "))).toBe(true);
+    expect(capture.commands).toContain("MAIL FROM:<optout_spokeo@example.com>");
+    expect(capture.commands).toContain("RCPT TO:<privacy@spokeo.com>");
+    expect(capture.data).toContain("Subject: Data Deletion Request [Ref: req-a1b2c3d4]");
+    expect(capture.data).toContain("..Dot line test.");
+  });
+
+  it("upgrades to TLS via STARTTLS before sending AUTH PLAIN (port 587 mode)", async () => {
+    const cert = generateLoopbackTestCert();
+    const capture: CapturedSmtpSession = { commands: [], data: "", upgradedToTls: false };
+    const server = net.createServer((sock) => {
+      attachMockSmtpHandler(sock, capture, { advertiseStarttls: true, tlsMaterial: cert });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+
+    const ok = await testSmtpConnection({
+      host: "127.0.0.1",
+      port,
+      security: "starttls",
+      username: "optout@example.com",
+      password: "test-pw",
+      tlsRejectUnauthorized: false,
+    });
+
+    expect(ok).toEqual({ ok: true, host: "127.0.0.1", port });
+    expect(capture.upgradedToTls).toBe(true);
+    const starttlsIdx = capture.commands.indexOf("STARTTLS");
+    const authIdx = capture.commands.findIndex((c) => c.startsWith("AUTH PLAIN "));
+    expect(starttlsIdx).toBeGreaterThan(-1);
+    expect(authIdx).toBeGreaterThan(starttlsIdx);
+  });
+
+  it("fails closed and never transmits credentials when STARTTLS is not advertised", async () => {
+    const capture: CapturedSmtpSession = { commands: [], data: "", upgradedToTls: false };
+    const server = net.createServer((sock) => {
+      attachMockSmtpHandler(sock, capture, { advertiseStarttls: false });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+
+    await expect(
+      testSmtpConnection({
+        host: "127.0.0.1",
+        port,
+        security: "starttls",
+        username: "optout@example.com",
+        password: "clear-pw",
+        tlsRejectUnauthorized: false,
+      }),
+    ).rejects.toThrow(/STARTTLS/i);
+
+    expect(capture.commands.some((c) => c.includes("AUTH"))).toBe(false);
+  });
+});
