@@ -724,7 +724,8 @@ leak-check guardrail (`packages/core/src/repo-hygiene.test.ts`).
 | **CheckPeople** | `support@checkpeople.com` | CheckPeople, LLC | — |
 | **InfoTracer** | `privacy@infotracer.com` | InfoPay, Inc. | InfoPay / InfoTracer |
 | **That'sThem** | `privacy@spokeo.com` | Spokeo, Inc. | — |
-| **Whitepages** | `support@whitepages.com` | Whitepages, Inc. | Whitepages Family |
+| **Whitepages** | `privacyrequest@whitepages.com` | Whitepages, Inc. | Whitepages Family |
+| **ClustrMaps** | *None (undefined)* | — | Domain offline globally (`127.0.0.1` via authoritative `srv53.org`, verified 2026-12-14) |
 | **PublicDataUSA** | *None (undefined)* | — | Domain unreachable (DNS SERVFAIL) |
 | **Radaris** | *None (undefined)* | — | No longer operating as a live people-search broker: `radaris.com` was transferred by NJ Superior Court default judgment on 2026-08-27 (*Atlas Data Privacy Corp v. Radaris.com*, Daniel's Law). Adapter `optOut()` now fails closed without navigating to the former domain while keeping `searchCapability: "blocked_manual"` and `optOutCapability: "unavailable"` for compatibility. |
 
@@ -757,3 +758,17 @@ leak-check guardrail (`packages/core/src/repo-hygiene.test.ts`).
   `wants_id` ticket extraction, `refuse_id` follow-up, 2nd refusal regulator
   escalation, and dashboard pill row-height uniformity) verified live in
   Chromium against an isolated synthetic store, then cleaned up.
+
+## Round 18 — Fresh First-Principles Recon of 11 Priority Brokers & Search-Adapter Upgrades (2026-12-14)
+
+Re-tested all 11 priority brokers from scratch without trusting prior adapter
+assumptions (from a whole-house VPN network on `AS11878 TZULO`).
+
+### Key live discoveries and adapter fixes
+- **BeenVerified (`working` — 38-state public directory):** `https://www.beenverified.com/people/{first}-{last}/{st}/` returns HTTP 200 in plain Playwright with zero CAPTCHA and 30 structured `schema.org/Person` JSON-LD listings + card ages (verified live against Alaska, saved leak-free fixture `beenverified-john-smith-ak.html`; fake names return HTTP 404). The 13 omitted jurisdictions (`AL, CA, HI, IL, IN, LA, NJ, NV, OH, SD, TX, WA, WV`) fail closed with `STATE_NOT_IN_PUBLIC_DIRECTORY` pointing to `https://www.beenverified.com/svc/optout/search/` (Cloudflare Turnstile) rather than falsely reporting `no_match_found`.
+- **That'sThem (`working` with Sentinel WAF fallback):** A clean Playwright visit to `/name/{First}-{Last}/{City}-{ST}` returns HTTP 200 with real `.record` listings; repeated hits or VPN IP reputation escalate through Sentinel (`Checking your browser` → `Confirm you're human` Turnstile → `Access denied / unusual activity`). Implemented `buildThatsThemSearchUrl()`, `parseThatsThemResults()`, `detectThatsThemWafState()`, and live `search()` with Turnstile-solver integration and explicit `TURNSTILE_CHALLENGE` / `WAF_RATE_LIMITED` fail-closed errors.
+- **Whitepages (fixed URL + compliance email + ASN block detection):** Corrected `optOutUrl` to `https://www.whitepages.com/suppression-requests` (hyphenated, previously underscore) and `complianceEmail` to `privacyrequest@whitepages.com` (per Whitepages's 2026-12-02 Consumer Privacy Rights page; `support@` is for denied-request appeals). Added Cloudflare Error 1005 / VPN ASN detection via shared `detectCloudflareAsnBlock()`.
+- **CheckPeople (corrected opt-out/search URL + ASN block detection):** Commercial `/name/` pages are paywall teasers; the real free record search + "Remove Record" workflow lives at `https://www.checkpeople.com/do-not-sell-info` behind hCaptcha and Cloudflare Error 1005 (explicitly banning VPN/hosting ASNs such as `AS11878`). Updated `optOutUrl` and added Error 1005 ASN reporting.
+- **InfoTracer (corrected opt-out URL):** Updated `optOutUrl` to `https://infotracer.com/do-not-sell-share-my-personal-information/`, whose embedded form posts to `https://members.infotracer.com/removeMyData/` for free record lookup gated only by Cloudflare Turnstile (`0x4AAAAAAFUnCgAIAEDCMazF`), ready for Turnstile-solver search automation in a follow-up PR.
+- **ClustrMaps (registered as explicit offline placeholder):** Verified via public Cloudflare DoH (`1.1.1.1`) that authoritative DNS (`srv53.org`) resolves `clustrmaps.com` and `www.clustrmaps.com` to `127.0.0.1` globally (offline since October 2026; local blocklists return `0.0.0.0`). Registered `clustrmaps` (12 registered brokers total) with `DNS_LOOPBACK_OFFLINE` fail-closed status.
+- **PublicDataUSA:** Re-verified `SERVFAIL` via `1.1.1.1` DoH on 2026-12-14 (offline globally since June 2026).

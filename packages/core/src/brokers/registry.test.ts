@@ -7,7 +7,8 @@ describe("broker registry", () => {
 
     expect(ids).toContain("thatsthem");
     expect(ids).toContain("advancedbackgroundchecks");
-    expect(ids.length).toBeGreaterThanOrEqual(11);
+    expect(ids).toContain("clustrmaps");
+    expect(ids.length).toBeGreaterThanOrEqual(12);
   });
 
   it("returns a broker adapter instance for a known broker id", () => {
@@ -52,6 +53,7 @@ describe("broker registry", () => {
   });
 
   it("leaves unverified public compliance emails unset", () => {
+    expect(getBrokerAdapter("clustrmaps")?.complianceEmail).toBeUndefined();
     expect(getBrokerAdapter("publicdatausa")?.complianceEmail).toBeUndefined();
     expect(getBrokerAdapter("radaris")?.complianceEmail).toBeUndefined();
   });

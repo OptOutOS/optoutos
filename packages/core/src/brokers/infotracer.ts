@@ -34,22 +34,22 @@ export class InfoTracerAdapter implements BrokerAdapter {
     relatedBrands: ["InfoTracer", "StateRecords.org"],
   } as const;
   readonly method = "form" as const;
-  readonly searchUrl = "https://infotracer.com/";
-  readonly optOutUrl = "https://infotracer.com/optout";
+  readonly searchUrl = "https://infotracer.com/do-not-sell-share-my-personal-information/";
+  readonly optOutUrl = "https://infotracer.com/do-not-sell-share-my-personal-information/";
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
   readonly requiredFields = [] as const;
   readonly searchCapability = "blocked_manual" as const;
   readonly searchCapabilityReason =
-    "Homepage name search redirects into a BeenVerified affiliate paywall (verified live 2026-12-11); no free public listing results.";
+    "Free record-lookup form exists at members.infotracer.com/removeMyData/ (via /do-not-sell-share-my-personal-information/) gated by Cloudflare Turnstile.";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
-    "InfoTracer protects /optout with an interactive 'Are you human?' verification gate.";
+    "InfoTracer's record lookup & opt-out at /do-not-sell-share-my-personal-information/ is gated by Cloudflare Turnstile (email privacy@infotracer.com also accepted).";
 
   async search(_page: Page, _minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
     throw new SearchBlockedError(
-      "PAYWALL_REDIRECT",
-      "InfoTracer public name search is a BeenVerified affiliate paywall funnel — did not send PII; use Opt-Out ↗ manually.",
-      { transport: "none", targetUrl: this.searchUrl },
+      "TURNSTILE_CHALLENGE",
+      "InfoTracer free record search at members.infotracer.com/removeMyData/ requires solving Cloudflare Turnstile — open Opt-Out ↗ or configure Turnstile automation.",
+      { transport: "none", targetUrl: this.optOutUrl },
     );
   }
 

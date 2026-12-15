@@ -2,7 +2,7 @@ import type { Page } from "playwright";
 import type { PiiProfile } from "../pii.js";
 import { SearchBlockedError, type BrokerAdapter, type RemovalResult } from "./types.js";
 import type { SearchCandidate } from "./matching.js";
-import { hasAntiBotMarkerOnPage } from "./detection.js";
+import { detectCloudflareAsnBlock, hasAntiBotMarkerOnPage } from "./detection.js";
 
 /**
  * CheckPeople does not expose a way to distinguish "match" from
@@ -90,29 +90,29 @@ export class CheckPeopleAdapter implements BrokerAdapter {
   readonly legalEntityName = "CheckPeople, LLC";
   readonly complianceSource = "checkpeople.com/privacy-policy, verified 2026-12-14";
   readonly method = "form" as const;
-  readonly searchUrl = "https://checkpeople.com/";
-  readonly optOutUrl = "https://checkpeople.com/opt-out";
+  readonly searchUrl = "https://www.checkpeople.com/do-not-sell-info";
+  readonly optOutUrl = "https://www.checkpeople.com/do-not-sell-info";
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
   readonly requiredFields = ["emails", "firstName", "lastName", "addresses"] as const;
   readonly searchCapability = "blocked_manual" as const;
   readonly searchCapabilityReason =
-    "Free-tier results page is a paywall teaser identical for real and fake names (no free match signal).";
+    "Free record search + 'Remove Record' lives at /do-not-sell-info (behind hCaptcha), and Cloudflare Error 1005 bans VPN/hosting ASNs (e.g. AS11878).";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
-    "CheckPeople opt-out requires completing anti-bot checks directly at checkpeople.com/opt-out.";
+    "Open www.checkpeople.com/do-not-sell-info off-VPN, search your name/state, click 'Remove Record', complete hCaptcha, and confirm by email.";
 
   async search(_page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
     const firstName = minimalProfile.firstName?.trim();
     const lastName = minimalProfile.lastName?.trim();
     if (!firstName || !lastName) return [];
 
-    // Verified live: CheckPeople's free /results page is a paywall teaser with
-    // zero match/no-match signal. Refuse to claim "no_match_found" or leak PII
-    // to a dead-end funnel.
+    // Commercial /name/ pages are paywall teasers; the real free record lookup
+    // lives at /do-not-sell-info behind hCaptcha and a Cloudflare VPN/ASN ban
+    // (Error 1005). Fail closed so OptOutOS never claims "no_match_found".
     throw new SearchBlockedError(
-      "PAYWALL_TEASER",
-      "CheckPeople free-tier results page is a paywall teaser with no match signal — did not send PII.",
-      { transport: "none", targetUrl: this.searchUrl },
+      "ASN_OR_CAPTCHA_BLOCKED",
+      "CheckPeople's real free record search at /do-not-sell-info is gated by hCaptcha and Cloudflare Error 1005 on VPN ASNs — did not send PII; open Opt-Out ↗ off-VPN.",
+      { transport: "none", targetUrl: this.optOutUrl },
     );
   }
 
@@ -122,6 +122,23 @@ export class CheckPeopleAdapter implements BrokerAdapter {
     if (!email) return this.fail(timestamp, "Missing required email");
 
     await page.goto(this.optOutUrl, { waitUntil: "domcontentloaded" });
+
+    const html = await page.content().catch(() => "");
+    const asnBlock = detectCloudflareAsnBlock(html);
+    if (asnBlock.blocked) {
+      return {
+        broker: this.brokerId,
+        status: "requires_manual_verification",
+        timestamp,
+        evidence: {
+          reason: asnBlock.asn
+            ? `Cloudflare Error 1005 banned VPN/hosting ASN ${asnBlock.asn}; bypass VPN for checkpeople.com or open ${this.optOutUrl} on cellular/residential IP`
+            : `Cloudflare Error 1005 banned this network ASN; bypass VPN for checkpeople.com or open ${this.optOutUrl} on cellular/residential IP`,
+          ...(asnBlock.asn ? { bannedAsn: asnBlock.asn } : {}),
+          httpStatus: 403,
+        },
+      };
+    }
 
     if (await hasAntiBotMarkerOnPage(page)) {
       return {
