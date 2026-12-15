@@ -234,5 +234,8 @@ describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-s
     expect(js).toContain("isRowSolverRequired");
     expect(js).toContain("requires_turnstile_solver");
     expect(js).toContain("updateRelationshipPreview");
+    expect(js).toContain("(${nameB} is the child of ${nameA})");
+    expect(js).toContain("(${nameB} is the parent of ${nameA})");
+    expect(js).not.toContain("${nameA}'s");
   });
 });
