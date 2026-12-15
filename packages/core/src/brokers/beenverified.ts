@@ -1,34 +1,236 @@
 import type { Page } from "playwright";
+import * as cheerio from "cheerio";
 import type { PiiProfile } from "../pii.js";
-import { SearchBlockedError, type BrokerAdapter, type RemovalResult } from "./types.js";
+import {
+  SearchBlockedError,
+  type BrokerAdapter,
+  type RemovalResult,
+  type SearchRequestDescription,
+} from "./types.js";
 import type { SearchCandidate } from "./matching.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
+import { toUsStateCode } from "./us-states.js";
+
+/**
+ * Exact 38 US jurisdictions indexed in BeenVerified's public `/people/`
+ * directory (verified live 2026-12-14 against
+ * https://www.beenverified.com/people/john-smith/).
+ *
+ * The remaining 13 jurisdictions (AL, CA, HI, IL, IN, LA, NJ, NV, OH, SD, TX,
+ * WA, WV) are omitted from the public SEO directory and require the full
+ * 50-state opt-out search at https://www.beenverified.com/svc/optout/search/
+ * (gated by Cloudflare Managed Challenge / Turnstile). Failing closed on
+ * omitted states ensures OptOutOS never falsely claims "no_match_found".
+ */
+export const BEENVERIFIED_PUBLIC_DIRECTORY_STATES: ReadonlySet<string> = new Set([
+  "AK", "AR", "AZ", "CO", "CT", "DC", "DE", "FL", "GA", "IA",
+  "ID", "KS", "KY", "MA", "MD", "ME", "MI", "MN", "MO", "MS",
+  "MT", "NC", "ND", "NE", "NH", "NM", "NY", "OK", "OR", "PA",
+  "RI", "SC", "TN", "UT", "VA", "VT", "WI", "WY",
+]);
+
+function slugPart(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9-]/g, "");
+}
+
+/**
+ * Builds BeenVerified's public `/people/` directory URL using name plus
+ * optional 2-letter lowercase state code (when that state is indexed). Never
+ * transmits street address, city, ZIP, DOB, email, or phone during search.
+ */
+export function buildBeenVerifiedSearchUrl(minimalProfile: Partial<PiiProfile>): string {
+  const first = slugPart(minimalProfile.firstName ?? "");
+  const last = slugPart(minimalProfile.lastName ?? "");
+  const nameSlug = `${first}-${last}`;
+  const stateCode = toUsStateCode(minimalProfile.addresses?.[0]?.state);
+  if (stateCode && BEENVERIFIED_PUBLIC_DIRECTORY_STATES.has(stateCode)) {
+    return `https://www.beenverified.com/people/${encodeURIComponent(nameSlug)}/${stateCode.toLowerCase()}/`;
+  }
+  return `https://www.beenverified.com/people/${encodeURIComponent(nameSlug)}/`;
+}
+
+interface JsonLdAddress {
+  addressLocality?: string;
+  addressRegion?: string;
+  postalCode?: string;
+}
+
+interface JsonLdLocation {
+  address?: JsonLdAddress;
+}
+
+interface JsonLdPerson {
+  "@type"?: string;
+  name?: string;
+  url?: string;
+  telephone?: Array<string | null> | string;
+  homeLocation?: JsonLdLocation[] | JsonLdLocation;
+  relatedTo?: Array<{ name?: string }> | { name?: string };
+}
+
+function slugFromProfileUrl(url: string | undefined, fallbackIdx: number): string {
+  if (!url) return `beenverified-${fallbackIdx}`;
+  try {
+    const pathname = new URL(url).pathname.replace(/\/+$/, "");
+    const lastSeg = pathname.split("/").filter(Boolean).pop();
+    if (lastSeg) return lastSeg;
+  } catch {
+    // Fall through to fallback id.
+  }
+  return url;
+}
+
+/**
+ * Parses BeenVerified's public `/people/` directory HTML (verified live
+ * 2026-12-14 against https://www.beenverified.com/people/john-smith/ak/,
+ * fixture at src/brokers/__fixtures__/beenverified-john-smith-ak.html).
+ *
+ * Combines structured `schema.org/Person` JSON-LD blocks (canonical profile
+ * URL, full name, phones, home locations with ZIP, relatives) with rendered
+ * `li.search-result` card ages (`[data-age]`), falling back to HTML cards if
+ * JSON-LD blocks are absent.
+ */
+export function parseBeenVerifiedResults(html: string): SearchCandidate[] {
+  const $ = cheerio.load(html);
+
+  // Extract rendered card ages and fallback card data in display order.
+  const cardRows: Array<{
+    name?: string;
+    age?: string;
+    city?: string;
+    state?: string;
+  }> = [];
+
+  $("li.search-result").each((_i, el) => {
+    const $card = $(el);
+    const name = $card.find(".search-result__title b").first().text().trim() || undefined;
+    const age = $card.find("[data-age]").first().attr("data-age")?.trim() || undefined;
+    const state = $card.find(".city.state").first().attr("data-state")?.trim()?.toUpperCase() || undefined;
+    const cityAttr = $card.find(".city.state").first().attr("data-city")?.trim();
+    const firstCity = cityAttr?.split(";")[0]?.split(",")[0]?.trim() || undefined;
+    cardRows.push({ name, age, city: firstCity, state });
+  });
+
+  const ldPersons: JsonLdPerson[] = [];
+  $('script[type="application/ld+json"]').each((_i, el) => {
+    const raw = $(el).html();
+    if (!raw) return;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of items) {
+        if (item && typeof item === "object" && (item as JsonLdPerson)["@type"] === "Person") {
+          ldPersons.push(item as JsonLdPerson);
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD blocks and continue parsing.
+    }
+  });
+
+  if (ldPersons.length > 0) {
+    return ldPersons.map((person, idx) => {
+      const observedName = person.name?.trim() || undefined;
+      const profileUrl = person.url?.trim() || undefined;
+      const candidateId = slugFromProfileUrl(profileUrl, idx);
+
+      const locationsRaw = Array.isArray(person.homeLocation)
+        ? person.homeLocation
+        : person.homeLocation
+          ? [person.homeLocation]
+          : [];
+      const primaryAddr = locationsRaw[0]?.address;
+      const observedCity = primaryAddr?.addressLocality?.trim() || undefined;
+      const observedState = primaryAddr?.addressRegion?.trim()?.toUpperCase() || undefined;
+      const observedZip = primaryAddr?.postalCode?.trim() || undefined;
+
+      const priorSet = new Set<string>();
+      const primaryKey = observedCity && observedState ? `${observedCity}, ${observedState}` : undefined;
+      for (const loc of locationsRaw.slice(1)) {
+        const c = loc.address?.addressLocality?.trim();
+        const s = loc.address?.addressRegion?.trim()?.toUpperCase();
+        if (c && s) {
+          const formatted = `${c}, ${s}`;
+          if (formatted !== primaryKey) priorSet.add(formatted);
+        }
+      }
+
+      const phonesRaw = Array.isArray(person.telephone)
+        ? person.telephone
+        : person.telephone
+          ? [person.telephone]
+          : [];
+      const phones = phonesRaw
+        .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+        .map((p) => p.trim());
+
+      const relatedRaw = Array.isArray(person.relatedTo)
+        ? person.relatedTo
+        : person.relatedTo
+          ? [person.relatedTo]
+          : [];
+      const observedRelatives = relatedRaw
+        .map((r) => r?.name?.trim())
+        .filter((n): n is string => Boolean(n && n !== observedName));
+
+      // Match card age by exact display index when names agree, else by name.
+      const cardAtIndex = cardRows[idx];
+      const matchedCard =
+        cardAtIndex && (!observedName || cardAtIndex.name === observedName)
+          ? cardAtIndex
+          : cardRows.find((r) => r.name && observedName && r.name.toLowerCase() === observedName.toLowerCase());
+
+      const extra: Record<string, string> = {};
+      if (priorSet.size > 0) extra.priorLocations = Array.from(priorSet).join("; ");
+      if (phones.length > 0) extra.phoneCount = String(phones.length);
+
+      return {
+        candidateId,
+        profileUrl,
+        observedName,
+        observedCity,
+        observedState,
+        observedZip,
+        observedAgeRange: matchedCard?.age,
+        observedPhone: phones[0],
+        observedRelatives: observedRelatives.length > 0 ? observedRelatives : undefined,
+        ...(Object.keys(extra).length > 0 ? { extra } : {}),
+      };
+    });
+  }
+
+  // Fallback: parse HTML cards directly if JSON-LD is omitted.
+  return cardRows
+    .filter((row) => Boolean(row.name))
+    .map((row, idx) => ({
+      candidateId: `beenverified-card-${idx}`,
+      profileUrl: "https://www.beenverified.com/people/",
+      observedName: row.name,
+      observedCity: row.city,
+      observedState: row.state,
+      observedAgeRange: row.age,
+    }));
+}
 
 /**
  * BeenVerified opt-out adapter.
  *
- * LIVE VERIFICATION (2026-09-09): DNS for beenverified.com resolved to
- * 104.16.45.7/104.16.44.7 and Cloudflare IPv6 addresses. Both requested URLs
- * loaded successfully over HTTPS but redirected to
- * https://www.beenverified.com/rf/ (HTTP 200, title "Search - BeenVerified").
- * The returned application shell explicitly exposed HCAPTCHA_SITE_KEY and
- * TURNSTILE_SITE_KEY environment values. The requested opt-out routes did not
- * expose a directly inspectable server-rendered form; JavaScript renders the
- * application after load. No public opt-out API was identified in the loaded
- * application shell or the inspected bundle.
+ * LIVE SEARCH VERIFICATION (2026-12-14):
+ * - `https://www.beenverified.com/people/{first}-{last}/{st}/` returns HTTP 200
+ *   in Playwright with zero CAPTCHA and 30 structured `schema.org/Person`
+ *   JSON-LD listings (canonical profile URL, name, age, phones, addresses with
+ *   ZIP, relatives) for 38 US states. Fake names return HTTP 404.
+ * - The remaining 13 states (AL, CA, HI, IL, IN, LA, NJ, NV, OH, SD, TX, WA,
+ *   WV) are omitted from `/people/`; for those states `search()` fails closed
+ *   with `STATE_NOT_IN_PUBLIC_DIRECTORY` pointing to the Cloudflare-Turnstile-
+ *   gated 50-state opt-out search at `/svc/optout/search/`.
  *
- * ANTI-BOT STATUS (verified 2026-09-09): Because the live application
- * advertises hCaptcha and Cloudflare Turnstile, this adapter detects active
- * challenge markers in the rendered HTML and fails closed with
- * "requires_manual_verification". It never attempts to solve or bypass a
- * challenge. Since BeenVerified requires searching for a matching listing
- * before opting out, search() is implemented as the first step. A listing URL
- * and form field selectors could not be verified without passing the site's
- * anti-bot/application gate, so the adapter deliberately does not guess them.
- *
- * Required fields are the minimum identity data needed to begin the documented
- * name/address search flow. No final submission is automated: this adapter is
- * dry-run-only and returns before clicking any submit control.
+ * OPT-OUT: `https://www.beenverified.com/svc/optout/search/` is gated by
+ * Cloudflare Managed Challenge / Turnstile + email verification.
  */
 export class BeenVerifiedAdapter implements BrokerAdapter {
   readonly brokerId = "beenverified";
@@ -41,22 +243,88 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
     relatedBrands: ["BeenVerified", "NumberGuru", "PeopleSmart", "Bumper"],
   } as const;
   readonly method = "form" as const;
-  readonly searchUrl = "https://beenverified.com/app/optout/search";
-  readonly optOutUrl = "https://beenverified.com/app/optout/address-search";
+  readonly searchUrl = "https://www.beenverified.com/people/";
+  readonly optOutUrl = "https://www.beenverified.com/svc/optout/search/";
+  readonly searchFields = ["firstName", "lastName", "addresses"] as const;
   readonly requiredFields = ["firstName", "lastName", "addresses"] as const;
-  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapability = "working" as const;
   readonly searchCapabilityReason =
-    "Cloudflare JS check + hCaptcha/Turnstile SPA blocks automated search; search manually via Opt-Out ↗.";
+    "Live Playwright /people/ directory (38 states, zero CAPTCHA); remaining 13 states (incl. WA/CA/TX) require /svc/optout/search/ (Cloudflare Turnstile).";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
-    "BeenVerified opt-out search requires solving hCaptcha/Turnstile and confirming by email.";
+    "BeenVerified opt-out search at /svc/optout/search/ requires passing Cloudflare Turnstile and confirming by email.";
 
-  async search(_page: Page, _profile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
-    throw new SearchBlockedError(
-      "ANTIBOT_BLOCKED",
-      "BeenVerified search is protected by Cloudflare + hCaptcha/Turnstile — did not send PII; open Opt-Out ↗ manually.",
-      { transport: "none", targetUrl: this.searchUrl },
-    );
+  describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
+    const stateCode = toUsStateCode(minimalProfile.addresses?.[0]?.state);
+    if (stateCode && !BEENVERIFIED_PUBLIC_DIRECTORY_STATES.has(stateCode)) {
+      return {
+        targetUrl: this.optOutUrl,
+        transport: "none",
+        fieldsSent: [],
+        valuesSent: {},
+      };
+    }
+
+    const valuesSent: Record<string, string> = {};
+    if (minimalProfile.firstName) valuesSent.firstName = minimalProfile.firstName;
+    if (minimalProfile.lastName) valuesSent.lastName = minimalProfile.lastName;
+    if (stateCode) valuesSent.state = stateCode;
+
+    return {
+      targetUrl: buildBeenVerifiedSearchUrl(minimalProfile),
+      transport: "playwright",
+      fieldsSent: stateCode ? ["firstName", "lastName", "addresses"] : ["firstName", "lastName"],
+      valuesSent,
+    };
+  }
+
+  async search(page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
+    const firstName = minimalProfile.firstName?.trim();
+    const lastName = minimalProfile.lastName?.trim();
+    if (!firstName || !lastName) return [];
+
+    const stateCode = toUsStateCode(minimalProfile.addresses?.[0]?.state);
+    if (stateCode && !BEENVERIFIED_PUBLIC_DIRECTORY_STATES.has(stateCode)) {
+      throw new SearchBlockedError(
+        "STATE_NOT_IN_PUBLIC_DIRECTORY",
+        `BeenVerified omits ${stateCode} from its public /people/ directory — did not send PII; full 50-state lookup requires ${this.optOutUrl} (Cloudflare Turnstile).`,
+        { transport: "none", targetUrl: this.optOutUrl },
+      );
+    }
+
+    const targetUrl = buildBeenVerifiedSearchUrl(minimalProfile);
+    try {
+      const res = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
+      await page.waitForTimeout(1200);
+      const status = res?.status() ?? 0;
+      const html = await page.content();
+
+      const parsed = parseBeenVerifiedResults(html);
+      if (parsed.length > 0) {
+        return parsed;
+      }
+
+      if (status === 404) {
+        return [];
+      }
+
+      if (status === 403 || status === 429 || (await hasAntiBotMarkerOnPage(page))) {
+        throw new SearchBlockedError(
+          "ANTIBOT_BLOCKED",
+          `BeenVerified returned HTTP ${status || "challenge"} / anti-bot check on public directory search.`,
+          { transport: "playwright", targetUrl },
+        );
+      }
+
+      return [];
+    } catch (err) {
+      if (err instanceof SearchBlockedError) throw err;
+      throw new SearchBlockedError(
+        "SEARCH_FAILED",
+        `BeenVerified search navigation failed: ${err instanceof Error ? err.message : String(err)}`,
+        { transport: "playwright", targetUrl },
+      );
+    }
   }
 
   async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
@@ -72,7 +340,8 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
         status: "requires_manual_verification",
         timestamp,
         evidence: {
-          reason: "BeenVerified hCaptcha/Cloudflare Turnstile challenge markers detected; automation does not bypass anti-bot controls",
+          reason:
+            "BeenVerified Cloudflare Turnstile/hCaptcha challenge markers detected; automation does not bypass anti-bot controls",
           dryRun: true,
         },
       };

@@ -1,60 +1,47 @@
 import type { Page } from "playwright";
 import type { PiiProfile } from "../pii.js";
 import { SearchBlockedError, type BrokerAdapter, type RemovalResult } from "./types.js";
-import { hasAntiBotMarkerOnPage } from "./detection.js";
+import { detectCloudflareAsnBlock, hasAntiBotMarkerOnPage } from "./detection.js";
 
 /**
  * Whitepages opt-out adapter.
  *
- * Live verification performed 2026-09-09 against
- * https://whitepages.com/ and https://whitepages.com/suppression_requests
- * using both plain Playwright and playwright-extra with the stealth plugin.
- * The public search navigation was blocked before a search form or results
- * could be reached: requests were redirected to www.whitepages.com and
- * returned HTTP 403 with the Cloudflare page title "Attention Required! |
- * Cloudflare" and rendered text "Sorry, you have been blocked" / "You are
- * unable to access whitepages.com". No search form, result card, candidate
- * fields, or listing URL could therefore be verified with dummy John Smith /
- * Seattle, WA data. The response exposed a Cloudflare footer control with id
- * #cf-footer-ip-reveal, but no Turnstile, hCaptcha, or reCAPTCHA marker was
- * present in the rendered HTML.
- *
- * Per the anti-bot policy, this adapter does not bypass Cloudflare or submit
- * an unverified request. It fails closed with requires_manual_verification
- * when the block/challenge is observed, and with failed if the page changes
- * without presenting a previously verified form. requiredFields is empty
- * because no PII requirements were safely verifiable under the live block.
- *
- * Submission is intentionally dry-run only: even if the block is removed,
- * this spike adapter never clicks a submit control until a real form is
- * re-verified and the implementation is explicitly changed.
+ * LIVE VERIFICATION (re-verified 2026-12-14):
+ * - Opt-out URL is https://www.whitepages.com/suppression-requests (hyphenated;
+ *   previously mis-recorded with an underscore).
+ * - Verified compliance deletion email is privacyrequest@whitepages.com per
+ *   Whitepages's Consumer Privacy Rights page (updated 2026-12-02; support@
+ *   is only for appealing denied requests).
+ * - From VPN/hosting ASNs (such as AS11878 TZULO), Cloudflare returns HTTP 403
+ *   ("Sorry, you have been blocked" / Error 1005) before search or suppression
+ *   forms load; residential non-VPN IPs reach the page directly.
  */
 export class WhitepagesAdapter implements BrokerAdapter {
   readonly brokerId = "whitepages";
   readonly brokerName = "Whitepages";
-  readonly complianceEmail = "support@whitepages.com";
+  readonly complianceEmail = "privacyrequest@whitepages.com";
   readonly legalEntityName = "Whitepages, Inc.";
-  readonly complianceSource = "whitepages.com/privacy (updated 2026-12-02), verified 2026-12-14";
+  readonly complianceSource = "whitepages.com/privacy (Consumer Privacy Rights, updated 2026-12-02), verified 2026-12-14";
   readonly sharedPortalFamily = {
     portalName: "Whitepages Family",
     relatedBrands: ["Whitepages", "411.com", "PeopleSearch.com"],
   } as const;
   readonly method = "form" as const;
-  readonly searchUrl = "https://whitepages.com/";
-  readonly optOutUrl = "https://whitepages.com/suppression_requests";
+  readonly searchUrl = "https://www.whitepages.com/";
+  readonly optOutUrl = "https://www.whitepages.com/suppression-requests";
   readonly requiredFields = [] as const;
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
   readonly searchCapability = "blocked_manual" as const;
   readonly searchCapabilityReason =
-    "Cloudflare hard IP/access block (HTTP 403 'Sorry, you have been blocked') prevents automated search.";
+    "Cloudflare WAF/VPN IP block (HTTP 403 'Sorry, you have been blocked') blocks VPN/automated clients — bypass VPN or open from cellular/residential IP.";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
-    "Whitepages requires manual phone-call verification at whitepages.com/suppression_requests.";
+    "Whitepages requires manual profile-URL + phone verification at www.whitepages.com/suppression-requests (or email privacyrequest@whitepages.com).";
 
   async search(_page: Page, _profile: Partial<PiiProfile>): Promise<import("./matching.js").SearchCandidate[]> {
     throw new SearchBlockedError(
       "CLOUDFLARE_IP_BLOCK",
-      "Whitepages blocks automated clients with Cloudflare HTTP 403 — did not send PII; open Opt-Out ↗ in your browser.",
+      "Whitepages blocks VPN/automated clients with Cloudflare HTTP 403 — did not send PII; open Opt-Out ↗ off-VPN or email privacyrequest@whitepages.com.",
       { transport: "none", targetUrl: this.searchUrl },
     );
   }
@@ -62,6 +49,23 @@ export class WhitepagesAdapter implements BrokerAdapter {
   async optOut(page: Page, _profile: Partial<PiiProfile>): Promise<RemovalResult> {
     const timestamp = new Date().toISOString();
     await page.goto(this.optOutUrl, { waitUntil: "domcontentloaded" });
+
+    const html = await page.content().catch(() => "");
+    const asnBlock = detectCloudflareAsnBlock(html);
+    if (asnBlock.blocked) {
+      return {
+        broker: this.brokerId,
+        status: "requires_manual_verification",
+        timestamp,
+        evidence: {
+          reason: asnBlock.asn
+            ? `Cloudflare Error 1005 banned VPN/hosting ASN ${asnBlock.asn}; open ${this.optOutUrl} off-VPN or email ${this.complianceEmail}`
+            : `Cloudflare Error 1005 banned this network ASN; open ${this.optOutUrl} off-VPN or email ${this.complianceEmail}`,
+          ...(asnBlock.asn ? { bannedAsn: asnBlock.asn } : {}),
+          httpStatus: 403,
+        },
+      };
+    }
 
     const title = await page.title();
     const bodyText = await page.locator("body").innerText().catch(() => "");
@@ -77,7 +81,7 @@ export class WhitepagesAdapter implements BrokerAdapter {
         timestamp,
         evidence: {
           reason: cloudflareBlocked
-            ? "Cloudflare access block detected; automation does not bypass anti-bot protection"
+            ? "Cloudflare access/VPN block detected; open off-VPN or email privacyrequest@whitepages.com"
             : "Anti-bot widget detected; automation does not bypass CAPTCHA/Turnstile",
           httpStatus: 403,
         },

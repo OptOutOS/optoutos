@@ -1,50 +1,162 @@
 import type { Page } from "playwright";
-import { SearchBlockedError, type BrokerAdapter, type RemovalResult } from "./types.js";
+import * as cheerio from "cheerio";
+import {
+  SearchBlockedError,
+  type BrokerAdapter,
+  type RemovalResult,
+  type SearchRequestDescription,
+} from "./types.js";
 import type { SearchCandidate } from "./matching.js";
 import type { PiiProfile } from "../pii.js";
-import { getTurnstileSolverClientFromEnv } from "../turnstile-solver.js";
+import { getTurnstileSolverClientFromEnv, TurnstileSolverError } from "../turnstile-solver.js";
 import { solveTurnstileOnPage } from "../turnstile-page-helper.js";
-import { TurnstileSolverError } from "../turnstile-solver.js";
+import { toUsStateCode } from "./us-states.js";
+
+function slugPart(value: string): string {
+  return value.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
+}
+
+/**
+ * Builds That'sThem's public people-search URL using name plus optional
+ * city + 2-letter US state code. Never transmits street, ZIP, DOB, email, or
+ * phone during search.
+ */
+export function buildThatsThemSearchUrl(minimalProfile: Partial<PiiProfile>): string {
+  const firstName = minimalProfile.firstName?.trim();
+  const lastName = minimalProfile.lastName?.trim();
+  if (!firstName || !lastName) return "https://thatsthem.com/";
+
+  const nameSlug = `${slugPart(firstName)}-${slugPart(lastName)}`;
+  const address = minimalProfile.addresses?.[0];
+  const stateCode = toUsStateCode(address?.state);
+  if (address?.city?.trim() && stateCode) {
+    return `https://thatsthem.com/name/${encodeURIComponent(nameSlug)}/${encodeURIComponent(`${slugPart(address.city)}-${stateCode}`)}`;
+  }
+  return `https://thatsthem.com/name/${encodeURIComponent(nameSlug)}`;
+}
+
+export type ThatsThemWafState = "ok" | "checking" | "turnstile" | "rate_limited";
+
+/**
+ * Classifies That'sThem's Sentinel WAF interstitial states observed live on
+ * 2026-12-14:
+ * - "rate_limited": "Access denied — blocked due to unusual activity" (rapid
+ *   hits / VPN IP reputation escalation)
+ * - "turnstile": "Confirm you're human" / `/sentinel/s.js` + Turnstile widget
+ * - "checking": transient "Checking your browser" / "Verification complete
+ *   Redirecting..." auto-pass interstitial
+ * - "ok": normal search results or zero-results page
+ */
+export function detectThatsThemWafState(html: string): ThatsThemWafState {
+  if (!html) return "ok";
+  if (/access denied/i.test(html) && /unusual activity|request was blocked/i.test(html)) {
+    return "rate_limited";
+  }
+  if (
+    /confirm you['’]?re human/i.test(html) ||
+    /cf-turnstile|challenges\.cloudflare\.com\/turnstile/i.test(html) ||
+    /\/sentinel\/s\.js/i.test(html)
+  ) {
+    return "turnstile";
+  }
+  if (/checking your browser/i.test(html) || /verification complete.*redirecting/i.test(html)) {
+    return "checking";
+  }
+  return "ok";
+}
+
+/**
+ * Parses That'sThem `.record` cards from public search results HTML.
+ * Verified live 2026-12-14 against https://thatsthem.com/name/John-Smith/Seattle-WA.
+ */
+export function parseThatsThemResults(html: string): SearchCandidate[] {
+  const $ = cheerio.load(html);
+  const candidates: SearchCandidate[] = [];
+
+  $(".record").each((idx, el) => {
+    const $card = $(el);
+    const nameLink = $card.find(".name a").first();
+    const observedName =
+      nameLink.text().replace(/\s+/g, " ").trim() ||
+      $card.find(".name, [itemprop='name']").first().text().replace(/\s+/g, " ").trim() ||
+      undefined;
+    if (!observedName) return;
+
+    const href = nameLink.attr("href")?.trim();
+    const profileUrl = href
+      ? href.startsWith("http")
+        ? href
+        : `https://thatsthem.com${href.startsWith("/") ? "" : "/"}${href}`
+      : undefined;
+
+    const ageText = $card.find(".age").first().text().replace(/\s+/g, " ").trim();
+    const ageMatch = /\b(\d{1,3})\b/.exec(ageText);
+    const observedAgeRange = ageMatch?.[1];
+
+    let observedStreet = $card.find(".street, [itemprop='streetAddress']").first().text().trim() || undefined;
+    let observedCity = $card.find(".city, [itemprop='addressLocality']").first().text().trim() || undefined;
+    let observedState = $card.find(".state, [itemprop='addressRegion']").first().text().trim().toUpperCase() || undefined;
+    let observedZip = $card.find(".zip, [itemprop='postalCode']").first().text().trim() || undefined;
+
+    if (!observedCity || !observedState) {
+      const locText = $card.find(".location, .address").first().text().replace(/\s+/g, " ").trim();
+      const locMatch = /^(?:(.+?),\s*)?([^,]+),\s*([A-Z]{2})\s*(\d{5}(?:-\d{4})?)?$/.exec(locText);
+      if (locMatch) {
+        if (!observedStreet && locMatch[1]) observedStreet = locMatch[1].trim();
+        if (!observedCity && locMatch[2]) observedCity = locMatch[2].trim();
+        if (!observedState && locMatch[3]) observedState = locMatch[3].trim().toUpperCase();
+        if (!observedZip && locMatch[4]) observedZip = locMatch[4].trim();
+      }
+    }
+
+    const observedPhone =
+      $card.find(".phone a, .phone, [itemprop='telephone']").first().text().replace(/\s+/g, " ").trim() || undefined;
+    const observedEmail =
+      $card.find(".email a, .email, [itemprop='email']").first().text().replace(/\s+/g, " ").trim() || undefined;
+
+    const aliasesText = $card.find(".aliases").first().text().replace(/\s+/g, " ").trim();
+    const extra: Record<string, string> = {};
+    if (aliasesText) extra.aliases = aliasesText.replace(/^Known as:\s*/i, "").trim();
+
+    const candidateId =
+      $card.attr("id")?.trim() ||
+      href ||
+      `thatsthem-${slugPart(observedName)}-${observedZip || observedCity || idx}`;
+
+    candidates.push({
+      candidateId,
+      profileUrl,
+      observedName,
+      observedAgeRange,
+      observedStreet,
+      observedCity,
+      observedState,
+      observedZip,
+      observedPhone,
+      observedEmail,
+      ...(Object.keys(extra).length > 0 ? { extra } : {}),
+    });
+  });
+
+  return candidates;
+}
 
 /**
  * That'sThem opt-out adapter.
  *
- * Verified against the live form at https://thatsthem.com/optout on
- * 2026-09-09 via manual DOM inspection (not guessed). Fields present:
- *   #name    (text, required)  — full name
- *   #street  (text, required)  — street address
- *   #city    (text, required)
- *   #state   (select, required)
- *   #zip     (text, required)
- *   #email   (email, required)
- *   #phone   (tel, required)
- * Submit button text: "Submit Opt-Out Request"
+ * LIVE SEARCH VERIFICATION (2026-12-14):
+ * - A clean Playwright visit to https://thatsthem.com/name/John-Smith/Seattle-WA
+ *   returned HTTP 200 with real public `.record` cards and zero CAPTCHA.
+ * - Repeated/rapid hits from VPN ASNs escalate through Sentinel WAF
+ *   ("Checking your browser" -> "Confirm you're human" Turnstile -> "Access
+ *   denied / unusual activity"). `search()` navigates live, waits through
+ *   transient checking interstitials, parses `.record` cards when served, and
+ *   fails closed with distinct `TURNSTILE_CHALLENGE` or `WAF_RATE_LIMITED`
+ *   errors when Sentinel intervenes.
  *
- * ⚠ ANTI-BOT STATUS (verified 2026-09-09; policy revised 2026-09-09): This
- * site serves a Cloudflare Turnstile interactive "Confirm you're human"
- * challenge to automated browsers (confirmed via captured cf-turnstile
- * widget markup), not just a passive JS check. Per REVISED project policy
- * (see THREAT_MODEL.md "Anti-bot / CAPTCHA policy"), this adapter now
- * attempts to solve Turnstile via a self-hosted, real-browser solver
- * service (TURNSTILE_SOLVER_URL — e.g. EzSolver or Theyka/Turnstile-Solver)
- * when one is configured. If no solver is configured, or the solver fails,
- * it falls back to "requires_manual_verification" exactly as before — never
- * guesses or fabricates a submission. A real desktop-browser session (not
- * headless/stealth-patched) reached the actual form without a challenge,
- * suggesting the trigger is bot-fingerprinting rather than a universal gate.
- *
- * Search status (checked 2026-09-09): the public lookup URL
- * https://thatsthem.com/name/John-Smith/Seattle-WA was requested with dummy
- * data, but the live automated request returned an error page before any
- * listing fields could be observed. Cloudflare Turnstile detection is retained
- * for sessions where the challenge is rendered; this adapter never attempts
- * to bypass it. It fails closed with [] and never infers fields from the URL
- * or from other sites. Re-verify the result DOM if the broker becomes reachable.
- *
- * Required fields are deliberately minimal: only what the form asks for.
- * That'sThem requires a single street address; if the profile has multiple
- * addresses, the first is used and the adapter should be re-run per address
- * if the user has lived at more than one place associated with their record.
+ * OPT-OUT FORM (verified against https://thatsthem.com/optout):
+ *   #name, #street, #city, #state, #zip, #email, #phone
+ *   Submit button text: "Submit Opt-Out Request"
  */
 export class ThatsThemAdapter implements BrokerAdapter {
   readonly brokerId = "thatsthem";
@@ -57,33 +169,123 @@ export class ThatsThemAdapter implements BrokerAdapter {
   readonly optOutUrl = "https://thatsthem.com/optout";
   readonly requiredFields = ["firstName", "lastName", "addresses", "emails", "phones"] as const;
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
-  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapability = "working" as const;
   readonly searchCapabilityReason =
-    "Interactive Cloudflare 'Confirm you're human' Turnstile challenge blocks automated search.";
+    "Live Playwright search at /name/{First}-{Last}/{City}-{ST}; rapid hits or VPN IPs may trigger Sentinel Turnstile / rate WAF.";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
-    "That'sThem /optout requires completing Cloudflare Turnstile (or configuring TURNSTILE_SOLVER_URL).";
+    "That'sThem /optout uses a browser/Turnstile check (auto-passes on clean sessions, or configure TURNSTILE_SOLVER_URL).";
 
-  async search(_page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
+  describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
+    const address = minimalProfile.addresses?.[0];
+    const stateCode = toUsStateCode(address?.state);
+    const valuesSent: Record<string, string> = {};
+    if (minimalProfile.firstName) valuesSent.firstName = minimalProfile.firstName;
+    if (minimalProfile.lastName) valuesSent.lastName = minimalProfile.lastName;
+    if (address?.city) valuesSent.city = address.city;
+    if (stateCode) valuesSent.state = stateCode;
+
+    return {
+      targetUrl: buildThatsThemSearchUrl(minimalProfile),
+      transport: "playwright",
+      fieldsSent: address?.city && stateCode ? ["firstName", "lastName", "addresses"] : ["firstName", "lastName"],
+      valuesSent,
+    };
+  }
+
+  async search(page: Page, minimalProfile: Partial<PiiProfile>): Promise<SearchCandidate[]> {
     const firstName = minimalProfile.firstName?.trim();
     const lastName = minimalProfile.lastName?.trim();
-    const address = minimalProfile.addresses?.[0];
-    const slug = (value: string) => value.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
-    const state = address?.state
-      ? address.state.length === 2
-        ? address.state.toUpperCase()
-        : slug(address.state)
-      : undefined;
-    const url =
-      firstName && lastName && address?.city && state
-        ? `${this.searchUrl}name/${slug(firstName)}-${slug(lastName)}/${slug(address.city)}-${state}`
-        : this.searchUrl;
+    if (!firstName || !lastName) return [];
 
-    throw new SearchBlockedError(
-      "TURNSTILE_CHALLENGE",
-      "That'sThem search is gated by an interactive Cloudflare Turnstile challenge — search manually or configure TURNSTILE_SOLVER_URL.",
-      { transport: "none", targetUrl: url },
-    );
+    const targetUrl = buildThatsThemSearchUrl(minimalProfile);
+    try {
+      const res = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
+      await page.waitForTimeout(1500);
+
+      let html = await page.content();
+      let wafState = detectThatsThemWafState(html);
+
+      // Give transient auto-pass "Checking your browser / Redirecting..." interstitial time to settle.
+      if (wafState === "checking") {
+        await page.waitForTimeout(4500);
+        html = await page.content();
+        wafState = detectThatsThemWafState(html);
+      }
+
+      if (wafState === "rate_limited") {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          "That'sThem returned 'Access denied (unusual activity)' — VPN IP reputation or burst rate limit triggered; retry later or space requests.",
+          { transport: "playwright", targetUrl },
+        );
+      }
+
+      if (wafState === "turnstile") {
+        const solverClient = getTurnstileSolverClientFromEnv();
+        if (solverClient) {
+          try {
+            await solveTurnstileOnPage(page, solverClient);
+            await page.waitForTimeout(2500);
+            html = await page.content();
+            wafState = detectThatsThemWafState(html);
+          } catch (err) {
+            throw new SearchBlockedError(
+              "TURNSTILE_CHALLENGE",
+              `That'sThem Sentinel Turnstile solver failed: ${err instanceof Error ? err.message : String(err)}`,
+              { transport: "playwright", targetUrl },
+            );
+          }
+        }
+        if (wafState === "turnstile" || wafState === "checking") {
+          throw new SearchBlockedError(
+            "TURNSTILE_CHALLENGE",
+            "That'sThem served Sentinel 'Confirm you're human' Turnstile — configure TURNSTILE_SOLVER_URL or search manually.",
+            { transport: "playwright", targetUrl },
+          );
+        }
+        if (wafState === "rate_limited") {
+          throw new SearchBlockedError(
+            "WAF_RATE_LIMITED",
+            "That'sThem returned 'Access denied (unusual activity)' after verification.",
+            { transport: "playwright", targetUrl },
+          );
+        }
+      }
+
+      const parsed = parseThatsThemResults(html);
+      if (parsed.length > 0) return parsed;
+
+      const status = res?.status() ?? 0;
+      if (status === 403 || status === 429) {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          `That'sThem returned HTTP ${status} on search.`,
+          { transport: "playwright", targetUrl },
+        );
+      }
+
+      if (/found\s+0\s+results|no\s+records?\s+found|couldn['’]t\s+find/i.test(html) || status === 404) {
+        return [];
+      }
+
+      if (wafState === "checking") {
+        throw new SearchBlockedError(
+          "WAF_INTERSTITIAL_TIMEOUT",
+          "That'sThem browser check did not finish redirecting in time.",
+          { transport: "playwright", targetUrl },
+        );
+      }
+
+      return [];
+    } catch (err) {
+      if (err instanceof SearchBlockedError) throw err;
+      throw new SearchBlockedError(
+        "SEARCH_FAILED",
+        `That'sThem search navigation failed: ${err instanceof Error ? err.message : String(err)}`,
+        { transport: "playwright", targetUrl },
+      );
+    }
   }
 
   async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
@@ -104,10 +306,6 @@ export class ThatsThemAdapter implements BrokerAdapter {
 
     await page.goto(this.optOutUrl, { waitUntil: "domcontentloaded" });
 
-    // Anti-bot policy (revised 2026-09-09): attempt to solve an active
-    // Turnstile challenge via a configured real-browser solver service
-    // before falling back to manual verification. See class docstring and
-    // THREAT_MODEL.md "Anti-bot / CAPTCHA policy".
     const turnstileChallenge = page.locator(".cf-turnstile, #cf-turnstile, [class*='cf-chl-widget']");
     if (await turnstileChallenge.count()) {
       const solverClient = getTurnstileSolverClientFromEnv();
@@ -138,10 +336,8 @@ export class ThatsThemAdapter implements BrokerAdapter {
           },
         };
       }
-      // Solved — fall through to fill and submit the form below.
     }
 
-    // Fail closed if the form structure has changed since verification.
     const nameField = page.locator("#name");
     if (!(await nameField.count())) {
       return this.fail(
@@ -162,10 +358,6 @@ export class ThatsThemAdapter implements BrokerAdapter {
     await page.locator("#email").fill(email);
     await page.locator("#phone").fill(phone);
 
-    // NOTE: intentionally not auto-clicking submit yet in this spike commit —
-    // dry-run only, to avoid sending a real opt-out request with test/dummy
-    // data during development. Flip `dryRun` to false only with real,
-    // user-approved PII, sourced via a PiiSource (never hardcoded).
     const dryRun = true;
     if (dryRun) {
       return {
