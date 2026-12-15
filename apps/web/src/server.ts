@@ -68,11 +68,13 @@ import {
   scoreCandidate,
   personToPiiProfile,
   type BrokerEmailRequest,
+  type BrokerThrottleSettingsPatch,
   type EmailRequestState,
   type Household,
   type HouseholdSettings,
   type HouseholdSettingsPatch,
   type PersonRecord,
+  BrokerThrottler,
   getBrokerAdapter,
   runBrokersForPerson,
   JsonlRunLogger,
@@ -189,6 +191,8 @@ export interface WebServerOptions {
   testSmtpFn?: (config: SmtpTransportConfig) => Promise<{ ok: true; host: string; port: number }>;
   testImapFn?: (config: ImapTransportConfig) => Promise<{ ok: true; host: string; port: number; mailbox: string }>;
   fetchImapRepliesFn?: (config: ImapTransportConfig, query: ImapReplyQuery) => Promise<FetchedImapReply[]>;
+  /** Optional broker throttler override (defaults to a shared server-wide BrokerThrottler). */
+  throttler?: BrokerThrottler;
 }
 
 function isZodError(err: unknown): err is { issues: Array<{ path?: unknown[]; message?: string }> } {
@@ -300,6 +304,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   const now = options.now ?? (() => Date.now());
   const defaultIdleMinutes = parseSessionIdleMinutes(process.env.OPTOUTOS_SESSION_IDLE_MINUTES);
   let savedSettings: HouseholdSettings | undefined;
+  const brokerThrottler =
+    options.throttler ??
+    new BrokerThrottler({
+      ...resolveEffectiveSettings(undefined, process.env, defaultIdleMinutes).brokerThrottle,
+      now,
+    });
   let sessionIdleTimeoutMs =
     options.sessionIdleTimeoutMs ?? defaultIdleMinutes * 60_000;
   let idleTimeoutMinutes =
@@ -333,6 +343,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         ? { url: savedSettings.turnstileSolverUrl }
         : null,
     );
+    if (!options.throttler || savedSettings?.brokerThrottle) {
+      brokerThrottler.updateConfig(effective.brokerThrottle);
+    }
   }
 
   function isSessionUnlocked(): boolean {
@@ -526,8 +539,29 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       turnstileSolverReachable,
       paywallBypassEnabled: effective.allowPaywallBypass,
       sessionIdleMinutes: effective.sessionIdleMinutes,
+      brokerThrottle: effective.brokerThrottle,
+      activeCooldowns: isSessionUnlocked() ? brokerThrottler.getActiveCooldowns() : [],
       registeredBrokersCount: listBrokerIds().length,
       activeRunId,
+    });
+  });
+
+  app.post("/api/system/cooldowns/reset", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const parsed = await c.req.json<unknown>().catch(() => ({}));
+    const raw =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    const familyKey =
+      typeof raw.familyKey === "string" && raw.familyKey.trim()
+        ? raw.familyKey.trim()
+        : undefined;
+    brokerThrottler.clearCooldowns(familyKey);
+    return c.json({
+      ok: true,
+      activeCooldowns: brokerThrottler.getActiveCooldowns(),
     });
   });
 
@@ -540,6 +574,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       saved: sanitizeHouseholdSettingsForClient(stored),
       effective: resolveEffectiveSettings(stored, process.env, defaultIdleMinutes),
       mailPresets: MAIL_PROVIDER_PRESETS,
+      activeCooldowns: brokerThrottler.getActiveCooldowns(),
     });
   });
 
@@ -610,6 +645,62 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         return c.json({ error: "emailTransport must be an object or null." }, 400);
       }
     }
+    if ("brokerThrottle" in raw) {
+      if (raw.brokerThrottle === null) {
+        patch.brokerThrottle = null;
+      } else if (typeof raw.brokerThrottle === "object" && !Array.isArray(raw.brokerThrottle)) {
+        const bt = raw.brokerThrottle as Record<string, unknown>;
+        const tPatch: BrokerThrottleSettingsPatch = {};
+        if ("minDelayMs" in bt) {
+          if (
+            bt.minDelayMs !== null &&
+            (typeof bt.minDelayMs !== "number" ||
+              !Number.isInteger(bt.minDelayMs) ||
+              bt.minDelayMs < 0 ||
+              bt.minDelayMs > 120_000)
+          ) {
+            return c.json(
+              { error: "brokerThrottle.minDelayMs must be an integer between 0 and 120000 ms (or null)." },
+              400,
+            );
+          }
+          tPatch.minDelayMs = bt.minDelayMs;
+        }
+        if ("jitterMs" in bt) {
+          if (
+            bt.jitterMs !== null &&
+            (typeof bt.jitterMs !== "number" ||
+              !Number.isInteger(bt.jitterMs) ||
+              bt.jitterMs < 0 ||
+              bt.jitterMs > 60_000)
+          ) {
+            return c.json(
+              { error: "brokerThrottle.jitterMs must be an integer between 0 and 60000 ms (or null)." },
+              400,
+            );
+          }
+          tPatch.jitterMs = bt.jitterMs;
+        }
+        if ("cooldownMinutes" in bt) {
+          if (
+            bt.cooldownMinutes !== null &&
+            (typeof bt.cooldownMinutes !== "number" ||
+              !Number.isInteger(bt.cooldownMinutes) ||
+              bt.cooldownMinutes < 0 ||
+              bt.cooldownMinutes > 240)
+          ) {
+            return c.json(
+              { error: "brokerThrottle.cooldownMinutes must be an integer between 0 and 240 minutes (or null)." },
+              400,
+            );
+          }
+          tPatch.cooldownMinutes = bt.cooldownMinutes;
+        }
+        patch.brokerThrottle = tPatch;
+      } else {
+        return c.json({ error: "brokerThrottle must be an object or null." }, 400);
+      }
+    }
 
     try {
       const updated = await updateHouseholdSettings(ctx.store, patch);
@@ -618,6 +709,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         saved: sanitizeHouseholdSettingsForClient(updated),
         effective: resolveEffectiveSettings(updated, process.env, defaultIdleMinutes),
         mailPresets: MAIL_PROVIDER_PRESETS,
+        activeCooldowns: brokerThrottler.getActiveCooldowns(),
       });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -2054,6 +2146,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             logger,
             signal: runController.signal,
             serializeSave: withStoreWriteLock,
+            throttler: brokerThrottler,
             onProgress: (ev) => {
               if (ev.phase === "starting") {
                 job.currentBroker = { brokerId: ev.brokerId, brokerName: ev.brokerName };

@@ -114,6 +114,10 @@ describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-s
     const html = await htmlRes.text();
     expect(html).toContain('class="modal-dialog modal-dialog-settings"');
     expect(html).toContain('id="settings-form" class="modal-form"');
+    expect(html).toContain('id="setting-throttle-min-delay-s"');
+    expect(html).toContain('id="setting-throttle-jitter-s"');
+    expect(html).toContain('id="setting-throttle-cooldown-min"');
+    expect(html).toContain('id="btn-clear-cooldowns"');
     expect(html).toContain('class="toggle-switch"');
     expect(html).not.toContain('class="modal modal-md"');
 
@@ -125,5 +129,55 @@ describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-s
     expect(css).toContain(".badge-xs");
     expect(css).toContain(".btn-xs");
     expect(css).not.toContain("var(--text-muted)");
+  });
+
+  it("validates, persists, and resets brokerThrottle settings via PUT /api/settings", async () => {
+    const app = buildServer();
+    const unlockRes = await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        passphrase: "correct-horse-battery-staple",
+        confirmPassphrase: "correct-horse-battery-staple",
+      }),
+    });
+    expect(unlockRes.status).toBe(200);
+
+    const bad = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerThrottle: { minDelayMs: 999_999 } }),
+    });
+    expect(bad.status).toBe(400);
+
+    const saved = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        brokerThrottle: { minDelayMs: 12_000, jitterMs: 5_000, cooldownMinutes: 45 },
+      }),
+    });
+    expect(saved.status).toBe(200);
+    const savedBody = await saved.json();
+    expect(savedBody.effective.brokerThrottle).toEqual({
+      minDelayMs: 12_000,
+      jitterMs: 5_000,
+      cooldownMinutes: 45,
+      source: "vault",
+    });
+
+    const reset = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brokerThrottle: null }),
+    });
+    expect(reset.status).toBe(200);
+    const resetBody = await reset.json();
+    expect(resetBody.effective.brokerThrottle).toEqual({
+      minDelayMs: 10_000,
+      jitterMs: 8_000,
+      cooldownMinutes: 30,
+      source: "default",
+    });
   });
 });

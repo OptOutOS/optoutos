@@ -5,6 +5,7 @@ import {
   runRemoval,
   runBrokersForPerson,
   runScheduledChecks,
+  BrokerThrottler,
   readAllowPaywallBypassFromEnv,
   resolveEffectiveSettings,
   setRuntimeFlareSolverrConfig,
@@ -315,7 +316,9 @@ export async function main(argv: string[]): Promise<number> {
     }
 
     applyVaultRuntimeSettings(household.settings);
-    const allowPaywallBypass = resolveEffectiveSettings(household.settings, process.env).allowPaywallBypass;
+    const effective = resolveEffectiveSettings(household.settings, process.env);
+    const allowPaywallBypass = effective.allowPaywallBypass;
+    const throttler = new BrokerThrottler(effective.brokerThrottle);
     if (allowPaywallBypass) {
       console.log(
         `[paywall-bypass] Note: Paywall bypass is enabled. If this broker's adapter implements a genuine, verified free bypass of a payment paywall (most do not), it may be used as a fallback when the free search finds no match.`,
@@ -333,6 +336,7 @@ export async function main(argv: string[]): Promise<number> {
         dryRun: !parsed.execute,
         allowPaywallBypass,
         logger,
+        throttler,
       });
       const result = summary.results[0];
       console.log(JSON.stringify(sanitizeCliResultForStdout(result, Boolean(parsed.showPii)), null, 2));

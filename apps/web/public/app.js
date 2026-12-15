@@ -3363,6 +3363,12 @@ const settingFlaresolverrTimeout = document.getElementById("setting-flaresolverr
 const settingTurnstileUrl = document.getElementById("setting-turnstile-url");
 const settingPaywallBypass = document.getElementById("setting-paywall-bypass");
 const settingIdleMinutes = document.getElementById("setting-idle-minutes");
+const settingThrottleMinDelayS = document.getElementById("setting-throttle-min-delay-s");
+const settingThrottleJitterS = document.getElementById("setting-throttle-jitter-s");
+const settingThrottleCooldownMin = document.getElementById("setting-throttle-cooldown-min");
+const settingCooldownsRow = document.getElementById("setting-cooldowns-row");
+const settingCooldownsSummary = document.getElementById("setting-cooldowns-summary");
+const clearCooldownsButton = document.getElementById("btn-clear-cooldowns");
 const testFlaresolverrButton = document.getElementById("test-flaresolverr-button");
 const testTurnstileButton = document.getElementById("test-turnstile-button");
 const settingMailPreset = document.getElementById("setting-mail-preset");
@@ -3433,7 +3439,20 @@ function populateSettingsForm(data) {
   setSourceBadge("setting-source-turnstile", src.turnstileSolverUrl);
   setSourceBadge("setting-source-paywall", src.allowPaywallBypass);
   setSourceBadge("setting-source-idle", src.sessionIdleMinutes);
+  setSourceBadge("setting-source-throttle", src.brokerThrottle);
   setSourceBadge("setting-source-email", src.emailTransport);
+
+  const throttle = eff.brokerThrottle || {};
+  if (settingThrottleMinDelayS) {
+    settingThrottleMinDelayS.value = String(Math.round((throttle.minDelayMs ?? 10000) / 1000));
+  }
+  if (settingThrottleJitterS) {
+    settingThrottleJitterS.value = String(Math.round((throttle.jitterMs ?? 8000) / 1000));
+  }
+  if (settingThrottleCooldownMin) {
+    settingThrottleCooldownMin.value = String(throttle.cooldownMinutes ?? 30);
+  }
+  renderActiveCooldowns(data?.activeCooldowns || []);
 
   const mail = eff.emailTransport || {};
   if (settingMailPreset) settingMailPreset.value = mail.providerPreset || "purelymail";
@@ -3525,6 +3544,43 @@ if (testTurnstileButton) {
   );
 }
 
+function renderActiveCooldowns(cooldowns) {
+  if (!settingCooldownsRow || !settingCooldownsSummary) return;
+  if (!Array.isArray(cooldowns) || cooldowns.length === 0) {
+    settingCooldownsRow.classList.add("hidden");
+    settingCooldownsSummary.textContent = "";
+    return;
+  }
+  const summary = cooldowns
+    .map((c) => `${c.brokerId} (~${Math.max(1, Math.ceil((c.remainingSeconds || 0) / 60))}m left)`)
+    .join(", ");
+  settingCooldownsSummary.textContent = `Active rate-limit cooldowns: ${summary}`;
+  settingCooldownsRow.classList.remove("hidden");
+}
+
+if (clearCooldownsButton) {
+  clearCooldownsButton.addEventListener("click", async () => {
+    settingsError.hidden = true;
+    settingsFeedback.hidden = true;
+    clearCooldownsButton.disabled = true;
+    try {
+      const res = await api("/api/system/cooldowns/reset", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      renderActiveCooldowns(res.activeCooldowns || []);
+      settingsFeedback.className = "callout callout-info";
+      settingsFeedback.textContent = "Cleared active broker rate-limit cooldowns.";
+      settingsFeedback.hidden = false;
+    } catch (err) {
+      settingsError.textContent = err.message;
+      settingsError.hidden = false;
+    } finally {
+      clearCooldownsButton.disabled = false;
+    }
+  });
+}
+
 if (settingsResetButton) {
   settingsResetButton.addEventListener("click", async () => {
     settingsError.hidden = true;
@@ -3538,6 +3594,7 @@ if (settingsResetButton) {
           turnstileSolverUrl: null,
           allowPaywallBypass: null,
           sessionIdleMinutes: null,
+          brokerThrottle: null,
           emailTransport: null,
         }),
       });
@@ -3608,6 +3665,21 @@ if (settingsForm) {
     settingsFeedback.hidden = true;
     const timeoutSec = Number(settingFlaresolverrTimeout.value || 90);
     const idleMin = Number(settingIdleMinutes.value === "" ? 15 : settingIdleMinutes.value);
+    const minDelaySec = Number(
+      settingThrottleMinDelayS && settingThrottleMinDelayS.value !== ""
+        ? settingThrottleMinDelayS.value
+        : 10,
+    );
+    const jitterSec = Number(
+      settingThrottleJitterS && settingThrottleJitterS.value !== ""
+        ? settingThrottleJitterS.value
+        : 8,
+    );
+    const cooldownMin = Number(
+      settingThrottleCooldownMin && settingThrottleCooldownMin.value !== ""
+        ? settingThrottleCooldownMin.value
+        : 30,
+    );
     const emailTransport = collectEmailTransportDraft();
     try {
       const data = await api("/api/settings", {
@@ -3618,6 +3690,11 @@ if (settingsForm) {
           turnstileSolverUrl: settingTurnstileUrl.value.trim() || null,
           allowPaywallBypass: Boolean(settingPaywallBypass.checked),
           sessionIdleMinutes: Math.round(idleMin),
+          brokerThrottle: {
+            minDelayMs: Math.round(minDelaySec * 1000),
+            jitterMs: Math.round(jitterSec * 1000),
+            cooldownMinutes: Math.round(cooldownMin),
+          },
           ...(emailTransport !== null ? { emailTransport } : {}),
         }),
       });
