@@ -224,9 +224,9 @@ export class InfoTracerAdapter implements BrokerAdapter {
   readonly optOutUrl = "https://infotracer.com/do-not-sell-share-my-personal-information/";
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
   readonly requiredFields = [] as const;
-  readonly searchCapability = "blocked_manual" as const;
+  readonly searchCapability = "requires_turnstile_solver" as const;
   readonly searchCapabilityReason =
-    "Free record lookup at members.infotracer.com/removeMyData/ is gated by Cloudflare Turnstile (+ AWS WAF / IP rate limits); configure TURNSTILE_SOLVER_URL to attempt automated lookup.";
+    "Requires a local Cloudflare Turnstile solver (TURNSTILE_SOLVER_URL) for automated lookup on members.infotracer.com/removeMyData/ (also subject to AWS WAF / IP rate limits).";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
     "InfoTracer's record lookup & opt-out at members.infotracer.com/removeMyData/ is gated by Cloudflare Turnstile (email privacy@infotracer.com also accepted).";

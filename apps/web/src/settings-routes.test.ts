@@ -180,4 +180,59 @@ describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-s
       source: "default",
     });
   });
+
+  it("restores paywallBypassEnabled on GET /api/system/status immediately after server restart + unlock", async () => {
+    const app1 = buildServer();
+    const u1 = await app1.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        passphrase: "correct-horse-battery-staple",
+        confirmPassphrase: "correct-horse-battery-staple",
+      }),
+    });
+    expect(u1.status).toBe(200);
+
+    const saveRes = await app1.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allowPaywallBypass: true }),
+    });
+    expect(saveRes.status).toBe(200);
+
+    // Simulate container update / server restart pointing at the same encrypted vault
+    const app2 = buildServer();
+
+    // While locked: status reports Off without 423 when not probing
+    const lockedStatusRes = await app2.request("/api/system/status");
+    expect(lockedStatusRes.status).toBe(200);
+    expect((await lockedStatusRes.json()).paywallBypassEnabled).toBe(false);
+
+    // Unlock on the restarted server -> status immediately reflects vaulted paywallBypassEnabled: true
+    const u2 = await app2.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase: "correct-horse-battery-staple" }),
+    });
+    expect(u2.status).toBe(200);
+
+    const unlockedStatusRes = await app2.request("/api/system/status?probe=1");
+    expect(unlockedStatusRes.status).toBe(200);
+    expect((await unlockedStatusRes.json()).paywallBypassEnabled).toBe(true);
+  });
+
+  it("serves directional relationship UI, post-unlock status refresh, and Needs Solver support", async () => {
+    const app = buildServer();
+    const html = await (await app.request("/")).text();
+    expect(html).toContain(">is the parent of<");
+    expect(html).toContain(">is the child of<");
+    expect(html).toContain('id="rel-swap-btn"');
+    expect(html).toContain('id="rel-preview"');
+
+    const js = await (await app.request("/app.js")).text();
+    expect(js).toContain("refreshSystemStatus({ probe: true })");
+    expect(js).toContain("isRowSolverRequired");
+    expect(js).toContain("requires_turnstile_solver");
+    expect(js).toContain("updateRelationshipPreview");
+  });
 });

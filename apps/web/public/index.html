@@ -417,10 +417,10 @@
 
             <div class="broker-toolbar">
               <div class="filter-pills" role="tablist" aria-label="Filter brokers">
-                <button type="button" class="filter-pill active" data-broker-filter="all">All <span class="pill-count" id="count-filter-all">11</span></button>
-                <button type="button" class="filter-pill" data-broker-filter="working">Live Search <span class="pill-count" id="count-filter-working">3</span></button>
-                <button type="button" class="filter-pill" data-broker-filter="solver">Needs Solver <span class="pill-count" id="count-filter-solver">1</span></button>
-                <button type="button" class="filter-pill" data-broker-filter="manual">Manual Only <span class="pill-count" id="count-filter-manual">7</span></button>
+                <button type="button" class="filter-pill active" data-broker-filter="all">All <span class="pill-count" id="count-filter-all">12</span></button>
+                <button type="button" class="filter-pill" data-broker-filter="working">Live Search <span class="pill-count" id="count-filter-working">5</span></button>
+                <button type="button" class="filter-pill" data-broker-filter="solver">Needs Solver <span class="pill-count" id="count-filter-solver">2</span></button>
+                <button type="button" class="filter-pill" data-broker-filter="manual">Manual Only <span class="pill-count" id="count-filter-manual">5</span></button>
                 <button type="button" class="filter-pill" data-broker-filter="matches">Matches <span class="pill-count" id="count-filter-matches">0</span></button>
                 <button type="button" class="filter-pill" data-broker-filter="due">Due <span class="pill-count" id="count-filter-due">0</span></button>
               </div>
@@ -459,29 +459,34 @@
 
         <div id="rel-builder-panel" class="panel" hidden>
           <h2 class="panel-title">Link Two Members</h2>
+          <p class="field-hint rel-builder-hint">
+            Read left to right: choose a household member, how they relate to the second member, and confirm the plain-English summary below.
+          </p>
           <form id="relationship-form" class="rel-builder">
             <div class="field">
-              <label for="rel-person-a">Person A</label>
+              <label for="rel-person-a">Person</label>
               <select id="rel-person-a"></select>
             </div>
             <div class="field">
               <label for="rel-type">Relationship</label>
               <select id="rel-type">
-                <option value="spouse">Spouse</option>
-                <option value="parent">Parent</option>
-                <option value="child">Child</option>
-                <option value="sibling">Sibling</option>
-                <option value="other">Other</option>
+                <option value="spouse">is the spouse of</option>
+                <option value="parent">is the parent of</option>
+                <option value="child">is the child of</option>
+                <option value="sibling">is the sibling of</option>
+                <option value="other">is related to (other)</option>
               </select>
             </div>
             <div class="field">
-              <label for="rel-person-b">Person B</label>
+              <label for="rel-person-b">Related Person</label>
               <select id="rel-person-b"></select>
             </div>
             <div class="rel-submit-wrap">
-              <button type="submit" class="btn btn-primary">Link Members</button>
+              <button type="button" id="rel-swap-btn" class="btn btn-secondary" title="Swap the two people" aria-label="Swap the two people">⇄ Swap</button>
+              <button type="submit" id="rel-submit-btn" class="btn btn-primary">Link Members</button>
             </div>
           </form>
+          <div id="rel-preview" class="rel-preview" aria-live="polite"></div>
         </div>
 
         <div id="rel-active-panel" class="panel" hidden>

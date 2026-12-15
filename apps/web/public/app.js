@@ -235,6 +235,9 @@ const relationshipForm = el("relationship-form");
 const relPersonA = el("rel-person-a");
 const relType = el("rel-type");
 const relPersonB = el("rel-person-b");
+const relSwapBtn = el("rel-swap-btn");
+const relSubmitBtn = el("rel-submit-btn");
+const relPreview = el("rel-preview");
 const relationshipsCountBadge = el("relationships-count-badge");
 const relationshipsList = el("relationships-list");
 
@@ -343,23 +346,31 @@ function setStatusRow(row, dotClass, valText) {
   if (val) val.textContent = valText;
 }
 
-async function refreshSystemStatus() {
+async function refreshSystemStatus(opts = {}) {
+  const probe = opts.probe === true;
   try {
-    const s = await api("/api/system/status?probe=1");
+    const s = await api(probe ? "/api/system/status?probe=1" : "/api/system/status");
     systemStatus = s;
     if (!s.flaresolverrConfigured) {
       setStatusRow(statusFlaresolverr, "dot-muted", "Not set");
     } else if (s.flaresolverrReachable === true) {
       setStatusRow(statusFlaresolverr, "dot-emerald", "Online");
-    } else {
+    } else if (s.flaresolverrReachable === false) {
       setStatusRow(statusFlaresolverr, "dot-danger", "Offline");
+    } else {
+      setStatusRow(statusFlaresolverr, "dot-emerald", "Configured");
     }
 
-    setStatusRow(
-      statusTurnstile,
-      s.turnstileSolverConfigured ? "dot-emerald" : "dot-muted",
-      s.turnstileSolverConfigured ? "Configured" : "Off",
-    );
+    if (!s.turnstileSolverConfigured) {
+      setStatusRow(statusTurnstile, "dot-muted", "Off");
+    } else if (s.turnstileSolverReachable === true) {
+      setStatusRow(statusTurnstile, "dot-emerald", "Online");
+    } else if (s.turnstileSolverReachable === false) {
+      setStatusRow(statusTurnstile, "dot-danger", "Offline");
+    } else {
+      setStatusRow(statusTurnstile, "dot-emerald", "Configured");
+    }
+
     setStatusRow(
       statusPaywall,
       s.paywallBypassEnabled ? "dot-amber" : "dot-muted",
@@ -534,6 +545,7 @@ async function refreshUnlockStatus() {
     passphraseInput.placeholder = isFirstTimeSetup ? "Create a strong passphrase…" : "Enter your passphrase…";
     unlockSubmitButton.textContent = isFirstTimeSetup ? "Create & Unlock Vault" : "Unlock Vault";
     updatePassphraseFeedback();
+    void refreshSystemStatus({ probe: false });
   } else {
     unlockScreen.hidden = true;
     appShell.hidden = false;
@@ -541,7 +553,7 @@ async function refreshUnlockStatus() {
     sidebarVaultLabel.textContent =
       status.source === "bws" ? "Bitwarden Vault" : "Local AES-256-GCM";
 
-    await refreshHousehold();
+    await Promise.all([refreshHousehold(), refreshSystemStatus({ probe: true })]);
     if (activeView === "brokers") {
       await refreshDashboard();
     } else if (activeView === "logs") {
@@ -1121,7 +1133,7 @@ function renderHousehold(people, relationships) {
     const historyEntries = Object.values(person.brokerRunHistory || {});
     const checkedCount = historyEntries.length;
     const matchCount = historyEntries.filter((h) => h.lastStatus === "dry_run_match_found").length;
-    const totalBrokers = Number(kpiAdapters.textContent) || 11;
+    const totalBrokers = Number(kpiAdapters.textContent) || 12;
     const pct = Math.min(100, Math.round((checkedCount / totalBrokers) * 100));
 
     const cov = document.createElement("div");
@@ -1190,6 +1202,72 @@ function renderHousehold(people, relationships) {
 }
 
 // ==================== RELATIONSHIPS VIEW ====================
+function formatRelationshipConnector(type) {
+  switch (type) {
+    case "parent":
+      return { left: "──", label: "is parent of →", right: "──" };
+    case "child":
+      return { left: "──", label: "is child of →", right: "──" };
+    case "spouse":
+      return { left: "↔", label: "spouse", right: "↔" };
+    case "sibling":
+      return { left: "↔", label: "sibling", right: "↔" };
+    case "other":
+    default:
+      return { left: "↔", label: "other relative", right: "↔" };
+  }
+}
+
+function updateRelationshipPreview() {
+  if (!relPreview) return;
+  const optA = relPersonA.options[relPersonA.selectedIndex];
+  const optB = relPersonB.options[relPersonB.selectedIndex];
+  const nameA = optA ? optA.textContent : "";
+  const nameB = optB ? optB.textContent : "";
+  const type = relType.value;
+
+  relPreview.replaceChildren();
+  relPreview.classList.remove("rel-preview-warn");
+
+  if (!relPersonA.value || !relPersonB.value) {
+    if (relSubmitBtn) relSubmitBtn.disabled = true;
+    return;
+  }
+
+  if (relPersonA.value === relPersonB.value) {
+    relPreview.classList.add("rel-preview-warn");
+    relPreview.textContent = "Choose two different household members to link.";
+    if (relSubmitBtn) relSubmitBtn.disabled = true;
+    return;
+  }
+
+  if (relSubmitBtn) relSubmitBtn.disabled = false;
+
+  const strongA = document.createElement("strong");
+  strongA.textContent = nameA;
+  const strongB = document.createElement("strong");
+  strongB.textContent = nameB;
+  const sub = document.createElement("span");
+  sub.className = "rel-preview-sub";
+
+  if (type === "parent") {
+    sub.textContent = `(${nameB} is ${nameA}'s child)`;
+    relPreview.append(strongA, " is the parent of ", strongB, " ", sub);
+  } else if (type === "child") {
+    sub.textContent = `(${nameB} is ${nameA}'s parent)`;
+    relPreview.append(strongA, " is the child of ", strongB, " ", sub);
+  } else if (type === "spouse") {
+    sub.textContent = "(symmetric)";
+    relPreview.append(strongA, " and ", strongB, " are spouses ", sub);
+  } else if (type === "sibling") {
+    sub.textContent = "(symmetric)";
+    relPreview.append(strongA, " and ", strongB, " are siblings ", sub);
+  } else {
+    sub.textContent = "(symmetric)";
+    relPreview.append(strongA, " is related to ", strongB, " ", sub);
+  }
+}
+
 function renderRelationships(people, relationships) {
   relationshipsCountBadge.textContent = `${relationships.length} link${relationships.length === 1 ? "" : "s"}`;
   relationshipsList.replaceChildren();
@@ -1227,10 +1305,11 @@ function renderRelationships(people, relationships) {
 
       const connector = document.createElement("span");
       connector.className = "rel-connector";
+      const conn = formatRelationshipConnector(edge.type);
       const typeBadge = document.createElement("span");
       typeBadge.className = "badge badge-sky";
-      typeBadge.textContent = edge.type;
-      connector.append(document.createTextNode("──"), typeBadge, document.createTextNode("──"));
+      typeBadge.textContent = conn.label;
+      connector.append(document.createTextNode(conn.left), typeBadge, document.createTextNode(conn.right));
 
       nodes.append(makePersonNode(pA, edge.personA), connector, makePersonNode(pB, edge.personB));
 
@@ -1278,7 +1357,21 @@ function renderRelationships(people, relationships) {
     if (relPersonA.value === relPersonB.value && people.length > 1) {
       relPersonB.value = people[1].id;
     }
+    updateRelationshipPreview();
   }
+}
+
+for (const ctrl of [relPersonA, relType, relPersonB]) {
+  ctrl.addEventListener("change", updateRelationshipPreview);
+}
+
+if (relSwapBtn) {
+  relSwapBtn.addEventListener("click", () => {
+    const tmp = relPersonA.value;
+    relPersonA.value = relPersonB.value;
+    relPersonB.value = tmp;
+    updateRelationshipPreview();
+  });
 }
 
 relationshipForm.addEventListener("submit", async (e) => {
@@ -1325,9 +1418,22 @@ async function refreshHousehold() {
 }
 
 // ==================== CAPABILITY HELPERS & REVIEW MODAL ====================
+function isRowSolverRequired(row) {
+  return (
+    row.searchCapability === "requires_flaresolverr" ||
+    row.searchCapability === "requires_turnstile_solver"
+  );
+}
+
 function isRowLiveSearchable(row) {
   if (row.searchCapability === "working") return true;
   if (row.searchCapability === "requires_flaresolverr" && systemStatus.flaresolverrReachable === true) {
+    return true;
+  }
+  if (
+    row.searchCapability === "requires_turnstile_solver" &&
+    systemStatus.turnstileSolverReachable === true
+  ) {
     return true;
   }
   return false;
@@ -1342,6 +1448,12 @@ function capabilityBadgeInfo(row) {
       return { label: "FlareSolverr Live", cls: "badge-emerald" };
     }
     return { label: "Needs FlareSolverr", cls: "badge-amber" };
+  }
+  if (row.searchCapability === "requires_turnstile_solver") {
+    if (systemStatus.turnstileSolverReachable === true) {
+      return { label: "Turnstile Live", cls: "badge-emerald" };
+    }
+    return { label: "Needs Turnstile", cls: "badge-amber" };
   }
   return { label: "Manual Only", cls: "badge-muted" };
 }
@@ -2695,11 +2807,10 @@ function updateRunModeUI() {
       continue;
     }
     btn.disabled = !allowed;
-    btn.textContent = isExec
-      ? "Execute"
-      : cap === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true
-        ? "Try Search"
-        : "Search";
+    const isSolverOffline =
+      (cap === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true) ||
+      (cap === "requires_turnstile_solver" && systemStatus.turnstileSolverReachable !== true);
+    btn.textContent = isExec ? "Execute" : isSolverOffline ? "Try Search" : "Search";
     btn.className = isExec ? "btn btn-outline-danger btn-sm" : "btn btn-soft-emerald btn-sm";
   }
 }
@@ -2811,9 +2922,8 @@ function emailRequestPillText(request) {
 
 function renderBrokers(rows) {
   const workingRows = rows.filter((r) => isRowLiveSearchable(r));
-  const solverRows = rows.filter(
-    (r) => r.searchCapability === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true,
-  );
+  const solverRows = rows.filter((r) => isRowSolverRequired(r));
+  const unmetSolverRows = solverRows.filter((r) => !isRowLiveSearchable(r));
   const manualRows = rows.filter((r) => r.searchCapability === "blocked_manual");
   const matchRows = rows.filter((r) => r.lastStatus === "dry_run_match_found");
   const dueRows = rows.filter((r) => r.isDue);
@@ -2826,19 +2936,19 @@ function renderBrokers(rows) {
   countFilterDue.textContent = String(dueRows.length);
 
   if (kpiAdaptersSub) {
-    kpiAdaptersSub.textContent = `${workingRows.length} live search · ${solverRows.length} FlareSolverr · ${manualRows.length} manual`;
+    kpiAdaptersSub.textContent = `${workingRows.length} live search · ${solverRows.length} solver-backed · ${manualRows.length} manual`;
   }
 
   if (brokerCoverageTitle && brokerCoverageBody) {
     const liveNames = workingRows.map((r) => r.brokerName).join(", ");
-    const solverNames = solverRows.map((r) => r.brokerName).join(", ");
+    const unmetNames = unmetSolverRows.map((r) => r.brokerName).join(", ");
     brokerCoverageTitle.textContent = `${workingRows.length} of ${rows.length} brokers support live automated search right now`;
     brokerCoverageBody.textContent =
       `Live now: ${liveNames}. ` +
-      (solverRows.length > 0
-        ? `Needs local FlareSolverr (FLARESOLVERR_URL): ${solverNames}. `
+      (unmetSolverRows.length > 0
+        ? `Waiting on local solver (FlareSolverr / Turnstile): ${unmetNames}. `
         : "") +
-      `${manualRows.length} brokers enforce Cloudflare/Turnstile/paywall gates or have unreachable domains and remain Manual Only — they report Requires Manual Verification (0 PII sent) instead of a false No Match.`;
+      `${manualRows.length} brokers enforce interactive CAPTCHA/paywall gates or have unreachable domains and remain Manual Only — they report Requires Manual Verification (0 PII sent) instead of a false No Match.`;
   }
 
   let filtered = rows;
@@ -2947,11 +3057,11 @@ function renderBrokers(rows) {
     if (row.searchCapability !== "blocked_manual") {
       runBtn.disabled = !allowed;
       runBtn.className = isExec ? "btn btn-outline-danger btn-sm" : "btn btn-soft-emerald btn-sm";
-      runBtn.textContent = isExec
-        ? "Execute"
-        : row.searchCapability === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true
-          ? "Try Search"
-          : "Search";
+      const isSolverOffline =
+        (row.searchCapability === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true) ||
+        (row.searchCapability === "requires_turnstile_solver" &&
+          systemStatus.turnstileSolverReachable !== true);
+      runBtn.textContent = isExec ? "Execute" : isSolverOffline ? "Try Search" : "Search";
       runBtn.title = row.searchCapabilityReason || "";
       runBtn.addEventListener("click", () => startRun({ brokerIds: [row.brokerId], dueOnly: false }));
     } else {
@@ -3599,7 +3709,7 @@ if (settingsResetButton) {
         }),
       });
       populateSettingsForm(data);
-      await refreshSystemStatus();
+      await refreshSystemStatus({ probe: true });
       showToast("Settings reset to startup environment/defaults.");
     } catch (err) {
       settingsError.textContent = err.message;
@@ -3699,7 +3809,7 @@ if (settingsForm) {
         }),
       });
       populateSettingsForm(data);
-      await refreshSystemStatus();
+      await refreshSystemStatus({ probe: true });
       showToast("Encrypted settings saved.");
       closeSettingsModal();
     } catch (err) {
@@ -3787,5 +3897,4 @@ function initTooltips() {
 hydrateIcons();
 initTooltips();
 applyTheme(getTheme());
-refreshSystemStatus();
 refreshUnlockStatus();
