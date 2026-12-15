@@ -14,6 +14,7 @@ import {
   type SearchCandidate,
   type MatchScoreResult,
 } from "./matching.js";
+import type { BrokerThrottler } from "./throttler.js";
 
 const ALL_PII_FIELDS: readonly PiiField[] = [
   "firstName",
@@ -183,6 +184,16 @@ export interface RunRemovalOptions {
    * from other brokers inform cross-broker doppelgänger scoring.
    */
   dismissedCandidates?: readonly DismissedCandidate[];
+
+  /**
+   * Optional shared request throttler / rate-limit circuit breaker. When
+   * supplied, paces requests per broker/family and fails closed with
+   * RATE_LIMIT_COOLDOWN (0 PII sent) while a family is cooling down.
+   */
+  throttler?: BrokerThrottler;
+
+  /** Optional AbortSignal to cancel mid-throttle sleeps immediately. */
+  signal?: AbortSignal;
 }
 
 export async function runRemoval(
@@ -191,7 +202,14 @@ export async function runRemoval(
   fullProfile: PiiProfile,
   options: RunRemovalOptions = {},
 ): Promise<RemovalResult & { matchDetails?: MatchScoreResult }> {
-  const { dryRun = false, allowPaywallBypass = false, candidateId, dismissedCandidates } = options;
+  const {
+    dryRun = false,
+    allowPaywallBypass = false,
+    candidateId,
+    dismissedCandidates,
+    throttler,
+    signal,
+  } = options;
   const timestamp = new Date().toISOString();
 
   if (!adapter.search) {
@@ -222,11 +240,32 @@ export async function runRemoval(
     "search",
   );
 
+  const willMakeNetworkCall = requestDisclosure.transport !== "none";
   let candidates: SearchCandidate[];
   try {
+    if (throttler && willMakeNetworkCall) {
+      await throttler.beforeRequest(adapter, signal);
+    }
     candidates = await adapter.search(page, minimalProfile);
+    if (throttler && willMakeNetworkCall) {
+      throttler.recordOutcome(adapter, {
+        broker: adapter.brokerId,
+        status: "no_match_found",
+        timestamp,
+        evidence: { candidatesReturned: candidates.length },
+      });
+    }
   } catch (err) {
     if (err instanceof SearchBlockedError) {
+      if (throttler && willMakeNetworkCall) {
+        throttler.recordOutcome(adapter, err);
+      }
+      const effectiveTransport = err.transport ?? requestDisclosure.transport;
+      const zeroPiiSent = effectiveTransport === "none";
+      const cooldownInfo =
+        err.code === "RATE_LIMIT_COOLDOWN" && throttler
+          ? throttler.checkCooldown(adapter)
+          : undefined;
       return {
         broker: adapter.brokerId,
         status: "requires_manual_verification",
@@ -234,12 +273,25 @@ export async function runRemoval(
         evidence: {
           blockedCode: err.code,
           reason: err.reason,
+          ...(cooldownInfo?.untilIso ? { retryAfterIso: cooldownInfo.untilIso } : {}),
         },
-        requestDisclosure: buildRequestDisclosure(adapter, fullProfile, minimalProfile, searchFields, "search", {
-          transport: err.transport ?? requestDisclosure.transport,
-          targetUrl: err.targetUrl ?? requestDisclosure.targetUrl,
-        }),
+        requestDisclosure: zeroPiiSent
+          ? {
+              ...buildRequestDisclosure(adapter, fullProfile, {}, [], "search", {
+                transport: "none",
+                targetUrl: err.targetUrl ?? requestDisclosure.targetUrl,
+              }),
+              fieldsSent: [],
+              valuesSent: {},
+            }
+          : buildRequestDisclosure(adapter, fullProfile, minimalProfile, searchFields, "search", {
+              transport: effectiveTransport,
+              targetUrl: err.targetUrl ?? requestDisclosure.targetUrl,
+            }),
       };
+    }
+    if (throttler && willMakeNetworkCall) {
+      throttler.recordOutcome(adapter, err);
     }
     return {
       broker: adapter.brokerId,

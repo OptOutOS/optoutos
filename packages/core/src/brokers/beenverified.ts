@@ -357,9 +357,16 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
       const status = res?.status() ?? 0;
       let html = await page.content();
 
+      if (status === 429 || /too many requests/i.test(html)) {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          `BeenVerified /svc/optout/search/ returned HTTP ${status || 429} / Too many requests — did not send PII.`,
+          { transport: "playwright", targetUrl: this.optOutUrl },
+        );
+      }
+
       if (
         status === 403 ||
-        status === 429 ||
         /performing security verification|just a moment\.\.\./i.test(html)
       ) {
         throw new SearchBlockedError(
@@ -489,7 +496,15 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
         return [];
       }
 
-      if (status === 403 || status === 429 || (await hasAntiBotMarkerOnPage(page))) {
+      if (status === 429 || /too many requests/i.test(html)) {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          `BeenVerified returned HTTP ${status || 429} / Too many requests on public directory search.`,
+          { transport: "playwright", targetUrl },
+        );
+      }
+
+      if (status === 403 || (await hasAntiBotMarkerOnPage(page))) {
         const flareSolverr = getFlareSolverrClientFromEnv();
         if (flareSolverr) {
           try {

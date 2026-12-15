@@ -366,6 +366,23 @@ tool.
   `POST /api/people/:id/brokers/:brokerId/email-status` routes, persisting
   only non-content `BrokerEmailRequestSchema` metadata inside the encrypted
   store while keeping drafts and broker replies strictly in transient RAM.
+- **Broker request throttling, family spacing, and rate-limit cooldowns (2026-12-15):**
+  `packages/core/src/brokers/throttler.ts` (`BrokerThrottler`,
+  `resolveThrottleFamilyKey`, `orderAdaptersForSpacing`) paces consecutive
+  requests to the same broker or shared-owner/shared-WAF family (Spokeo +
+  That'sThem; USPhonebook + Advanced Background Checks) with a configurable
+  jittered delay (default `10 s` min gap + `0–8 s` random jitter, plus a
+  `2–4 s` jittered pause before single-adapter state-only fallback
+  navigations). When any adapter hits `WAF_RATE_LIMITED` / HTTP `429` /
+  `"Too many requests"`, the shared family trips an automatic circuit-breaker
+  cooldown (default `30 min`, doubling exponentially up to `120 min` on
+  consecutive hits, resetting on healthy recovery). Subsequent runs during
+  cooldown fail closed immediately with `RATE_LIMIT_COOLDOWN`
+  (`transport: "none"`, zero PII sent, zero network requests). Settings are
+  configurable via encrypted vault Settings (`brokerThrottle`), environment
+  variables (`OPTOUTOS_BROKER_MIN_DELAY_MS`, `OPTOUTOS_BROKER_JITTER_MS`,
+  `OPTOUTOS_BROKER_COOLDOWN_MINUTES`), and the Web UI Settings modal (which
+  also surfaces active non-PII cooldowns and `POST /api/system/cooldowns/reset`).
 - **CI repo-hygiene leak-check guardrail (2026-12-14):**
   `packages/core/src/repo-hygiene.test.ts` scans all tracked and untracked
   non-ignored repository files for local filesystem paths, RFC1918 IPs,

@@ -1,8 +1,10 @@
 import type { Page } from "playwright";
 import type { PeopleStore } from "../people/store.js";
 import { personToPiiProfile } from "../people/person-commands.js";
+import { resolveEffectiveSettings } from "../people/settings.js";
 import type { BrokerAdapter } from "../brokers/types.js";
 import { runRemoval } from "../brokers/engine.js";
+import { BrokerThrottler, orderAdaptersForSpacing } from "../brokers/throttler.js";
 import { isDue } from "./scheduler.js";
 import { JsonlRunLogger } from "../logging/run-logger.js";
 
@@ -30,6 +32,8 @@ export interface RunScheduledChecksOptions {
    * log file.
    */
   logger?: JsonlRunLogger;
+  /** Optional shared broker throttler / rate-limit cooldown circuit breaker. */
+  throttler?: BrokerThrottler;
 }
 
 export interface RunScheduledChecksSummary {
@@ -66,6 +70,10 @@ export async function runScheduledChecks(
   const now = options.now ?? new Date();
 
   const household = await store.load();
+  const orderedAdapters = orderAdaptersForSpacing(adapters);
+  const throttler =
+    options.throttler ??
+    new BrokerThrottler(resolveEffectiveSettings(household.settings).brokerThrottle);
   const historyUpdates = new Map<
     string,
     Map<string, { lastRunAt: string; lastStatus: "submitted" | "confirmed" | "no_match_found" | "dry_run_match_found" | "requires_manual_verification" | "failed" }>
@@ -75,7 +83,7 @@ export async function runScheduledChecks(
   let errorCount = 0;
 
   for (const person of household.people) {
-    for (const adapter of adapters) {
+    for (const adapter of orderedAdapters) {
       if (!isDue(person, adapter.brokerId, now)) {
         skippedCount++;
         continue;
@@ -89,6 +97,7 @@ export async function runScheduledChecks(
           dryRun,
           allowPaywallBypass,
           dismissedCandidates: person.dismissedCandidates,
+          throttler,
         });
 
         if (result.status === "failed") {

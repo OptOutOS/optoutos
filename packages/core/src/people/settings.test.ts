@@ -129,4 +129,58 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
     setRuntimeFlareSolverrConfig(null);
     setRuntimeTurnstileSolverConfig(null);
   });
+
+  it("persists brokerThrottle overrides in vault and falls back to env vars or conservative defaults", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "optoutos-throttle-settings-"));
+    try {
+      const store = new LocalEncryptedFileStore(join(dir, "household.enc.json"), "correct-horse-battery-staple");
+
+      const defaults = resolveEffectiveSettings({}, {});
+      expect(defaults.brokerThrottle).toEqual({
+        minDelayMs: 10_000,
+        jitterMs: 8_000,
+        cooldownMinutes: 30,
+        source: "default",
+      });
+
+      const fromEnv = resolveEffectiveSettings(
+        {},
+        {
+          OPTOUTOS_BROKER_MIN_DELAY_MS: "15000",
+          OPTOUTOS_BROKER_JITTER_MS: "5000",
+          OPTOUTOS_BROKER_COOLDOWN_MINUTES: "45",
+        },
+      );
+      expect(fromEnv.brokerThrottle).toEqual({
+        minDelayMs: 15_000,
+        jitterMs: 5_000,
+        cooldownMinutes: 45,
+        source: "env",
+      });
+
+      const saved = await updateHouseholdSettings(store, {
+        brokerThrottle: { minDelayMs: 12_000, jitterMs: 4_000, cooldownMinutes: 60 },
+      });
+      expect(saved.brokerThrottle).toEqual({
+        minDelayMs: 12_000,
+        jitterMs: 4_000,
+        cooldownMinutes: 60,
+      });
+
+      const fromVault = resolveEffectiveSettings(saved, {
+        OPTOUTOS_BROKER_MIN_DELAY_MS: "15000",
+      });
+      expect(fromVault.brokerThrottle).toEqual({
+        minDelayMs: 12_000,
+        jitterMs: 4_000,
+        cooldownMinutes: 60,
+        source: "vault",
+      });
+
+      const cleared = await updateHouseholdSettings(store, { brokerThrottle: null });
+      expect(cleared.brokerThrottle).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

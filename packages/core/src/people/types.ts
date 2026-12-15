@@ -195,6 +195,14 @@ export const EmailTransportSettingsSchema = z.object({
 
 export type EmailTransportSettings = z.infer<typeof EmailTransportSettingsSchema>;
 
+export const BrokerThrottleSettingsSchema = z.object({
+  minDelayMs: z.number().int().min(0).max(120_000).optional(),
+  jitterMs: z.number().int().min(0).max(60_000).optional(),
+  cooldownMinutes: z.number().int().min(0).max(240).optional(),
+});
+
+export type BrokerThrottleSettings = z.infer<typeof BrokerThrottleSettingsSchema>;
+
 export const HouseholdSettingsSchema = z.object({
   flaresolverrUrl: z.string().trim().max(256).optional(),
   flaresolverrTimeoutMs: z.number().int().min(10_000).max(300_000).optional(),
@@ -202,6 +210,7 @@ export const HouseholdSettingsSchema = z.object({
   allowPaywallBypass: z.boolean().optional(),
   sessionIdleMinutes: z.number().int().min(0).max(1440).optional(),
   emailTransport: EmailTransportSettingsSchema.optional(),
+  brokerThrottle: BrokerThrottleSettingsSchema.optional(),
 });
 
 export type HouseholdSettings = z.infer<typeof HouseholdSettingsSchema>;

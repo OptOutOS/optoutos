@@ -267,7 +267,14 @@ export class UsPhonebookAdapter implements BrokerAdapter {
       const html = await page.content();
       const parsed = parseUsPhonebookResults(html);
       if (parsed.length > 0) return parsed;
-      if (status === 403 || status === 429 || (await hasAntiBotMarkerOnPage(page))) {
+      if (status === 429 || /too many requests/i.test(html)) {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          `US Phone Book returned HTTP ${status || 429} / Too many requests on search.`,
+          { transport: "playwright", targetUrl: url },
+        );
+      }
+      if (status === 403 || (await hasAntiBotMarkerOnPage(page))) {
         throw new SearchBlockedError(
           "ANTIBOT_BLOCKED",
           `US Phone Book returned HTTP ${status || "challenge"} / anti-bot challenge on search.`,
@@ -280,6 +287,8 @@ export class UsPhonebookAdapter implements BrokerAdapter {
     try {
       const firstPass = await tryUrl(primaryUrl);
       if (firstPass.length > 0 || !fallbackUrl) return firstPass;
+      // Pause 2-4s with jitter before firing a state-only fallback navigation.
+      await page.waitForTimeout(2000 + Math.floor(Math.random() * 2000));
       return await tryUrl(fallbackUrl);
     } catch (err) {
       if (err instanceof SearchBlockedError) throw err;

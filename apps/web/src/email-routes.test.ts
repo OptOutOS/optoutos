@@ -6,6 +6,7 @@ import type { Hono } from "hono";
 import type { BrokerAdapter, RemovalResult } from "@optoutos/core";
 import type { Page } from "playwright";
 import {
+  BrokerThrottler,
   LocalEncryptedFileStore,
   listJurisdictions,
 } from "@optoutos/core";
@@ -65,6 +66,7 @@ describe("email draft, status, and jurisdiction routes", () => {
     app = withCookieJar(buildServer({
       getAdapter: (id) => id === brokerId ? adapter : undefined,
       withBrowserPage: async (fn) => fn({} as Page),
+      throttler: new BrokerThrottler({ minDelayMs: 0, jitterMs: 0 }),
     }));
     await unlock();
     const created = await app.request("/api/people", {

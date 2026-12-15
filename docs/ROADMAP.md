@@ -209,9 +209,18 @@ end-to-end verified removals on most brokers still remain ahead.
    Intelius, and US Phone Book (plus Advanced Background Checks with local
    FlareSolverr). Shared household commands (`person-commands.ts`), broker
    run orchestration (`run-for-person.ts`), run-log path resolution
-   (`runLogPathFor`), and broker registry (`registry.ts`) all live in
-   `packages/core`, shared by both CLI and Web UI. (290 unit tests passing
-   across core, CLI, and web as of 2026-12-11.)
+   (`runLogPathFor`), broker registry (`registry.ts`), and request throttling
+   + rate-limit circuit breaker (`throttler.ts`) all live in `packages/core`,
+   shared by both CLI and Web UI.
+10. **Broker request throttling and rate-limit cooldowns** — ✅ done
+   (2026-12-15). Per-broker and shared-owner-family (`Spokeo` + `That'sThem`;
+   `USPhonebook` + `Advanced Background Checks`) jittered pacing (default
+   10–18 s), greedy inter-family spacing in `runBrokersForPerson()` and
+   `runScheduledChecks()`, 2–4 s jittered pause before state-only fallback
+   navigations, automatic exponential circuit-breaker cooldown (`30m → 60m →
+   120m` cap) on `WAF_RATE_LIMITED` / HTTP `429` failing closed with
+   `RATE_LIMIT_COOLDOWN` (`transport: "none"`, 0 PII sent), encrypted vault +
+   env-var configuration, and Settings modal controls + manual cooldown reset.
 
 ## Scope policy: no broker is dropped for its shape (2026-09-10)
 
