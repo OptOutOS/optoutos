@@ -30,6 +30,23 @@ Open **https://127.0.0.1:4173** in your browser. On first launch:
 > OptOutOS on your workstation or home NAS keeps requests on your residential
 > IP and avoids exposing household PII to shared infrastructure.
 
+## Out-of-container config & zero-breakage upgrades
+
+OptOutOS keeps **all persistent state outside the container image**:
+
+1. **Encrypted household store, Web UI settings, audit logs, and TLS certs** all live under `/data` (`household.enc.json`, `household.enc.json.runs.jsonl`, and `/data/tls/`). Settings changed in the Web UI **Settings** modal are encrypted inside `household.enc.json`, so container rebuilds never lose them.
+2. **Host-specific deployment config** (bind-mounted data directory, LAN publish host/port, `OPTOUTOS_ALLOWED_ORIGIN`, solver URLs, `BWS_ACCESS_TOKEN`) belongs in an untracked, `chmod 600` `.env` file beside `compose.yml` (copy from `.env.example`).
+   - By default `compose.yml` mounts the named `optoutos-data` Docker volume at `/data`.
+   - Set `OPTOUTOS_DATA_DIR=/path/to/your/data` in `.env` to bind-mount an existing NAS/host directory instead — no forked `compose.nas.yml` required.
+   - If you also need extra host-specific Compose keys (such as an external Docker network to reach an already-running FlareSolverr container, or a read-only `/certs` mount), place only those overrides in an untracked `compose.override.yml`, which Docker Compose automatically merges on top of `compose.yml`.
+
+With `.env` (and optional `compose.override.yml`) in place, upgrading OptOutOS is always:
+
+```bash
+git pull --ff-only
+docker compose up -d --build
+```
+
 ## Bitwarden Secrets Manager mode (recommended)
 
 Pass `BWS_ACCESS_TOKEN` and `OPTOUTOS_BWS_SECRET_ID` at runtime (via your

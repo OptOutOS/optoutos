@@ -70,7 +70,11 @@ services:
       TURNSTILE_SOLVER_URL: ${TURNSTILE_SOLVER_URL:-}
       OPTOUTOS_ALLOW_PAYWALL_BYPASS: ${OPTOUTOS_ALLOW_PAYWALL_BYPASS:-}
     volumes:
-      - optoutos-data:/data
+      # Defaults to the named Docker volume `optoutos-data`. Set OPTOUTOS_DATA_DIR in an
+      # untracked host `.env` file (e.g. `./data` or `/path/to/optoutos/data`) to bind-mount
+      # a host directory so encrypted vault data, Web UI settings, audit logs, and TLS certs
+      # live outside the container and survive `git pull && docker compose up -d --build`.
+      - ${OPTOUTOS_DATA_DIR:-optoutos-data}:/data
 
   optoutos-cli:
     image: optoutos:local
@@ -99,7 +103,7 @@ services:
       TURNSTILE_SOLVER_URL: ${TURNSTILE_SOLVER_URL:-}
       OPTOUTOS_ALLOW_PAYWALL_BYPASS: ${OPTOUTOS_ALLOW_PAYWALL_BYPASS:-}
     volumes:
-      - optoutos-data:/data
+      - ${OPTOUTOS_DATA_DIR:-optoutos-data}:/data
 
   flaresolverr:
     # Internal bridge network only — intentionally exposes no host ports.

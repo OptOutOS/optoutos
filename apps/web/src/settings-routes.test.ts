@@ -106,4 +106,24 @@ describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-s
     });
     expect(badTest.status).toBe(400);
   });
+
+  it("renders Settings modal with real design-system dialog, form, switch, and typed input CSS", async () => {
+    const app = buildServer();
+    const htmlRes = await app.request("/");
+    expect(htmlRes.status).toBe(200);
+    const html = await htmlRes.text();
+    expect(html).toContain('class="modal-dialog modal-dialog-settings"');
+    expect(html).toContain('id="settings-form" class="modal-form"');
+    expect(html).toContain('class="toggle-switch"');
+    expect(html).not.toContain('class="modal modal-md"');
+
+    const cssRes = await app.request("/app.css");
+    expect(cssRes.status).toBe(200);
+    const css = await cssRes.text();
+    expect(css).toContain('input[type="url"]');
+    expect(css).toContain('input[type="number"]');
+    expect(css).toContain(".badge-xs");
+    expect(css).toContain(".btn-xs");
+    expect(css).not.toContain("var(--text-muted)");
+  });
 });
