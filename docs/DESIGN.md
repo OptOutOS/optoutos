@@ -395,6 +395,32 @@ tool.
   Deletion Letter & Follow-Up), live progress polling, manual opt-out
   links, and audit log viewer.
 
+### 13. Repo-native Spec-First SDD & deterministic Vitest harness over external SDD CLIs (2026-12-15)
+**Decision:** Adopt a zero-dependency, repo-native AI-native SDLC
+(`docs/AI_SDLC.md`, `specs/`, trimmed prescriptive `AGENTS.md`, risk-tiered
+PR Evidence Packet, and single-command `npm run verify`) paired with
+deterministic Vitest harness sensors
+(`packages/core/src/architecture-harness.test.ts` and
+`packages/core/src/spec-harness.test.ts`), rather than installing external SDD
+frameworks (`spec-kit`, `OpenSpec`, `BMAD`, or `Kiro`).
+**Why:**
+- **Zero dependency & supply-chain footprint:** Aligns with `THREAT_MODEL.md`
+  and works identically across Hermes, Claude Code, Codex, and human
+  contributors with no Python/`uv`/agent-wrapper lock-in.
+- **Right-sized ceremony (risk-tiered lanes):** Lane 0 (Spike), Lane 1 (Lite
+  TDD-only), and Lane 2 (Full Spec-First SDD) avoid heavy multi-file pipelines
+  on trivial fixes while requiring crisp ~1-page EARS (`SHALL`) contracts on
+  multi-workspace or safety/security-boundary work.
+- **Anti-drift by construction:** Change specs move from `specs/` to
+  `specs/archive/` on completion as historical intent records; executable tests
+  and canonical `docs/` remain the living source of truth (`AGENTS.md` states
+  explicitly that verified code overrides stale prose).
+- **Computational sensors over prose rules:** Workspace layering, per-package
+  Rslint isolation, CI workspace parity, governance doc-path freshness, EARS
+  `SHALL` criteria, zero unresolved `[OPEN:]` markers, and `AC-N` → test-file
+  traceability are all checked deterministically on every `npm run verify` and
+  CI run.
+
 ## Storage backends
 
 Two implementations of one `PeopleStore` interface
