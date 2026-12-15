@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -9,6 +9,22 @@ import {
   parseBeenVerifiedResults,
 } from "./beenverified.js";
 import { SearchBlockedError } from "./types.js";
+
+const solveTurnstileOnPageMock = vi.hoisted(() => vi.fn());
+const flareSolveMock = vi.hoisted(() => vi.fn());
+
+vi.mock("../turnstile-page-helper.js", () => ({
+  solveTurnstileOnPage: solveTurnstileOnPageMock,
+}));
+
+vi.mock("../flaresolverr.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../flaresolverr.js")>();
+  return {
+    ...actual,
+    getFlareSolverrClientFromEnv: () =>
+      process.env.FLARESOLVERR_URL ? { solve: flareSolveMock } : undefined,
+  };
+});
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -86,12 +102,29 @@ describe("buildBeenVerifiedSearchUrl", () => {
 });
 
 describe("BeenVerifiedAdapter.search", () => {
+  const prevFs = process.env.FLARESOLVERR_URL;
+  const prevTs = process.env.TURNSTILE_SOLVER_URL;
+
+  beforeEach(() => {
+    delete process.env.FLARESOLVERR_URL;
+    delete process.env.TURNSTILE_SOLVER_URL;
+    solveTurnstileOnPageMock.mockReset();
+    flareSolveMock.mockReset();
+  });
+
+  afterEach(() => {
+    if (prevFs === undefined) delete process.env.FLARESOLVERR_URL;
+    else process.env.FLARESOLVERR_URL = prevFs;
+    if (prevTs === undefined) delete process.env.TURNSTILE_SOLVER_URL;
+    else process.env.TURNSTILE_SOLVER_URL = prevTs;
+  });
+
   it("returns [] when required name fields are missing", async () => {
     const adapter = new BeenVerifiedAdapter();
     expect(await adapter.search(null as never, { firstName: "John" })).toEqual([]);
   });
 
-  it("fails closed with STATE_NOT_IN_PUBLIC_DIRECTORY when the state is omitted from /people/ (e.g. WA)", async () => {
+  it("fails closed with STATE_NOT_IN_PUBLIC_DIRECTORY when state is omitted and no solver is configured (e.g. WA)", async () => {
     const adapter = new BeenVerifiedAdapter();
     const page = { goto: vi.fn() };
 
@@ -134,6 +167,29 @@ describe("BeenVerifiedAdapter.search", () => {
     expect(results[0]?.observedName).toBe("John A Smith");
   });
 
+  it("falls back to FlareSolverr when /people/ hits Cloudflare 403 and FLARESOLVERR_URL is set", async () => {
+    process.env.FLARESOLVERR_URL = "http://127.0.0.1:8191";
+    const fixture = loadFixture();
+    flareSolveMock.mockResolvedValue({ status: 200, response: fixture, cookies: [], userAgent: "UA" });
+
+    const adapter = new BeenVerifiedAdapter();
+    const page = {
+      goto: vi.fn(async () => ({ status: () => 403 })),
+      waitForTimeout: vi.fn(async () => {}),
+      content: vi.fn(async () => "<html><title>Just a moment...</title></html>"),
+      locator: vi.fn(() => ({ count: vi.fn(async () => 1) })),
+    };
+
+    const results = await adapter.search(page as never, {
+      firstName: "John",
+      lastName: "Smith",
+      addresses: [{ street: "", city: "Fairbanks", state: "AK", zip: "", country: "US" }],
+    });
+
+    expect(flareSolveMock).toHaveBeenCalledWith("https://www.beenverified.com/people/john-smith/ak/");
+    expect(results).toHaveLength(30);
+  });
+
   it("returns [] on a genuine HTTP 404 directory miss (verified fake-name behavior)", async () => {
     const adapter = new BeenVerifiedAdapter();
     const page = {
@@ -170,6 +226,93 @@ describe("BeenVerifiedAdapter.search", () => {
     ).rejects.toBeInstanceOf(SearchBlockedError);
   });
 
+  it("fails closed with CLOUDFLARE_CHALLENGE on /svc/optout/search/ for unindexed states when challenge blocks SPA", async () => {
+    process.env.TURNSTILE_SOLVER_URL = "http://127.0.0.1:5000";
+    const adapter = new BeenVerifiedAdapter();
+    const page = {
+      goto: vi.fn(async () => ({ status: () => 403 })),
+      waitForTimeout: vi.fn(async () => {}),
+      content: vi.fn(async () => "<html><title>Just a moment...</title><body>Performing security verification</body></html>"),
+    };
+
+    await expect(
+      adapter.search(page as never, {
+        firstName: "John",
+        lastName: "Smith",
+        addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
+      }),
+    ).rejects.toMatchObject({
+      code: "CLOUDFLARE_CHALLENGE",
+    });
+  });
+
+  it("solves Turnstile and submits minimal PII on /svc/optout/search/ for unindexed states when inputs render", async () => {
+    process.env.TURNSTILE_SOLVER_URL = "http://127.0.0.1:5000";
+    solveTurnstileOnPageMock.mockResolvedValue({ token: "0.bvsolved", elapsedSeconds: 7 });
+    const fixture = loadFixture();
+    let step = 0;
+    const fill = vi.fn(async () => {});
+    const selectOption = vi.fn(async () => []);
+    const click = vi.fn(async () => {
+      step = 1;
+    });
+
+    const adapter = new BeenVerifiedAdapter();
+    const page = {
+      goto: vi.fn(async () => ({ status: () => 200 })),
+      waitForTimeout: vi.fn(async () => {}),
+      waitForNavigation: vi.fn(async () => null),
+      content: vi.fn(async () =>
+        step === 0
+          ? `<form><input name="firstName"><input name="lastName"><div class="cf-turnstile" data-sitekey="0xBVTEST"></div><button type="submit">Search</button></form>`
+          : fixture,
+      ),
+      locator: vi.fn(() => ({
+        first: () => ({
+          count: vi.fn(async () => 1),
+          fill,
+          selectOption,
+          click,
+        }),
+      })),
+    };
+
+    const results = await adapter.search(page as never, {
+      firstName: "John",
+      lastName: "Smith",
+      addresses: [{ street: "999 Private Ave", city: "Seattle", state: "WA", zip: "98101", country: "US" }],
+    });
+
+    expect(solveTurnstileOnPageMock).toHaveBeenCalledTimes(1);
+    expect(fill).toHaveBeenCalledWith("John");
+    expect(fill).toHaveBeenCalledWith("Smith");
+    expect(selectOption).toHaveBeenCalledWith("WA");
+    expect(results).toHaveLength(30);
+  });
+
+  it("fails closed with OPT_OUT_FORM_UNAVAILABLE when /svc/optout/search/ renders without verifiable inputs", async () => {
+    process.env.TURNSTILE_SOLVER_URL = "http://127.0.0.1:5000";
+    const adapter = new BeenVerifiedAdapter();
+    const page = {
+      goto: vi.fn(async () => ({ status: () => 200 })),
+      waitForTimeout: vi.fn(async () => {}),
+      content: vi.fn(async () => "<html><body><div id='app'>Loading...</div></body></html>"),
+      locator: vi.fn(() => ({
+        first: () => ({ count: vi.fn(async () => 0) }),
+      })),
+    };
+
+    await expect(
+      adapter.search(page as never, {
+        firstName: "John",
+        lastName: "Smith",
+        addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
+      }),
+    ).rejects.toMatchObject({
+      code: "OPT_OUT_FORM_UNAVAILABLE",
+    });
+  });
+
   it("exposes accurate describeSearchRequest metadata for indexed vs unindexed states", () => {
     const adapter = new BeenVerifiedAdapter();
     const indexed = adapter.describeSearchRequest({
@@ -180,12 +323,21 @@ describe("BeenVerifiedAdapter.search", () => {
     expect(indexed.transport).toBe("playwright");
     expect(indexed.targetUrl).toBe("https://www.beenverified.com/people/john-smith/co/");
 
-    const unindexed = adapter.describeSearchRequest({
+    const unindexedNoSolver = adapter.describeSearchRequest({
       firstName: "John",
       lastName: "Smith",
       addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
     });
-    expect(unindexed.transport).toBe("none");
-    expect(unindexed.targetUrl).toBe("https://www.beenverified.com/svc/optout/search/");
+    expect(unindexedNoSolver.transport).toBe("none");
+    expect(unindexedNoSolver.targetUrl).toBe("https://www.beenverified.com/svc/optout/search/");
+
+    process.env.TURNSTILE_SOLVER_URL = "http://127.0.0.1:5000";
+    const unindexedWithSolver = adapter.describeSearchRequest({
+      firstName: "John",
+      lastName: "Smith",
+      addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
+    });
+    expect(unindexedWithSolver.transport).toBe("playwright");
+    expect(unindexedWithSolver.valuesSent).toEqual({ firstName: "John", lastName: "Smith", state: "WA" });
   });
 });

@@ -63,9 +63,9 @@ export class SearchBlockedError extends Error {
   constructor(
     code: string,
     reason: string,
-    options: { transport?: OutboundRequestDisclosure["transport"]; targetUrl?: string } = {},
+    options: { transport?: OutboundRequestDisclosure["transport"]; targetUrl?: string; cause?: unknown } = {},
   ) {
-    super(reason);
+    super(reason, options.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "SearchBlockedError";
     this.code = code;
     this.reason = reason;
