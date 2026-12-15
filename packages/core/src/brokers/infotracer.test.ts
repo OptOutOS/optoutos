@@ -1,0 +1,228 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  InfoTracerAdapter,
+  INFOTRACER_REMOVE_DATA_URL,
+  classifyInfoTracerPage,
+  parseInfoTracerResults,
+} from "./infotracer.js";
+import { SearchBlockedError } from "./types.js";
+
+const solveTurnstileOnPageMock = vi.hoisted(() => vi.fn());
+vi.mock("../turnstile-page-helper.js", () => ({
+  solveTurnstileOnPage: solveTurnstileOnPageMock,
+}));
+
+const SAMPLE_FORM_HTML = `
+<html><body>
+  <form id="optoutform" action="https://members.infotracer.com/removeMyData/?multiple=1" method="post">
+    <input type="hidden" value="1" name="useTeel" id="useTeel">
+    <input id="DataRemovalServiceModel_fname" name="DataRemovalServiceModel[fname]" type="text">
+    <input id="DataRemovalServiceModel_lname" name="DataRemovalServiceModel[lname]" type="text">
+    <select id="DataRemovalServiceModel_state" name="DataRemovalServiceModel[state]">
+      <option value="all">Nationwide</option>
+      <option value="WA">Washington</option>
+    </select>
+    <div class="cf-turnstile" data-sitekey="0x4AAAATESTKEY" data-callback="onRmdTurnstileOk"></div>
+    <button class="form-submit-btn" type="submit" disabled>Search</button>
+  </form>
+</body></html>
+`;
+
+const SAMPLE_RESULTS_TABLE_HTML = `
+<html><body>
+  <table class="table">
+    <thead><tr><th>Select</th><th>Name</th><th>Age</th><th>Location</th><th>Relatives</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><input type="checkbox" value="rec-1001"></td>
+        <td>John A Smith</td>
+        <td>41</td>
+        <td>Seattle, WA</td>
+        <td>Jane Smith, Alex Smith</td>
+      </tr>
+      <tr>
+        <td><input type="checkbox" value="rec-1002"></td>
+        <td>John B Smith</td>
+        <td>58</td>
+        <td>Tacoma, WA</td>
+        <td></td>
+      </tr>
+    </tbody>
+  </table>
+</body></html>
+`;
+
+function makeMockPage(pages: Array<{ status?: number; html: string }>) {
+  let idx = 0;
+  const fill = vi.fn(async () => {});
+  const selectOption = vi.fn(async () => []);
+  const click = vi.fn(async () => {
+    if (idx < pages.length - 1) idx++;
+  });
+  return {
+    goto: vi.fn(async () => ({ status: () => pages[0]?.status ?? 200 })),
+    waitForTimeout: vi.fn(async () => {}),
+    waitForNavigation: vi.fn(async () => null),
+    content: vi.fn(async () => pages[idx]?.html ?? ""),
+    fill,
+    selectOption,
+    locator: vi.fn(() => ({
+      first: () => ({ click }),
+      count: vi.fn(async () => 0),
+      innerText: vi.fn(async () => ""),
+    })),
+    _fill: fill,
+    _selectOption: selectOption,
+    _click: click,
+  };
+}
+
+describe("classifyInfoTracerPage & parseInfoTracerResults", () => {
+  it("classifies rate-limit, AWS WAF, search form, and explicit zero-results pages", () => {
+    expect(classifyInfoTracerPage("Too many requests!!", 403)).toBe("rate_limited");
+    expect(classifyInfoTracerPage("<html><body><!-- awswaf.com/challenge.js --></body></html>", 200)).toBe("aws_waf");
+    expect(classifyInfoTracerPage(SAMPLE_FORM_HTML, 200)).toBe("search_form");
+    expect(classifyInfoTracerPage("<p>No matching records found for that name.</p>", 200)).toBe("zero_results");
+  });
+
+  it("parses structured tabular records accurately", () => {
+    const candidates = parseInfoTracerResults(SAMPLE_RESULTS_TABLE_HTML);
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]).toMatchObject({
+      candidateId: "rec-1001",
+      observedName: "John A Smith",
+      observedAgeRange: "41",
+      observedCity: "Seattle",
+      observedState: "WA",
+      observedRelatives: ["Jane Smith", "Alex Smith"],
+    });
+    expect(candidates[1]).toMatchObject({
+      candidateId: "rec-1002",
+      observedName: "John B Smith",
+      observedCity: "Tacoma",
+      observedState: "WA",
+    });
+  });
+
+  it("returns [] on plain HTML without record structures", () => {
+    expect(parseInfoTracerResults("<html><body><h1>Maintenance</h1></body></html>")).toEqual([]);
+  });
+});
+
+describe("InfoTracerAdapter.search", () => {
+  const prevUrl = process.env.TURNSTILE_SOLVER_URL;
+
+  beforeEach(() => {
+    solveTurnstileOnPageMock.mockReset();
+  });
+
+  afterEach(() => {
+    if (prevUrl === undefined) delete process.env.TURNSTILE_SOLVER_URL;
+    else process.env.TURNSTILE_SOLVER_URL = prevUrl;
+  });
+
+  it("fails closed with transport=none and zero PII sent when TURNSTILE_SOLVER_URL is unset", async () => {
+    delete process.env.TURNSTILE_SOLVER_URL;
+    const adapter = new InfoTracerAdapter();
+    const page = makeMockPage([{ html: SAMPLE_FORM_HTML }]);
+
+    expect(adapter.describeSearchRequest({ firstName: "John", lastName: "Smith" })).toEqual({
+      targetUrl: INFOTRACER_REMOVE_DATA_URL,
+      transport: "none",
+      fieldsSent: [],
+      valuesSent: {},
+    });
+
+    await expect(
+      adapter.search(page as never, { firstName: "John", lastName: "Smith" }),
+    ).rejects.toMatchObject({
+      name: "SearchBlockedError",
+      code: "TURNSTILE_CHALLENGE",
+      transport: "none",
+    });
+    expect(page.goto).not.toHaveBeenCalled();
+    expect(solveTurnstileOnPageMock).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with WAF_RATE_LIMITED on HTTP 403 'Too many requests!!' before filling PII", async () => {
+    process.env.TURNSTILE_SOLVER_URL = "http://127.0.0.1:5000";
+    const adapter = new InfoTracerAdapter();
+    const page = makeMockPage([{ status: 403, html: "Too many requests!!" }]);
+
+    await expect(
+      adapter.search(page as never, { firstName: "John", lastName: "Smith" }),
+    ).rejects.toMatchObject({
+      code: "WAF_RATE_LIMITED",
+    });
+    expect(page._fill).not.toHaveBeenCalled();
+    expect(solveTurnstileOnPageMock).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with TURNSTILE_CHALLENGE before filling PII when solver errors", async () => {
+    process.env.TURNSTILE_SOLVER_URL = "http://127.0.0.1:5000";
+    solveTurnstileOnPageMock.mockRejectedValue(new Error("solver timed out"));
+    const adapter = new InfoTracerAdapter();
+    const page = makeMockPage([{ status: 200, html: SAMPLE_FORM_HTML }]);
+
+    await expect(
+      adapter.search(page as never, { firstName: "John", lastName: "Smith" }),
+    ).rejects.toMatchObject({
+      code: "TURNSTILE_CHALLENGE",
+    });
+    expect(page._fill).not.toHaveBeenCalled();
+  });
+
+  it("solves Turnstile first, submits minimal PII only, and parses returned candidates", async () => {
+    process.env.TURNSTILE_SOLVER_URL = "http://127.0.0.1:5000";
+    solveTurnstileOnPageMock.mockResolvedValue({ token: "0.solved", elapsedSeconds: 6 });
+    const adapter = new InfoTracerAdapter();
+    const page = makeMockPage([
+      { status: 200, html: SAMPLE_FORM_HTML },
+      { status: 200, html: SAMPLE_RESULTS_TABLE_HTML },
+    ]);
+
+    const profile = {
+      firstName: "John",
+      lastName: "Smith",
+      addresses: [{ street: "100 Secret St", city: "Seattle", state: "Washington", zip: "98101", country: "US" }],
+    };
+
+    const disclosure = adapter.describeSearchRequest(profile);
+    expect(disclosure.transport).toBe("playwright");
+    expect(disclosure.valuesSent).toEqual({ firstName: "John", lastName: "Smith", state: "WA" });
+
+    const candidates = await adapter.search(page as never, profile);
+    expect(solveTurnstileOnPageMock).toHaveBeenCalledTimes(1);
+    expect(page._fill).toHaveBeenCalledWith("#DataRemovalServiceModel_fname", "John");
+    expect(page._fill).toHaveBeenCalledWith("#DataRemovalServiceModel_lname", "Smith");
+    expect(page._selectOption).toHaveBeenCalledWith("#DataRemovalServiceModel_state", "WA");
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]!.observedName).toBe("John A Smith");
+  });
+
+  it("returns [] on an explicit zero-results response", async () => {
+    process.env.TURNSTILE_SOLVER_URL = "http://127.0.0.1:5000";
+    solveTurnstileOnPageMock.mockResolvedValue({ token: "0.solved", elapsedSeconds: 5 });
+    const adapter = new InfoTracerAdapter();
+    const page = makeMockPage([
+      { status: 200, html: SAMPLE_FORM_HTML },
+      { status: 200, html: "<html><body><div class='alert'>No records found.</div></body></html>" },
+    ]);
+
+    expect(await adapter.search(page as never, { firstName: "Zqxj", lastName: "Pqrs" })).toEqual([]);
+  });
+
+  it("fails closed with UNVERIFIED_RESULT_DOM on unrecognized post-submit HTML (never false no_match_found)", async () => {
+    process.env.TURNSTILE_SOLVER_URL = "http://127.0.0.1:5000";
+    solveTurnstileOnPageMock.mockResolvedValue({ token: "0.solved", elapsedSeconds: 5 });
+    const adapter = new InfoTracerAdapter();
+    const page = makeMockPage([
+      { status: 200, html: SAMPLE_FORM_HTML },
+      { status: 200, html: "<html><body><div class='unexpected-template'>Loading...</div></body></html>" },
+    ]);
+
+    await expect(
+      adapter.search(page as never, { firstName: "John", lastName: "Smith" }),
+    ).rejects.toSatisfy((err: unknown) => err instanceof SearchBlockedError && err.code === "UNVERIFIED_RESULT_DOM");
+  });
+});
