@@ -1,0 +1,585 @@
+import * as net from "node:net";
+import * as tls from "node:tls";
+import { hasControlCharacters, validateMailHost } from "./aliases.js";
+import { MAX_REPLY_CHARS } from "./reply-classifier.js";
+
+export interface ImapTransportConfig {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  mailbox?: string;
+  timeoutMs?: number;
+  /**
+   * Internal test-only override for self-signed loopback TLS servers.
+   * Production callers and Web UI settings MUST NEVER expose this option.
+   */
+  tlsRejectUnauthorized?: boolean;
+}
+
+export interface ImapReplyQuery {
+  /** Exact per-broker alias address used on the outbound opt-out letter, if any. */
+  replyAlias?: string;
+  /** OptOutOS request reference (e.g. `req-a1b2c3d4`). */
+  referenceId: string;
+  /** Outbound Message-ID for `In-Reply-To` / `References` matching. */
+  sentMessageId?: string;
+  /** Compliance email domain (e.g. `spokeo.com`) for fallback matching. */
+  brokerDomain?: string;
+  /** Only inspect messages on or after this date (defaults to 60 days ago). */
+  sinceDate?: Date;
+  /** Max candidate messages to fetch and inspect (default 15, hard cap 30). */
+  maxMessages?: number;
+}
+
+export interface FetchedImapReply {
+  seq: number;
+  messageId?: string;
+  from: string;
+  to: string;
+  subject: string;
+  date?: string;
+  inReplyTo?: string;
+  references?: string;
+  text: string;
+}
+
+export class ImapTransportError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "ImapTransportError";
+  }
+}
+
+const DEFAULT_IMAP_TIMEOUT_MS = 20_000;
+const IMAP_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+export function formatImapSearchDate(date: Date): string {
+  const day = date.getUTCDate();
+  const mon = IMAP_MONTHS[date.getUTCMonth()] ?? "Jan";
+  const year = date.getUTCFullYear();
+  return `${day}-${mon}-${year}`;
+}
+
+function escapeImapQuoted(value: string): string {
+  if (hasControlCharacters(value)) {
+    throw new ImapTransportError("IMAP command argument contains invalid control characters.");
+  }
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+function decodeQuotedPrintable(input: string): string {
+  const unfolded = input.replace(/=\r?\n/g, "");
+  const bytes: number[] = [];
+  for (let i = 0; i < unfolded.length; i++) {
+    if (unfolded[i] === "=" && i + 2 < unfolded.length && /^[0-9A-Fa-f]{2}$/.test(unfolded.slice(i + 1, i + 3))) {
+      bytes.push(Number.parseInt(unfolded.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      bytes.push(unfolded.charCodeAt(i) & 0xff);
+    }
+  }
+  return Buffer.from(bytes).toString("utf-8");
+}
+
+function stripHtmlToPlainText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function decodeTransferEncoding(body: string, encoding: string | undefined): string {
+  const normalized = (encoding ?? "").trim().toLowerCase();
+  if (normalized === "base64") {
+    try {
+      return Buffer.from(body.replace(/\s+/g, ""), "base64").toString("utf-8");
+    } catch {
+      return body;
+    }
+  }
+  if (normalized === "quoted-printable") {
+    return decodeQuotedPrintable(body);
+  }
+  return body;
+}
+
+export function parseHeaderBlock(rawHeaders: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const lines = rawHeaders.replace(/\r\n/g, "\n").split("\n");
+  let currentName: string | null = null;
+  for (const line of lines) {
+    if (!line) continue;
+    if (/^[ \t]/.test(line) && currentName) {
+      headers[currentName] = `${headers[currentName]} ${line.trim()}`.trim();
+      continue;
+    }
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const name = line.slice(0, colon).trim().toLowerCase();
+    const val = line.slice(colon + 1).trim();
+    headers[name] = headers[name] ? `${headers[name]}, ${val}` : val;
+    currentName = name;
+  }
+  return headers;
+}
+
+/**
+ * Extracts bounded plain text from a raw RFC 5322 message body (single-part
+ * text/plain, HTML, or multipart/alternative / multipart/mixed). Always caps
+ * output at MAX_REPLY_CHARS so oversized replies cannot exhaust memory.
+ */
+export function extractPlainTextFromEmailBody(
+  rawBody: string,
+  topHeaders: Record<string, string> = {},
+): string {
+  const contentType = topHeaders["content-type"] ?? "";
+  const boundaryMatch = /boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(contentType);
+
+  if (boundaryMatch) {
+    const boundary = boundaryMatch[1] ?? boundaryMatch[2] ?? "";
+    if (boundary) {
+      const parts = rawBody.split(`--${boundary}`);
+      let plainFallback: string | undefined;
+      let htmlFallback: string | undefined;
+
+      for (const part of parts.slice(1)) {
+        const trimmed = part.trimStart();
+        if (!trimmed || trimmed.startsWith("--")) continue;
+        const sepIdx = trimmed.indexOf("\r\n\r\n");
+        const lfSepIdx = sepIdx === -1 ? trimmed.indexOf("\n\n") : sepIdx;
+        if (lfSepIdx === -1) continue;
+        const sepLen = sepIdx !== -1 ? 4 : 2;
+        const partHeaders = parseHeaderBlock(trimmed.slice(0, lfSepIdx));
+        const partBody = trimmed.slice(lfSepIdx + sepLen);
+        const partType = (partHeaders["content-type"] ?? "text/plain").toLowerCase();
+
+        if (partType.startsWith("multipart/")) {
+          const nested = extractPlainTextFromEmailBody(partBody, partHeaders);
+          if (nested) return nested.slice(0, MAX_REPLY_CHARS);
+          continue;
+        }
+
+        const decoded = decodeTransferEncoding(partBody, partHeaders["content-transfer-encoding"]);
+        if (partType.startsWith("text/plain") && !plainFallback) {
+          plainFallback = decoded.trim();
+        } else if (partType.startsWith("text/html") && !htmlFallback) {
+          htmlFallback = stripHtmlToPlainText(decoded);
+        }
+      }
+
+      if (plainFallback) return plainFallback.slice(0, MAX_REPLY_CHARS);
+      if (htmlFallback) return htmlFallback.slice(0, MAX_REPLY_CHARS);
+    }
+  }
+
+  const decoded = decodeTransferEncoding(rawBody, topHeaders["content-transfer-encoding"]);
+  const text = contentType.toLowerCase().includes("text/html")
+    ? stripHtmlToPlainText(decoded)
+    : decoded.trim();
+  return text.slice(0, MAX_REPLY_CHARS);
+}
+
+/**
+ * Checks whether a fetched IMAP message genuinely belongs to a tracked broker
+ * removal request so unrelated inbox mail is never misclassified.
+ */
+export function matchReplyToRequest(
+  reply: FetchedImapReply,
+  query: ImapReplyQuery,
+): boolean {
+  const refLower = query.referenceId.toLowerCase();
+  if (reply.subject.toLowerCase().includes(refLower) || reply.text.toLowerCase().includes(refLower)) {
+    return true;
+  }
+
+  if (query.sentMessageId) {
+    const sentId = query.sentMessageId.toLowerCase();
+    if (
+      reply.inReplyTo?.toLowerCase().includes(sentId) ||
+      reply.references?.toLowerCase().includes(sentId)
+    ) {
+      return true;
+    }
+  }
+
+  if (query.replyAlias && reply.to.toLowerCase().includes(query.replyAlias.toLowerCase())) {
+    return true;
+  }
+
+  if (query.brokerDomain) {
+    const domain = query.brokerDomain.toLowerCase().replace(/^www\./, "");
+    const fromLower = reply.from.toLowerCase();
+    const matchesDomain =
+      fromLower.includes(`@${domain}`) || fromLower.includes(`.${domain}>`) || fromLower.endsWith(`.${domain}`);
+    if (matchesDomain) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Extracts all IMAP `{N}\r\n<N bytes>` literal payloads from a FETCH response block.
+ */
+function extractImapLiterals(rawResponse: Buffer): Buffer[] {
+  const literals: Buffer[] = [];
+  let offset = 0;
+  while (offset < rawResponse.length) {
+    const braceStart = rawResponse.indexOf(0x7b /* { */, offset);
+    if (braceStart === -1) break;
+    const crlf = rawResponse.indexOf("\r\n", braceStart);
+    if (crlf === -1) break;
+    const tagStr = rawResponse.subarray(braceStart + 1, crlf).toString("ascii");
+    if (!tagStr.endsWith("}")) {
+      offset = braceStart + 1;
+      continue;
+    }
+    const lenStr = tagStr.slice(0, -1).replace(/\+$/, "");
+    if (!/^\d+$/.test(lenStr)) {
+      offset = braceStart + 1;
+      continue;
+    }
+    const byteLen = Number(lenStr);
+    const dataStart = crlf + 2;
+    const dataEnd = Math.min(dataStart + byteLen, rawResponse.length);
+    literals.push(rawResponse.subarray(dataStart, dataEnd));
+    offset = dataEnd;
+  }
+  return literals;
+}
+
+class ImapSession {
+  private buffer = Buffer.alloc(0);
+  private tagCounter = 0;
+  private closedError: Error | null = null;
+  private waiter: {
+    tag: string | null; // null = waiting for initial untagged greeting
+    resolve: (chunk: Buffer) => void;
+    reject: (err: Error) => void;
+  } | null = null;
+
+  constructor(
+    private readonly socket: tls.TLSSocket,
+    private readonly host: string,
+  ) {
+    socket.on("data", this.handleData);
+    socket.on("error", this.handleError);
+    socket.on("close", this.handleClose);
+    socket.on("timeout", this.handleTimeout);
+  }
+
+  private handleData = (chunk: Buffer): void => {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    this.tryComplete();
+  };
+
+  private handleError = (err: Error): void => {
+    this.failWaiter(new ImapTransportError(`IMAP connection error for ${this.host}: ${err.message}`, { cause: err }));
+  };
+
+  private handleClose = (): void => {
+    this.failWaiter(new ImapTransportError(`IMAP server ${this.host} closed the connection unexpectedly.`));
+  };
+
+  private handleTimeout = (): void => {
+    this.socket.destroy();
+    this.failWaiter(new ImapTransportError(`IMAP connection to ${this.host} timed out.`));
+  };
+
+  private failWaiter(err: Error): void {
+    if (!this.closedError) this.closedError = err;
+    if (this.waiter) {
+      const current = this.waiter;
+      this.waiter = null;
+      current.reject(err);
+    }
+  }
+
+  private tryComplete(): void {
+    if (!this.waiter) return;
+    if (this.waiter.tag === null) {
+      const nl = this.buffer.indexOf("\n");
+      if (nl === -1) return;
+      const line = this.buffer.subarray(0, nl + 1);
+      this.buffer = this.buffer.subarray(nl + 1);
+      const current = this.waiter;
+      this.waiter = null;
+      current.resolve(line);
+      return;
+    }
+
+    // Walk buffer while honoring IMAP {N}\r\n literals so a tagged string
+    // inside a message body can never terminate a response prematurely.
+    const tagPrefix = `${this.waiter.tag} `;
+    let pos = 0;
+    while (pos < this.buffer.length) {
+      const lineEnd = this.buffer.indexOf("\n", pos);
+      if (lineEnd === -1) return;
+      const lineStr = this.buffer.subarray(pos, lineEnd + 1).toString("latin1");
+      const trimmed = lineStr.replace(/\r?\n$/, "");
+
+      const litMatch = /\{(\d+)\+?\}$/.exec(trimmed);
+      if (litMatch) {
+        const litLen = Number(litMatch[1]);
+        const afterLit = lineEnd + 1 + litLen;
+        if (afterLit > this.buffer.length) return; // need more bytes
+        pos = afterLit;
+        continue;
+      }
+
+      if (trimmed.startsWith(tagPrefix)) {
+        const responseBuf = this.buffer.subarray(0, lineEnd + 1);
+        this.buffer = this.buffer.subarray(lineEnd + 1);
+        const current = this.waiter;
+        this.waiter = null;
+        current.resolve(responseBuf);
+        return;
+      }
+      pos = lineEnd + 1;
+    }
+  }
+
+  readGreeting(): Promise<Buffer> {
+    if (this.closedError) return Promise.reject(this.closedError);
+    return new Promise((resolve, reject) => {
+      this.waiter = { tag: null, resolve, reject };
+      this.tryComplete();
+    });
+  }
+
+  async command(cmd: string, label: string): Promise<{ raw: Buffer; statusLine: string }> {
+    if (this.closedError) throw this.closedError;
+    const tag = `A${String(++this.tagCounter).padStart(4, "0")}`;
+    const raw = await new Promise<Buffer>((resolve, reject) => {
+      this.waiter = { tag, resolve, reject };
+      this.socket.write(`${tag} ${cmd}\r\n`, "utf-8");
+      this.tryComplete();
+    });
+
+    const lines = raw.toString("latin1").replace(/\r\n/g, "\n").trimEnd().split("\n");
+    const statusLine = lines[lines.length - 1] ?? "";
+    if (!statusLine.startsWith(`${tag} OK`)) {
+      throw new ImapTransportError(`IMAP ${label} failed on ${this.host}.`);
+    }
+    return { raw, statusLine };
+  }
+
+  async logout(): Promise<void> {
+    try {
+      if (!this.socket.destroyed) {
+        await Promise.race([
+          this.command("LOGOUT", "LOGOUT").catch(() => undefined),
+          new Promise((r) => setTimeout(r, 1500)),
+        ]);
+      }
+    } finally {
+      this.destroy();
+    }
+  }
+
+  destroy(): void {
+    this.socket.off("data", this.handleData);
+    this.socket.off("error", this.handleError);
+    this.socket.off("close", this.handleClose);
+    this.socket.off("timeout", this.handleTimeout);
+    if (!this.socket.destroyed) this.socket.destroy();
+  }
+}
+
+async function openAuthenticatedImapSession(config: ImapTransportConfig): Promise<ImapSession> {
+  const checkedHost = validateMailHost(config.host);
+  if (!checkedHost.ok) {
+    throw new ImapTransportError(checkedHost.error);
+  }
+  const host = checkedHost.host;
+  if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
+    throw new ImapTransportError("Invalid IMAP port.");
+  }
+  if (!config.username.trim() || hasControlCharacters(config.username)) {
+    throw new ImapTransportError("IMAP username is required and must not contain control characters.");
+  }
+  if (!config.password || hasControlCharacters(config.password)) {
+    throw new ImapTransportError("IMAP password / App Password is required.");
+  }
+
+  const timeoutMs = config.timeoutMs ?? DEFAULT_IMAP_TIMEOUT_MS;
+  const rejectUnauthorized = config.tlsRejectUnauthorized ?? true;
+
+  const socket = await new Promise<tls.TLSSocket>((resolve, reject) => {
+    const sock = tls.connect(
+      {
+        host,
+        port: config.port,
+        ...(net.isIP(host) === 0 ? { servername: host } : {}),
+        minVersion: "TLSv1.2",
+        rejectUnauthorized,
+        timeout: timeoutMs,
+      },
+      () => resolve(sock),
+    );
+    sock.once("error", (err) => {
+      reject(new ImapTransportError(`Could not connect to IMAP server ${host}:${config.port}: ${err.message}`, { cause: err }));
+    });
+    sock.once("timeout", () => {
+      sock.destroy();
+      reject(new ImapTransportError(`IMAP TLS connection to ${host}:${config.port} timed out.`));
+    });
+  });
+  socket.setTimeout(timeoutMs);
+
+  const session = new ImapSession(socket, host);
+  try {
+    const greeting = (await session.readGreeting()).toString("utf-8");
+    if (!greeting.startsWith("* OK") && !greeting.startsWith("* PREAUTH")) {
+      throw new ImapTransportError(`Unexpected IMAP greeting from ${host}.`);
+    }
+    if (!greeting.startsWith("* PREAUTH")) {
+      await session.command(
+        `LOGIN ${escapeImapQuoted(config.username.trim())} ${escapeImapQuoted(config.password)}`,
+        "LOGIN",
+      );
+    }
+    return session;
+  } catch (err) {
+    session.destroy();
+    if (err instanceof ImapTransportError) throw err;
+    throw new ImapTransportError(
+      `IMAP authentication failed for ${host}: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+}
+
+/** Verifies IMAPS TLS connectivity, authentication, and read-only mailbox access. */
+export async function testImapConnection(
+  config: ImapTransportConfig,
+): Promise<{ ok: true; host: string; port: number; mailbox: string }> {
+  const mailbox = config.mailbox?.trim() || "INBOX";
+  const session = await openAuthenticatedImapSession(config);
+  try {
+    await session.command(`EXAMINE ${escapeImapQuoted(mailbox)}`, "EXAMINE");
+    await session.logout();
+    return { ok: true, host: config.host.trim().toLowerCase(), port: config.port, mailbox };
+  } catch (err) {
+    session.destroy();
+    if (err instanceof ImapTransportError) throw err;
+    throw new ImapTransportError(
+      `IMAP mailbox check failed: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+}
+
+function parseSearchSequenceNumbers(raw: Buffer): number[] {
+  const text = raw.toString("ascii");
+  const seqs = new Set<number>();
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\* SEARCH\s+(.+)$/i.exec(line.trim());
+    if (!match) continue;
+    for (const token of match[1]!.trim().split(/\s+/)) {
+      if (/^\d+$/.test(token)) seqs.add(Number(token));
+    }
+  }
+  return Array.from(seqs).sort((a, b) => b - a); // newest sequence numbers first
+}
+
+/**
+ * Connects read-only (`EXAMINE` + `BODY.PEEK`) over IMAPS and returns broker
+ * replies matching the tracked removal request, newest first.
+ */
+export async function fetchBrokerRepliesViaImap(
+  config: ImapTransportConfig,
+  query: ImapReplyQuery,
+): Promise<FetchedImapReply[]> {
+  const mailbox = config.mailbox?.trim() || "INBOX";
+  const since = query.sinceDate ?? new Date(Date.now() - 60 * 86_400_000);
+  const sinceToken = formatImapSearchDate(since);
+  const maxMessages = Math.min(Math.max(query.maxMessages ?? 15, 1), 30);
+
+  const session = await openAuthenticatedImapSession(config);
+  try {
+    await session.command(`EXAMINE ${escapeImapQuoted(mailbox)}`, "EXAMINE");
+
+    const candidateSeqs = new Set<number>();
+    const searchClauses: string[] = [];
+    if (query.replyAlias) {
+      searchClauses.push(`SINCE ${sinceToken} TO ${escapeImapQuoted(query.replyAlias)}`);
+    }
+    if (query.referenceId) {
+      searchClauses.push(`SINCE ${sinceToken} TEXT ${escapeImapQuoted(query.referenceId)}`);
+    }
+    if (query.brokerDomain) {
+      searchClauses.push(`SINCE ${sinceToken} FROM ${escapeImapQuoted(query.brokerDomain)}`);
+    }
+    if (searchClauses.length === 0) {
+      searchClauses.push(`SINCE ${sinceToken}`);
+    }
+
+    for (const clause of searchClauses) {
+      const res = await session.command(`SEARCH ${clause}`, "SEARCH");
+      for (const seq of parseSearchSequenceNumbers(res.raw)) {
+        candidateSeqs.add(seq);
+      }
+      if (candidateSeqs.size >= maxMessages) break;
+    }
+
+    const sortedSeqs = Array.from(candidateSeqs)
+      .sort((a, b) => b - a)
+      .slice(0, maxMessages);
+
+    const replies: FetchedImapReply[] = [];
+    for (const seq of sortedSeqs) {
+      const headerRes = await session.command(
+        `FETCH ${seq} (BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-TRANSFER-ENCODING)])`,
+        "FETCH HEADER",
+      );
+      const headerLiterals = extractImapLiterals(headerRes.raw);
+      const headerText = headerLiterals[0]?.toString("utf-8") ?? "";
+      const headers = parseHeaderBlock(headerText);
+
+      const bodyRes = await session.command(`FETCH ${seq} (BODY.PEEK[TEXT])`, "FETCH BODY");
+      const bodyLiterals = extractImapLiterals(bodyRes.raw);
+      const rawBody = bodyLiterals[0]?.toString("utf-8") ?? "";
+      const plainText = extractPlainTextFromEmailBody(rawBody, headers);
+
+      const reply: FetchedImapReply = {
+        seq,
+        messageId: headers["message-id"]?.trim() || undefined,
+        from: headers["from"]?.trim() ?? "",
+        to: headers["to"]?.trim() ?? "",
+        subject: headers["subject"]?.trim() ?? "",
+        date: headers["date"]?.trim() || undefined,
+        inReplyTo: headers["in-reply-to"]?.trim() || undefined,
+        references: headers["references"]?.trim() || undefined,
+        text: plainText,
+      };
+
+      if (matchReplyToRequest(reply, query)) {
+        replies.push(reply);
+      }
+    }
+
+    await session.logout();
+    return replies;
+  } catch (err) {
+    session.destroy();
+    if (err instanceof ImapTransportError) throw err;
+    throw new ImapTransportError(
+      `IMAP reply fetch failed: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+}

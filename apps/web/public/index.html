@@ -758,6 +758,101 @@
               </div>
             </div>
           </section>
+
+          <section class="settings-section">
+            <div class="field-label-row">
+              <h3 class="settings-section-title">Automated Email Transport (SMTP / IMAP)</h3>
+              <span id="setting-source-email" class="badge badge-xs badge-muted">default</span>
+            </div>
+            <p class="field-hint">
+              Optional: send removal letters over TLS-enforced SMTP and poll replies read-only over IMAPS. Credentials stay inside your encrypted vault and are never returned to the browser.
+            </p>
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="setting-mail-preset">Mail Provider Preset</label>
+                <select id="setting-mail-preset">
+                  <option value="purelymail">Purelymail (TLS 465 / IMAPS 993)</option>
+                  <option value="migadu">Migadu (TLS 465 / IMAPS 993)</option>
+                  <option value="fastmail">Fastmail (TLS 465 / IMAPS 993)</option>
+                  <option value="custom">Custom SMTP / IMAP</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setting-mail-max-per-day">Daily Send Cap (24h)</label>
+                <input id="setting-mail-max-per-day" type="number" min="1" max="500" step="1" placeholder="15">
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="setting-smtp-host">SMTP Host</label>
+                <input id="setting-smtp-host" type="text" placeholder="smtp.purelymail.com" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="setting-smtp-port">SMTP Port &amp; Security</label>
+                <div class="settings-number-row">
+                  <input id="setting-smtp-port" type="number" min="1" max="65535" step="1" placeholder="465">
+                  <select id="setting-smtp-security" aria-label="SMTP TLS mode">
+                    <option value="tls">Implicit TLS (465)</option>
+                    <option value="starttls">STARTTLS (587)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="setting-imap-host">IMAP Host (Read-Only Polling)</label>
+                <input id="setting-imap-host" type="text" placeholder="imap.purelymail.com" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="setting-imap-port">IMAPS Port</label>
+                <input id="setting-imap-port" type="number" min="1" max="65535" step="1" placeholder="993">
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="setting-mail-username">SMTP / IMAP Username</label>
+                <input id="setting-mail-username" type="text" placeholder="optout@example.com" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="setting-mail-from">Base From / Reply Address</label>
+                <input id="setting-mail-from" type="email" placeholder="optout@example.com" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="setting-mail-password">App Password (SMTP &amp; IMAP)</label>
+              <input id="setting-mail-password" type="password" placeholder="Enter scoped App Password (leave blank to keep saved)" autocomplete="new-password">
+              <span id="setting-mail-password-hint" class="field-hint">Not saved yet. Use a revocable scoped App Password, never your master login password.</span>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="setting-mail-alias-strategy">Per-Broker Alias Strategy</label>
+                <select id="setting-mail-alias-strategy">
+                  <option value="none">None (single address)</option>
+                  <option value="symbolic_subaddress">Symbolic subaddress (user_broker@domain)</option>
+                  <option value="plus_subaddress">Plus subaddress (user+broker@domain)</option>
+                  <option value="domain_prefix">Domain prefix (prefix-broker@aliasDomain)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setting-mail-alias-domain">Alias Domain / Prefix (optional)</label>
+                <div class="settings-number-row">
+                  <input id="setting-mail-alias-prefix" type="text" placeholder="optout" aria-label="Alias prefix" autocomplete="off" spellcheck="false">
+                  <input id="setting-mail-alias-domain" type="text" placeholder="privacy.yourdomain.com" aria-label="Alias domain" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-test-row">
+              <button id="test-smtp-button" type="button" class="btn btn-secondary btn-sm">Test SMTP</button>
+              <button id="test-imap-button" type="button" class="btn btn-secondary btn-sm">Test IMAP</button>
+            </div>
+          </section>
         </div>
 
         <div class="modal-footer modal-footer-between">

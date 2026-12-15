@@ -28,14 +28,15 @@ repeatably. Concretely:
       the new email deletion workflow has been live-tested through drafting,
       reply triage, and escalation on synthetic data rather than a real
       confirmed removal).
-- [x] Email-based removal path built — ✅ done (2026-12-14, Round 15, issue
-      #9). Implemented as a local-first, zero-SMTP-credential workflow:
-      verified compliance emails on 9/11 registered adapters, 25
-      privacy-law jurisdictions + California DROP, ≥60% match-gated
-      deletion and follow-up letter drafting (`mailto:` + Copy, never
-      sending DOB/phone/street/ZIP/relatives), deterministic local Paste
-      Broker Reply triage (with negation and shared-domain redirect
-      guards), encrypted `BrokerEmailRequest` lifecycle tracking, and
+- [x] Email-based removal path built — ✅ done (2026-12-14, Round 15 +
+      automated SMTP/IMAP transport, issue #9). Verified compliance emails on
+      9/11 registered adapters, 25 privacy-law jurisdictions + California DROP,
+      ≥60% match-gated deletion and follow-up letter drafting (manual `mailto:`
+      / Copy with zero credentials required, plus optional zero-dependency
+      TLS-enforced SMTP sending, per-broker alias routing, daily send caps,
+      and read-only IMAPS reply polling with vault-only App Password storage),
+      deterministic local reply triage (with negation and shared-domain
+      redirect guards), encrypted `BrokerEmailRequest` lifecycle tracking, and
       Section 4 of the Web UI Review modal.
 - [x] Scheduled/recurring runs — ✅ done (2026-09-09). `schedule-run` CLI
       command, per-broker cadence (default 100 days, cited from
@@ -158,9 +159,12 @@ end-to-end verified removals on most brokers still remain ahead.
    per-broker cadence tracked via a compact rollup on PersonRecord, a
    separate non-PII JSONL audit log, and docs/SCHEDULING.md covering
    cron/Task Scheduler setup.
-6. **Email-based removal path** — ✅ done (2026-12-14, Round 15, issue #9).
-   Shipped as a local-first, zero-SMTP-credential drafting and reply-triage
-   workflow across 9 brokers with verified compliance emails, 25
+6. **Email-based removal path** — ✅ done (2026-12-14, Round 15 + optional
+   SMTP/IMAP transport, issue #9). Shipped with both a zero-credential
+   manual `mailto:` / Copy workflow and optional zero-dependency TLS-enforced
+   SMTP sending + read-only IMAPS reply polling (Purelymail, Migadu, Fastmail,
+   and Custom presets; per-broker alias strategies; daily send caps; vault-only
+   App Password storage) across 9 brokers with verified compliance emails, 25
    privacy-law jurisdictions + California DROP, ≥60% match-gated removal
    and follow-up letters (`refuse_id`, `overdue_reminder`, `final_notice`),
    deterministic local reply classification (with negation and shared-domain

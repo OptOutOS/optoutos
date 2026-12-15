@@ -304,6 +304,7 @@ let selectedReviewCandidateId = null;
 let activeEmailDraft = null;
 let activeEmailDraftKind = null;
 let activeEmailDraftCandidateId = null;
+let activeEmailTransportMeta = null;
 let activeEmailClassification = null;
 let selectedEmailJurisdictionId = "";
 let emailJurisdictions = [];
@@ -311,6 +312,8 @@ let emailDraftError = "";
 let emailDraftRequestSeq = 0;
 let emailDraftInFlight = false;
 let emailStatusInFlight = false;
+let emailSendInFlight = false;
+let emailSyncInFlight = false;
 
 // ==================== API HELPER ====================
 async function api(path, options) {
@@ -1389,11 +1392,14 @@ function clearEmailModalState() {
   activeEmailDraft = null;
   activeEmailDraftKind = null;
   activeEmailDraftCandidateId = null;
+  activeEmailTransportMeta = null;
   activeEmailClassification = null;
   selectedEmailJurisdictionId = "";
   emailDraftError = "";
   emailDraftInFlight = false;
   emailStatusInFlight = false;
+  emailSendInFlight = false;
+  emailSyncInFlight = false;
 }
 
 async function requestEmailDraft(kind, candidateId = null) {
@@ -1426,6 +1432,7 @@ async function requestEmailDraft(kind, candidateId = null) {
     activeEmailDraft = response.draft;
     activeEmailDraftKind = kind;
     activeEmailDraftCandidateId = candidateId;
+    activeEmailTransportMeta = response.emailTransport || null;
     activeEmailClassification = null;
     selectedEmailJurisdictionId = response.draft.jurisdictionId || selectedEmailJurisdictionId;
     renderReviewModal();
@@ -1471,6 +1478,70 @@ async function updateEmailStatus(payload, successMessage) {
     showToast(err.message, "danger");
     renderReviewModal();
     return null;
+  }
+}
+
+async function sendDraftViaSmtp() {
+  const brokerId = activeReviewBrokerId;
+  const personId = currentPersonId;
+  if (!brokerId || !personId || !activeEmailDraft || emailSendInFlight) return;
+  const aliasNote = activeEmailTransportMeta && activeEmailTransportMeta.replyAlias
+    ? `\nFrom / Reply-To: ${activeEmailTransportMeta.replyAlias}`
+    : "";
+  const ok = window.confirm(
+    `Send this privacy-minimized removal email now over TLS SMTP?\n\nTo: ${activeEmailDraft.to}${aliasNote}\nSubject: ${activeEmailDraft.subject}`,
+  );
+  if (!ok) return;
+  emailSendInFlight = true;
+  renderReviewModal();
+  try {
+    const result = await api(`/api/people/${personId}/brokers/${brokerId}/email-send`, {
+      method: "POST",
+      body: JSON.stringify({
+        kind: activeEmailDraftKind || "initial",
+        ...(activeEmailDraftCandidateId ? { candidateId: activeEmailDraftCandidateId } : {}),
+        ...(selectedEmailJurisdictionId ? { jurisdictionId: selectedEmailJurisdictionId } : {}),
+      }),
+    });
+    emailSendInFlight = false;
+    activeEmailDraft = null;
+    activeEmailDraftKind = null;
+    activeEmailDraftCandidateId = null;
+    showToast(`Removal email sent via SMTP (${result.sent && result.sent.replyAlias ? result.sent.replyAlias : "TLS"}).`);
+    await refreshDashboard();
+    renderReviewModal();
+  } catch (err) {
+    emailSendInFlight = false;
+    showToast(err.message, "danger");
+    renderReviewModal();
+  }
+}
+
+async function syncBrokerRepliesFromImap() {
+  const brokerId = activeReviewBrokerId;
+  const personId = currentPersonId;
+  if (!brokerId || !personId || emailSyncInFlight) return;
+  emailSyncInFlight = true;
+  renderReviewModal();
+  try {
+    const result = await api(`/api/people/${personId}/brokers/${brokerId}/email-sync`, {
+      method: "POST",
+    });
+    emailSyncInFlight = false;
+    if (result.newRepliesCount > 0 && result.classification) {
+      activeEmailClassification = result.classification;
+      showToast(`Found and classified ${result.newRepliesCount} new broker repl${result.newRepliesCount === 1 ? "y" : "ies"} via IMAP.`);
+      await refreshDashboard();
+    } else if (result.fetchedCount > 0) {
+      showToast("No unseen broker replies since last IMAP check.");
+    } else {
+      showToast("No matching broker replies found in INBOX yet.");
+    }
+    renderReviewModal();
+  } catch (err) {
+    emailSyncInFlight = false;
+    showToast(err.message, "danger");
+    renderReviewModal();
   }
 }
 
@@ -1688,7 +1759,17 @@ function renderEmailSection(row, person) {
       const classified = await updateEmailStatus({ action: "classify_reply", replyText }, "Broker reply classified; reply text discarded.");
       if (classified) reply.value = "";
     });
-    triage.append(triageTitle, privacy, reply, classify);
+    const triageActions = document.createElement("div");
+    triageActions.className = "email-draft-actions";
+    triageActions.appendChild(classify);
+    const checkImap = document.createElement("button");
+    checkImap.type = "button";
+    checkImap.className = "btn btn-secondary btn-sm";
+    checkImap.disabled = emailSyncInFlight;
+    checkImap.textContent = emailSyncInFlight ? "Checking IMAP…" : "Check Replies (IMAP)";
+    checkImap.addEventListener("click", () => void syncBrokerRepliesFromImap());
+    triageActions.appendChild(checkImap);
+    triage.append(triageTitle, privacy, reply, triageActions);
     if (activeEmailClassification) {
       const resultCard = document.createElement("div");
       resultCard.className = "email-classification-card";
@@ -1782,6 +1863,15 @@ function renderEmailSection(row, person) {
 
     const draftActions = document.createElement("div");
     draftActions.className = "email-draft-actions";
+    if (activeEmailTransportMeta && activeEmailTransportMeta.smtpConfigured) {
+      const sendBtn = document.createElement("button");
+      sendBtn.type = "button";
+      sendBtn.className = "btn btn-primary btn-sm";
+      sendBtn.disabled = emailSendInFlight;
+      sendBtn.textContent = emailSendInFlight ? "Sending via SMTP…" : "Send via SMTP";
+      sendBtn.addEventListener("click", () => void sendDraftViaSmtp());
+      draftActions.appendChild(sendBtn);
+    }
     const safeMailto =
       typeof draft.mailtoUrl === "string" && draft.mailtoUrl.startsWith("mailto:")
         ? draft.mailtoUrl
@@ -1789,7 +1879,9 @@ function renderEmailSection(row, person) {
     if (safeMailto) {
       const mail = document.createElement("a");
       mail.href = safeMailto;
-      mail.className = "btn btn-primary btn-sm";
+      mail.className = activeEmailTransportMeta && activeEmailTransportMeta.smtpConfigured
+        ? "btn btn-secondary btn-sm"
+        : "btn btn-primary btn-sm";
       mail.textContent = "Open in Mail App ↗";
       draftActions.appendChild(mail);
     } else {
@@ -3273,6 +3365,23 @@ const settingPaywallBypass = document.getElementById("setting-paywall-bypass");
 const settingIdleMinutes = document.getElementById("setting-idle-minutes");
 const testFlaresolverrButton = document.getElementById("test-flaresolverr-button");
 const testTurnstileButton = document.getElementById("test-turnstile-button");
+const settingMailPreset = document.getElementById("setting-mail-preset");
+const settingMailMaxPerDay = document.getElementById("setting-mail-max-per-day");
+const settingSmtpHost = document.getElementById("setting-smtp-host");
+const settingSmtpPort = document.getElementById("setting-smtp-port");
+const settingSmtpSecurity = document.getElementById("setting-smtp-security");
+const settingImapHost = document.getElementById("setting-imap-host");
+const settingImapPort = document.getElementById("setting-imap-port");
+const settingMailUsername = document.getElementById("setting-mail-username");
+const settingMailFrom = document.getElementById("setting-mail-from");
+const settingMailPassword = document.getElementById("setting-mail-password");
+const settingMailPasswordHint = document.getElementById("setting-mail-password-hint");
+const settingMailAliasStrategy = document.getElementById("setting-mail-alias-strategy");
+const settingMailAliasPrefix = document.getElementById("setting-mail-alias-prefix");
+const settingMailAliasDomain = document.getElementById("setting-mail-alias-domain");
+const testSmtpButton = document.getElementById("test-smtp-button");
+const testImapButton = document.getElementById("test-imap-button");
+let mailProviderPresets = {};
 
 function setSourceBadge(id, source) {
   const el = document.getElementById(id);
@@ -3281,9 +3390,38 @@ function setSourceBadge(id, source) {
   el.className = `badge badge-xs ${source === "vault" ? "badge-emerald" : source === "env" ? "badge-sky" : "badge-muted"}`;
 }
 
+function collectEmailTransportDraft() {
+  const smtpHost = settingSmtpHost ? settingSmtpHost.value.trim() : "";
+  const imapHost = settingImapHost ? settingImapHost.value.trim() : "";
+  const username = settingMailUsername ? settingMailUsername.value.trim() : "";
+  const fromAddress = settingMailFrom ? settingMailFrom.value.trim() : "";
+  const password = settingMailPassword ? settingMailPassword.value : "";
+  const smtpPortRaw = settingSmtpPort ? Number(settingSmtpPort.value) : 465;
+  const imapPortRaw = settingImapPort ? Number(settingImapPort.value) : 993;
+  const maxPerDayRaw = settingMailMaxPerDay ? Number(settingMailMaxPerDay.value) : 15;
+  const hasAny = Boolean(smtpHost || imapHost || username || fromAddress || password);
+  if (!hasAny) return null;
+  return {
+    providerPreset: settingMailPreset ? settingMailPreset.value : "custom",
+    smtpHost: smtpHost || null,
+    smtpPort: Number.isInteger(smtpPortRaw) && smtpPortRaw >= 1 && smtpPortRaw <= 65535 ? smtpPortRaw : 465,
+    smtpSecurity: settingSmtpSecurity && settingSmtpSecurity.value === "starttls" ? "starttls" : "tls",
+    imapHost: imapHost || null,
+    imapPort: Number.isInteger(imapPortRaw) && imapPortRaw >= 1 && imapPortRaw <= 65535 ? imapPortRaw : 993,
+    username: username || null,
+    fromAddress: fromAddress || null,
+    ...(password ? { password } : {}),
+    aliasStrategy: settingMailAliasStrategy ? settingMailAliasStrategy.value : "none",
+    aliasPrefix: settingMailAliasPrefix ? (settingMailAliasPrefix.value.trim() || null) : null,
+    aliasDomain: settingMailAliasDomain ? (settingMailAliasDomain.value.trim() || null) : null,
+    maxEmailsPerDay: Number.isInteger(maxPerDayRaw) && maxPerDayRaw >= 1 && maxPerDayRaw <= 500 ? maxPerDayRaw : 15,
+  };
+}
+
 function populateSettingsForm(data) {
   const eff = data?.effective || {};
   const src = eff.sources || {};
+  if (data && data.mailPresets) mailProviderPresets = data.mailPresets;
   settingFlaresolverrUrl.value = eff.flaresolverrUrl || "";
   settingFlaresolverrTimeout.value = String(Math.round((eff.flaresolverrTimeoutMs || 90000) / 1000));
   settingTurnstileUrl.value = eff.turnstileSolverUrl || "";
@@ -3295,6 +3433,27 @@ function populateSettingsForm(data) {
   setSourceBadge("setting-source-turnstile", src.turnstileSolverUrl);
   setSourceBadge("setting-source-paywall", src.allowPaywallBypass);
   setSourceBadge("setting-source-idle", src.sessionIdleMinutes);
+  setSourceBadge("setting-source-email", src.emailTransport);
+
+  const mail = eff.emailTransport || {};
+  if (settingMailPreset) settingMailPreset.value = mail.providerPreset || "purelymail";
+  if (settingSmtpHost) settingSmtpHost.value = mail.smtpHost || "";
+  if (settingSmtpPort) settingSmtpPort.value = String(mail.smtpPort || 465);
+  if (settingSmtpSecurity) settingSmtpSecurity.value = mail.smtpSecurity === "starttls" ? "starttls" : "tls";
+  if (settingImapHost) settingImapHost.value = mail.imapHost || "";
+  if (settingImapPort) settingImapPort.value = String(mail.imapPort || 993);
+  if (settingMailUsername) settingMailUsername.value = mail.username || "";
+  if (settingMailFrom) settingMailFrom.value = mail.fromAddress || "";
+  if (settingMailPassword) settingMailPassword.value = "";
+  if (settingMailPasswordHint) {
+    settingMailPasswordHint.textContent = mail.hasPassword
+      ? "App Password is saved inside your encrypted vault. Leave blank to keep it, or type a new one to replace."
+      : "Not saved yet. Use a revocable scoped App Password, never your master login password.";
+  }
+  if (settingMailAliasStrategy) settingMailAliasStrategy.value = mail.aliasStrategy || "none";
+  if (settingMailAliasPrefix) settingMailAliasPrefix.value = mail.aliasPrefix || "";
+  if (settingMailAliasDomain) settingMailAliasDomain.value = mail.aliasDomain || "";
+  if (settingMailMaxPerDay) settingMailMaxPerDay.value = String(mail.maxEmailsPerDay || 15);
 }
 
 async function openSettingsModal() {
@@ -3379,6 +3538,7 @@ if (settingsResetButton) {
           turnstileSolverUrl: null,
           allowPaywallBypass: null,
           sessionIdleMinutes: null,
+          emailTransport: null,
         }),
       });
       populateSettingsForm(data);
@@ -3391,6 +3551,56 @@ if (settingsResetButton) {
   });
 }
 
+if (settingMailPreset) {
+  settingMailPreset.addEventListener("change", () => {
+    const preset = mailProviderPresets[settingMailPreset.value];
+    if (!preset || settingMailPreset.value === "custom") return;
+    if (settingSmtpHost) settingSmtpHost.value = preset.smtpHost || "";
+    if (settingSmtpPort) settingSmtpPort.value = String(preset.smtpPort || 465);
+    if (settingSmtpSecurity) settingSmtpSecurity.value = preset.smtpSecurity || "tls";
+    if (settingImapHost) settingImapHost.value = preset.imapHost || "";
+    if (settingImapPort) settingImapPort.value = String(preset.imapPort || 993);
+    if (settingMailAliasStrategy) settingMailAliasStrategy.value = preset.defaultAliasStrategy || "none";
+    if (settingMailMaxPerDay) settingMailMaxPerDay.value = String(preset.recommendedMaxEmailsPerDay || 15);
+  });
+}
+
+async function runEmailTransportTest(target, btnEl) {
+  settingsError.hidden = true;
+  settingsFeedback.hidden = true;
+  btnEl.disabled = true;
+  const orig = btnEl.textContent;
+  btnEl.textContent = "Testing…";
+  try {
+    const res = await api("/api/settings/test-email", {
+      method: "POST",
+      body: JSON.stringify({
+        target,
+        emailTransport: collectEmailTransportDraft() || undefined,
+      }),
+    });
+    const detail = target === "smtp" ? res.smtp : res.imap;
+    settingsFeedback.className = `callout ${res.ok ? "callout-info" : "callout-warn"}`;
+    settingsFeedback.textContent = res.ok
+      ? `${target.toUpperCase()} verified (${detail?.host}:${detail?.port}${detail?.mailbox ? ` · ${detail.mailbox}` : ""}).`
+      : `${target.toUpperCase()} test failed: ${detail?.error || "Connection failed."}`;
+    settingsFeedback.hidden = false;
+  } catch (err) {
+    settingsError.textContent = err.message;
+    settingsError.hidden = false;
+  } finally {
+    btnEl.disabled = false;
+    btnEl.textContent = orig;
+  }
+}
+
+if (testSmtpButton) {
+  testSmtpButton.addEventListener("click", () => void runEmailTransportTest("smtp", testSmtpButton));
+}
+if (testImapButton) {
+  testImapButton.addEventListener("click", () => void runEmailTransportTest("imap", testImapButton));
+}
+
 if (settingsForm) {
   settingsForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -3398,6 +3608,7 @@ if (settingsForm) {
     settingsFeedback.hidden = true;
     const timeoutSec = Number(settingFlaresolverrTimeout.value || 90);
     const idleMin = Number(settingIdleMinutes.value === "" ? 15 : settingIdleMinutes.value);
+    const emailTransport = collectEmailTransportDraft();
     try {
       const data = await api("/api/settings", {
         method: "PUT",
@@ -3407,6 +3618,7 @@ if (settingsForm) {
           turnstileSolverUrl: settingTurnstileUrl.value.trim() || null,
           allowPaywallBypass: Boolean(settingPaywallBypass.checked),
           sessionIdleMinutes: Math.round(idleMin),
+          ...(emailTransport !== null ? { emailTransport } : {}),
         }),
       });
       populateSettingsForm(data);

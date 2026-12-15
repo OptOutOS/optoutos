@@ -40,6 +40,14 @@ export const BrokerEmailRequestSchema = z.object({
   brokerTicketId: z.string().max(80).optional(),
   refusalCount: z.number().int().nonnegative().default(0),
   lastUpdatedAt: z.string().datetime(), // ISO 8601
+  /** How the request was dispatched ("manual" via mailto/copy or automated "smtp"). */
+  transport: z.enum(["manual", "smtp"]).optional(),
+  /** RFC 5322 Message-ID of the outbound email for In-Reply-To / References threading. */
+  messageId: z.string().max(256).optional(),
+  /** Per-broker reply alias used when sent (kept strictly inside the encrypted vault). */
+  replyAlias: z.string().email().max(254).optional(),
+  /** Last IMAP Message-ID classified to prevent duplicate refusalCount increments. */
+  lastReplyMessageId: z.string().max(256).optional(),
 });
 
 export type BrokerEmailRequest = z.infer<typeof BrokerEmailRequestSchema>;
@@ -165,12 +173,35 @@ export const RelationshipEdgeSchema = z
 
 export type RelationshipEdge = z.infer<typeof RelationshipEdgeSchema>;
 
+export const EmailTransportSettingsSchema = z.object({
+  providerPreset: z.enum(["purelymail", "migadu", "fastmail", "custom"]).optional(),
+  smtpHost: z.string().trim().max(253).optional(),
+  smtpPort: z.number().int().min(1).max(65535).optional(),
+  smtpSecurity: z.enum(["tls", "starttls"]).optional(),
+  imapHost: z.string().trim().max(253).optional(),
+  imapPort: z.number().int().min(1).max(65535).optional(),
+  username: z.string().trim().max(254).optional(),
+  fromAddress: z.string().trim().email().max(254).optional(),
+  /** Stored only inside the AES-256-GCM / BWS vault; never returned in API responses. */
+  password: z.string().max(512).optional(),
+  imapPassword: z.string().max(512).optional(),
+  aliasStrategy: z
+    .enum(["none", "plus_subaddress", "symbolic_subaddress", "domain_prefix"])
+    .optional(),
+  aliasDomain: z.string().trim().max(253).optional(),
+  aliasPrefix: z.string().trim().max(32).optional(),
+  maxEmailsPerDay: z.number().int().min(1).max(500).optional(),
+});
+
+export type EmailTransportSettings = z.infer<typeof EmailTransportSettingsSchema>;
+
 export const HouseholdSettingsSchema = z.object({
   flaresolverrUrl: z.string().trim().max(256).optional(),
   flaresolverrTimeoutMs: z.number().int().min(10_000).max(300_000).optional(),
   turnstileSolverUrl: z.string().trim().max(256).optional(),
   allowPaywallBypass: z.boolean().optional(),
   sessionIdleMinutes: z.number().int().min(0).max(1440).optional(),
+  emailTransport: EmailTransportSettingsSchema.optional(),
 });
 
 export type HouseholdSettings = z.infer<typeof HouseholdSettingsSchema>;

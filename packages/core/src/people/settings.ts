@@ -1,9 +1,45 @@
 import type { PeopleStore } from "./store.js";
-import { HouseholdSettingsSchema, type HouseholdSettings } from "./types.js";
+import {
+  HouseholdSettingsSchema,
+  type EmailTransportSettings,
+  type HouseholdSettings,
+} from "./types.js";
 import { DEFAULT_FLARESOLVERR_TIMEOUT_MS, getFlareSolverrTimeoutFromEnv } from "../flaresolverr.js";
 import { readAllowPaywallBypassFromEnv } from "../brokers/engine.js";
+import {
+  DEFAULT_MAX_EMAILS_PER_DAY,
+  isValidEmailAddress,
+  validateMailHost,
+  type EmailAliasStrategy,
+  type MailProviderPresetId,
+  type SmtpSecurityMode,
+} from "../email/aliases.js";
+import {
+  normalizeSmtpSecurity,
+  type ResolvedEmailTransportConfig,
+} from "../email/email-service.js";
 
 export type SettingSource = "vault" | "env" | "default";
+
+export interface EffectiveEmailTransportSettings {
+  providerPreset: MailProviderPresetId;
+  smtpHost: string | null;
+  smtpPort: number;
+  smtpSecurity: SmtpSecurityMode;
+  imapHost: string | null;
+  imapPort: number;
+  username: string | null;
+  fromAddress: string | null;
+  hasPassword: boolean;
+  hasImapPassword: boolean;
+  aliasStrategy: EmailAliasStrategy;
+  aliasDomain: string | null;
+  aliasPrefix: string;
+  maxEmailsPerDay: number;
+  smtpConfigured: boolean;
+  imapConfigured: boolean;
+  source: SettingSource;
+}
 
 export interface EffectiveSettings {
   flaresolverrUrl: string | null;
@@ -11,13 +47,33 @@ export interface EffectiveSettings {
   turnstileSolverUrl: string | null;
   allowPaywallBypass: boolean;
   sessionIdleMinutes: number;
+  emailTransport: EffectiveEmailTransportSettings;
   sources: {
     flaresolverrUrl: SettingSource;
     flaresolverrTimeoutMs: SettingSource;
     turnstileSolverUrl: SettingSource;
     allowPaywallBypass: SettingSource;
     sessionIdleMinutes: SettingSource;
+    emailTransport: SettingSource;
   };
+}
+
+export interface EmailTransportSettingsPatch {
+  providerPreset?: MailProviderPresetId | null;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
+  smtpSecurity?: SmtpSecurityMode | null;
+  imapHost?: string | null;
+  imapPort?: number | null;
+  username?: string | null;
+  fromAddress?: string | null;
+  /** Omit or pass undefined to keep existing password; pass null to clear; pass non-empty string to update. */
+  password?: string | null;
+  imapPassword?: string | null;
+  aliasStrategy?: EmailAliasStrategy | null;
+  aliasDomain?: string | null;
+  aliasPrefix?: string | null;
+  maxEmailsPerDay?: number | null;
 }
 
 export interface HouseholdSettingsPatch {
@@ -26,25 +82,36 @@ export interface HouseholdSettingsPatch {
   turnstileSolverUrl?: string | null;
   allowPaywallBypass?: boolean | null;
   sessionIdleMinutes?: number | null;
+  emailTransport?: EmailTransportSettingsPatch | null;
 }
 
+export type SanitizedEmailTransportSettings = Omit<
+  EmailTransportSettings,
+  "password" | "imapPassword"
+> & {
+  hasPassword: boolean;
+  hasImapPassword: boolean;
+};
+
+export type SanitizedHouseholdSettings = Omit<HouseholdSettings, "emailTransport"> & {
+  emailTransport?: SanitizedEmailTransportSettings;
+};
+
 const SINGLE_LABEL_HOST_RE = /^[a-z0-9][a-z0-9-]{0,62}$/i;
+const SAFE_ALIAS_PREFIX_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/i;
 
 function isAllowedLocalOrPrivateHost(rawHost: string): boolean {
   const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
   if (!host) return false;
 
-  // Loopback
   if (host === "localhost" || host === "::1" || host === "127.0.0.1" || host.startsWith("127.")) {
     return true;
   }
 
-  // Explicitly block link-local / cloud metadata addresses (169.254.0.0/16, fe80::/10)
   if (host.startsWith("169.254.") || host.startsWith("fe80:")) {
     return false;
   }
 
-  // RFC 1918 private IPv4 ranges
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4) {
     const a = Number(ipv4[1]);
@@ -58,15 +125,17 @@ function isAllowedLocalOrPrivateHost(rawHost: string): boolean {
     return false;
   }
 
-  // IPv6 unique local (fc00::/7)
   if (host.includes(":")) {
     return host.startsWith("fc") || host.startsWith("fd");
   }
 
-  // Docker Compose internal service names (single label, e.g. flaresolverr, byparr)
-  // or local mDNS / Docker internal names.
   if (SINGLE_LABEL_HOST_RE.test(host)) return true;
-  if (host === "host.docker.internal" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan")) {
+  if (
+    host === "host.docker.internal" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".lan")
+  ) {
     return true;
   }
 
@@ -113,9 +182,157 @@ export function validateLocalSolverUrl(
   return { ok: true, url: normalized };
 }
 
+/**
+ * Strips mail transport passwords before returning settings to any API/UI
+ * caller so secrets stored in the encrypted vault never round-trip back out.
+ */
+export function sanitizeHouseholdSettingsForClient(
+  settings: HouseholdSettings | undefined,
+): SanitizedHouseholdSettings {
+  if (!settings) return {};
+  const { emailTransport, ...rest } = settings;
+  if (!emailTransport) return { ...rest };
+  const { password, imapPassword, ...safeMail } = emailTransport;
+  return {
+    ...rest,
+    emailTransport: {
+      ...safeMail,
+      hasPassword: Boolean(password && password.length > 0),
+      hasImapPassword: Boolean(imapPassword && imapPassword.length > 0),
+    },
+  };
+}
+
 export async function getHouseholdSettings(store: PeopleStore): Promise<HouseholdSettings> {
   const household = await store.load();
   return { ...(household.settings ?? {}) };
+}
+
+function mergeEmailTransportPatch(
+  existing: EmailTransportSettings | undefined,
+  patch: EmailTransportSettingsPatch | null | undefined,
+): EmailTransportSettings | undefined {
+  if (patch === null) return undefined;
+  if (!patch) return existing;
+
+  const next: EmailTransportSettings = { ...(existing ?? {}) };
+
+  if ("providerPreset" in patch) {
+    if (!patch.providerPreset) delete next.providerPreset;
+    else next.providerPreset = patch.providerPreset;
+  }
+
+  if ("smtpHost" in patch) {
+    const val = patch.smtpHost;
+    if (val === null || val === undefined || val.trim() === "") {
+      delete next.smtpHost;
+    } else {
+      const checked = validateMailHost(val);
+      if (!checked.ok) throw new Error(`Invalid SMTP host: ${checked.error}`);
+      next.smtpHost = checked.host;
+    }
+  }
+
+  if ("smtpPort" in patch) {
+    if (patch.smtpPort === null || patch.smtpPort === undefined) delete next.smtpPort;
+    else next.smtpPort = patch.smtpPort;
+  }
+
+  if ("smtpSecurity" in patch) {
+    if (!patch.smtpSecurity) delete next.smtpSecurity;
+    else next.smtpSecurity = patch.smtpSecurity;
+  }
+
+  if ("imapHost" in patch) {
+    const val = patch.imapHost;
+    if (val === null || val === undefined || val.trim() === "") {
+      delete next.imapHost;
+    } else {
+      const checked = validateMailHost(val);
+      if (!checked.ok) throw new Error(`Invalid IMAP host: ${checked.error}`);
+      next.imapHost = checked.host;
+    }
+  }
+
+  if ("imapPort" in patch) {
+    if (patch.imapPort === null || patch.imapPort === undefined) delete next.imapPort;
+    else next.imapPort = patch.imapPort;
+  }
+
+  if ("username" in patch) {
+    const val = patch.username;
+    if (val === null || val === undefined || val.trim() === "") delete next.username;
+    else next.username = val.trim();
+  }
+
+  if ("fromAddress" in patch) {
+    const val = patch.fromAddress;
+    if (val === null || val === undefined || val.trim() === "") {
+      delete next.fromAddress;
+    } else if (!isValidEmailAddress(val)) {
+      throw new Error("Invalid From email address.");
+    } else {
+      next.fromAddress = val.trim();
+    }
+  }
+
+  if ("password" in patch) {
+    if (patch.password === null) {
+      delete next.password;
+    } else if (typeof patch.password === "string" && patch.password.length > 0) {
+      next.password = patch.password;
+    }
+    // Empty string / undefined preserves existing vault password.
+  }
+
+  if ("imapPassword" in patch) {
+    if (patch.imapPassword === null) {
+      delete next.imapPassword;
+    } else if (typeof patch.imapPassword === "string" && patch.imapPassword.length > 0) {
+      next.imapPassword = patch.imapPassword;
+    }
+  }
+
+  if ("aliasStrategy" in patch) {
+    if (!patch.aliasStrategy) delete next.aliasStrategy;
+    else next.aliasStrategy = patch.aliasStrategy;
+  }
+
+  if ("aliasDomain" in patch) {
+    const val = patch.aliasDomain;
+    if (val === null || val === undefined || val.trim() === "") {
+      delete next.aliasDomain;
+    } else {
+      const checked = validateMailHost(val);
+      if (!checked.ok || !checked.host.includes(".")) {
+        throw new Error("Invalid aliasDomain: enter a valid domain name (e.g. privacy.example.com).");
+      }
+      next.aliasDomain = checked.host;
+    }
+  }
+
+  if ("aliasPrefix" in patch) {
+    const val = patch.aliasPrefix;
+    if (val === null || val === undefined || val.trim() === "") {
+      delete next.aliasPrefix;
+    } else {
+      const trimmed = val.trim().toLowerCase();
+      if (!SAFE_ALIAS_PREFIX_RE.test(trimmed)) {
+        throw new Error("aliasPrefix must start with a letter/digit and use only letters, digits, '.', '_', or '-'.");
+      }
+      next.aliasPrefix = trimmed;
+    }
+  }
+
+  if ("maxEmailsPerDay" in patch) {
+    if (patch.maxEmailsPerDay === null || patch.maxEmailsPerDay === undefined) {
+      delete next.maxEmailsPerDay;
+    } else {
+      next.maxEmailsPerDay = patch.maxEmailsPerDay;
+    }
+  }
+
+  return Object.keys(next).length > 0 ? next : undefined;
 }
 
 export async function updateHouseholdSettings(
@@ -149,29 +366,26 @@ export async function updateHouseholdSettings(
 
   if ("flaresolverrTimeoutMs" in patch) {
     const val = patch.flaresolverrTimeoutMs;
-    if (val === null || val === undefined) {
-      delete next.flaresolverrTimeoutMs;
-    } else {
-      next.flaresolverrTimeoutMs = val;
-    }
+    if (val === null || val === undefined) delete next.flaresolverrTimeoutMs;
+    else next.flaresolverrTimeoutMs = val;
   }
 
   if ("allowPaywallBypass" in patch) {
     const val = patch.allowPaywallBypass;
-    if (val === null || val === undefined) {
-      delete next.allowPaywallBypass;
-    } else {
-      next.allowPaywallBypass = val;
-    }
+    if (val === null || val === undefined) delete next.allowPaywallBypass;
+    else next.allowPaywallBypass = val;
   }
 
   if ("sessionIdleMinutes" in patch) {
     const val = patch.sessionIdleMinutes;
-    if (val === null || val === undefined) {
-      delete next.sessionIdleMinutes;
-    } else {
-      next.sessionIdleMinutes = val;
-    }
+    if (val === null || val === undefined) delete next.sessionIdleMinutes;
+    else next.sessionIdleMinutes = val;
+  }
+
+  if ("emailTransport" in patch) {
+    const merged = mergeEmailTransportPatch(next.emailTransport, patch.emailTransport);
+    if (merged) next.emailTransport = merged;
+    else delete next.emailTransport;
   }
 
   const validated = HouseholdSettingsSchema.parse(next);
@@ -180,6 +394,86 @@ export async function updateHouseholdSettings(
     settings: validated,
   });
   return validated;
+}
+
+function parsePositiveInt(raw: string | undefined, min: number, max: number): number | undefined {
+  if (!raw || !/^\d+$/.test(raw.trim())) return undefined;
+  const n = Number(raw.trim());
+  return n >= min && n <= max ? n : undefined;
+}
+
+/**
+ * Resolves the full internal SMTP/IMAP runtime configuration (including
+ * credentials from vault or OPTOUTOS_SMTP_PASSWORD / OPTOUTOS_IMAP_PASSWORD).
+ * Never serialize this return value to HTTP responses or logs.
+ */
+export function resolveEmailTransportRuntimeConfig(
+  saved: HouseholdSettings | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): ResolvedEmailTransportConfig {
+  const s = saved?.emailTransport;
+  const smtpHost = s?.smtpHost?.trim() || env.OPTOUTOS_SMTP_HOST?.trim() || undefined;
+  const smtpPort = s?.smtpPort ?? parsePositiveInt(env.OPTOUTOS_SMTP_PORT, 1, 65535) ?? 465;
+  const smtpSecurity = normalizeSmtpSecurity(
+    s?.smtpSecurity ?? env.OPTOUTOS_SMTP_SECURITY?.trim().toLowerCase(),
+    smtpPort,
+  );
+  const imapHost = s?.imapHost?.trim() || env.OPTOUTOS_IMAP_HOST?.trim() || undefined;
+  const imapPort = s?.imapPort ?? parsePositiveInt(env.OPTOUTOS_IMAP_PORT, 1, 65535) ?? 993;
+  const username = s?.username?.trim() || env.OPTOUTOS_MAIL_USER?.trim() || undefined;
+  const fromAddress =
+    s?.fromAddress?.trim() || env.OPTOUTOS_MAIL_FROM?.trim() || (username && isValidEmailAddress(username) ? username : undefined);
+  const smtpPassword = s?.password || env.OPTOUTOS_SMTP_PASSWORD || undefined;
+  const imapPassword = s?.imapPassword || env.OPTOUTOS_IMAP_PASSWORD || smtpPassword;
+
+  const rawStrategy = s?.aliasStrategy ?? env.OPTOUTOS_MAIL_ALIAS_STRATEGY?.trim();
+  const aliasStrategy: EmailAliasStrategy =
+    rawStrategy === "plus_subaddress" ||
+    rawStrategy === "symbolic_subaddress" ||
+    rawStrategy === "domain_prefix" ||
+    rawStrategy === "none"
+      ? rawStrategy
+      : "none";
+  const aliasDomain = s?.aliasDomain?.trim() || env.OPTOUTOS_MAIL_ALIAS_DOMAIN?.trim() || undefined;
+  const aliasPrefix = s?.aliasPrefix?.trim() || env.OPTOUTOS_MAIL_ALIAS_PREFIX?.trim() || "optout";
+  const maxEmailsPerDay =
+    s?.maxEmailsPerDay ??
+    parsePositiveInt(env.OPTOUTOS_MAIL_MAX_PER_DAY, 1, 500) ??
+    DEFAULT_MAX_EMAILS_PER_DAY;
+
+  const smtpConfigured = Boolean(smtpHost && username && smtpPassword && fromAddress);
+  const imapConfigured = Boolean(imapHost && username && imapPassword);
+
+  return {
+    smtpConfigured,
+    imapConfigured,
+    ...(smtpConfigured && smtpHost && username && smtpPassword
+      ? {
+          smtp: {
+            host: smtpHost,
+            port: smtpPort,
+            security: smtpSecurity,
+            username,
+            password: smtpPassword,
+          },
+        }
+      : {}),
+    ...(imapConfigured && imapHost && username && imapPassword
+      ? {
+          imap: {
+            host: imapHost,
+            port: imapPort,
+            username,
+            password: imapPassword,
+          },
+        }
+      : {}),
+    fromAddress,
+    aliasStrategy,
+    aliasDomain,
+    aliasPrefix,
+    maxEmailsPerDay,
+  };
 }
 
 export function resolveEffectiveSettings(
@@ -215,8 +509,7 @@ export function resolveEffectiveSettings(
       : "default";
 
   const envPaywallRaw = env.OPTOUTOS_ALLOW_PAYWALL_BYPASS?.trim();
-  const allowPaywallBypass =
-    saved?.allowPaywallBypass ?? readAllowPaywallBypassFromEnv(env);
+  const allowPaywallBypass = saved?.allowPaywallBypass ?? readAllowPaywallBypassFromEnv(env);
   const allowPaywallBypassSource: SettingSource =
     saved?.allowPaywallBypass !== undefined
       ? "vault"
@@ -237,18 +530,58 @@ export function resolveEffectiveSettings(
         ? "env"
         : "default";
 
+  const runtimeMail = resolveEmailTransportRuntimeConfig(saved, env);
+  const savedMail = saved?.emailTransport;
+  const hasVaultMail = Boolean(savedMail && Object.keys(savedMail).length > 0);
+  const hasEnvMail = Boolean(
+    env.OPTOUTOS_SMTP_HOST?.trim() ||
+      env.OPTOUTOS_IMAP_HOST?.trim() ||
+      env.OPTOUTOS_MAIL_USER?.trim() ||
+      env.OPTOUTOS_SMTP_PASSWORD,
+  );
+  const emailTransportSource: SettingSource = hasVaultMail
+    ? "vault"
+    : hasEnvMail
+      ? "env"
+      : "default";
+
+  const emailTransport: EffectiveEmailTransportSettings = {
+    providerPreset: savedMail?.providerPreset ?? "custom",
+    smtpHost: savedMail?.smtpHost?.trim() || env.OPTOUTOS_SMTP_HOST?.trim() || null,
+    smtpPort: savedMail?.smtpPort ?? parsePositiveInt(env.OPTOUTOS_SMTP_PORT, 1, 65535) ?? 465,
+    smtpSecurity: normalizeSmtpSecurity(
+      savedMail?.smtpSecurity ?? env.OPTOUTOS_SMTP_SECURITY?.trim().toLowerCase(),
+      savedMail?.smtpPort ?? parsePositiveInt(env.OPTOUTOS_SMTP_PORT, 1, 65535) ?? 465,
+    ),
+    imapHost: savedMail?.imapHost?.trim() || env.OPTOUTOS_IMAP_HOST?.trim() || null,
+    imapPort: savedMail?.imapPort ?? parsePositiveInt(env.OPTOUTOS_IMAP_PORT, 1, 65535) ?? 993,
+    username: savedMail?.username?.trim() || env.OPTOUTOS_MAIL_USER?.trim() || null,
+    fromAddress: runtimeMail.fromAddress ?? null,
+    hasPassword: Boolean(savedMail?.password || env.OPTOUTOS_SMTP_PASSWORD),
+    hasImapPassword: Boolean(savedMail?.imapPassword || env.OPTOUTOS_IMAP_PASSWORD),
+    aliasStrategy: runtimeMail.aliasStrategy,
+    aliasDomain: runtimeMail.aliasDomain ?? null,
+    aliasPrefix: runtimeMail.aliasPrefix ?? "optout",
+    maxEmailsPerDay: runtimeMail.maxEmailsPerDay,
+    smtpConfigured: runtimeMail.smtpConfigured,
+    imapConfigured: runtimeMail.imapConfigured,
+    source: emailTransportSource,
+  };
+
   return {
     flaresolverrUrl,
     flaresolverrTimeoutMs,
     turnstileSolverUrl,
     allowPaywallBypass,
     sessionIdleMinutes,
+    emailTransport,
     sources: {
       flaresolverrUrl: flaresolverrUrlSource,
       flaresolverrTimeoutMs: flaresolverrTimeoutSource,
       turnstileSolverUrl: turnstileSolverSource,
       allowPaywallBypass: allowPaywallBypassSource,
       sessionIdleMinutes: sessionIdleSource,
+      emailTransport: emailTransportSource,
     },
   };
 }
