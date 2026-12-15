@@ -33,6 +33,7 @@ export const DEFAULT_SCRYPT_PARAMS: Readonly<ScryptKdfParams> = {
 const ALGORITHM = "aes-256-gcm";
 const KEY_LENGTH = 32; // AES-256
 const IV_LENGTH = 12; // recommended for GCM
+const AUTH_TAG_LENGTH = 16; // full 128-bit GCM authentication tag (NIST SP 800-38D)
 const SCRYPT_MAXMEM = 128 * 1024 * 1024; // 128 MiB cap (safely above 32 MiB N=32768)
 
 /**
@@ -81,7 +82,7 @@ export function encryptJson(value: unknown, key: Buffer): EncryptedEnvelope {
   }
 
   const iv = randomBytes(IV_LENGTH);
-  const cipher = createCipheriv(ALGORITHM, key, iv);
+  const cipher = createCipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
   const plaintext = Buffer.from(JSON.stringify(value), "utf-8");
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const authTag = cipher.getAuthTag();
@@ -107,8 +108,14 @@ export function decryptJson<T = unknown>(envelope: EncryptedEnvelope, key: Buffe
   const iv = Buffer.from(envelope.iv, "base64");
   const authTag = Buffer.from(envelope.authTag, "base64");
   const ciphertext = Buffer.from(envelope.ciphertext, "base64");
+  if (iv.length !== IV_LENGTH) {
+    throw new Error(`Invalid GCM IV length: expected ${IV_LENGTH} bytes, got ${iv.length}`);
+  }
+  if (authTag.length !== AUTH_TAG_LENGTH) {
+    throw new Error(`Invalid GCM auth tag length: expected ${AUTH_TAG_LENGTH} bytes, got ${authTag.length}`);
+  }
 
-  const decipher = createDecipheriv(ALGORITHM, key, iv);
+  const decipher = createDecipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
   decipher.setAuthTag(authTag);
 
   const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);

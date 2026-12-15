@@ -58,7 +58,10 @@ WORKDIR /app
 
 # Persist local encrypted stores (/data/household.enc.json), persisted TLS cert/key
 # (/data/tls/server.crt + server.key), local run logs, and BWS non-PII run logs inside /data.
-RUN install -d -m 0700 -o pwuser -g pwuser /data /data/.optoutos /data/tls
+# Strip package-manager CLIs (npm/npx/corepack) from the runtime image — the container runs
+# pre-built JS directly via `node`, eliminating unused tooling and bundled npm/tar CVEs.
+RUN install -d -m 0700 -o pwuser -g pwuser /data /data/.optoutos /data/tls \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 COPY --from=builder /usr/local/bin/bws /usr/local/bin/bws
 COPY --from=builder --chown=pwuser:pwuser /app/package.json ./

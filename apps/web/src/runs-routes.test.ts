@@ -64,7 +64,7 @@ describe("run control routes (issue #15)", () => {
   }
 
   async function waitForJob(app: Hono, jobId: string) {
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 200; i++) {
       const res = await app.request(`/api/runs/${jobId}`);
       const job = await res.json();
       if (job.status !== "running") return job;

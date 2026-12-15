@@ -74,4 +74,12 @@ describe("encryptJson / decryptJson", () => {
 
     expect(() => decryptJson(tampered, key)).toThrow();
   });
+
+  it("rejects truncated GCM authentication tags (enforces 16-byte authTagLength)", () => {
+    const original = { firstName: "John", lastName: "Smith" };
+    const envelope = encryptJson(original, key);
+    const truncatedTag = Buffer.from(envelope.authTag, "base64").subarray(0, 12).toString("base64");
+
+    expect(() => decryptJson({ ...envelope, authTag: truncatedTag }, key)).toThrow();
+  });
 });
