@@ -129,10 +129,28 @@ describe("GET /api/people/:id/dashboard", () => {
     expect((byId.get("advancedbackgroundchecks") as { searchCapability: string }).searchCapability).toBe(
       "requires_flaresolverr",
     );
+    expect((byId.get("infotracer") as { searchCapability: string }).searchCapability).toBe(
+      "requires_turnstile_solver",
+    );
     expect((byId.get("whitepages") as { searchCapability: string }).searchCapability).toBe("blocked_manual");
 
+    const solverBacked = rows.filter(
+      (r: { searchCapability: string }) =>
+        r.searchCapability === "requires_flaresolverr" ||
+        r.searchCapability === "requires_turnstile_solver",
+    );
+    expect(solverBacked.map((r: { brokerId: string }) => r.brokerId).sort()).toEqual([
+      "advancedbackgroundchecks",
+      "infotracer",
+    ]);
+
     for (const row of rows) {
-      expect(["working", "requires_flaresolverr", "blocked_manual"]).toContain(row.searchCapability);
+      expect([
+        "working",
+        "requires_flaresolverr",
+        "requires_turnstile_solver",
+        "blocked_manual",
+      ]).toContain(row.searchCapability);
       expect(typeof row.searchCapabilityReason).toBe("string");
       expect(typeof row.optOutCapability).toBe("string");
       expect(typeof row.optOutCapabilityReason).toBe("string");
