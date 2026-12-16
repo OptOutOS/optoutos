@@ -237,5 +237,43 @@ describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-s
     expect(js).toContain("(${nameB} is the child of ${nameA})");
     expect(js).toContain("(${nameB} is the parent of ${nameA})");
     expect(js).not.toContain("${nameA}'s");
+    expect(html).toContain('id="setting-builtin-solver"');
+    expect(js).toContain("hasBuiltinSolverReady");
+  });
+
+  it("defaults builtinSolverEnabled to true in /api/system/status and persists vault toggle via PUT /api/settings (AC-5)", async () => {
+    const app = buildServer();
+
+    const initialStatus = await (await app.request("/api/system/status")).json();
+    expect(initialStatus.builtinSolverEnabled).toBe(true);
+    expect(typeof initialStatus.builtinSolverAvailable).toBe("boolean");
+
+    const unlock = await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        passphrase: "correct-horse-battery-staple",
+        confirmPassphrase: "correct-horse-battery-staple",
+      }),
+    });
+    expect(unlock.status).toBe(200);
+
+    const saveOff = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ builtinSolverEnabled: false }),
+    });
+    expect(saveOff.status).toBe(200);
+    const saveOffJson = await saveOff.json();
+    expect(saveOffJson.effective.builtinSolverEnabled).toBe(false);
+    expect(saveOffJson.effective.sources.builtinSolverEnabled).toBe("vault");
+
+    const statusOff = await (await app.request("/api/system/status")).json();
+    expect(statusOff.builtinSolverEnabled).toBe(false);
+
+    // Lock clears runtime vault override back to default true
+    await app.request("/api/lock", { method: "POST" });
+    const statusLocked = await (await app.request("/api/system/status")).json();
+    expect(statusLocked.builtinSolverEnabled).toBe(true);
   });
 });

@@ -204,6 +204,7 @@ export const BrokerThrottleSettingsSchema = z.object({
 export type BrokerThrottleSettings = z.infer<typeof BrokerThrottleSettingsSchema>;
 
 export const HouseholdSettingsSchema = z.object({
+  builtinSolverEnabled: z.boolean().optional(),
   flaresolverrUrl: z.string().trim().max(256).optional(),
   flaresolverrTimeoutMs: z.number().int().min(10_000).max(300_000).optional(),
   turnstileSolverUrl: z.string().trim().max(256).optional(),

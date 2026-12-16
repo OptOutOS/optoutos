@@ -257,8 +257,8 @@
               <span class="kpi-label">Broker Adapters</span>
               <span class="kpi-icon kpi-icon-sky" data-icon="radar"></span>
             </div>
-            <div id="kpi-adapters" class="kpi-value">11</div>
-            <div id="kpi-adapters-sub" class="kpi-sub">3 live search · 1 FlareSolverr · 7 manual</div>
+            <div id="kpi-adapters" class="kpi-value">16</div>
+            <div id="kpi-adapters-sub" class="kpi-sub">9 live search · 2 built-in solver · 5 manual</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-top">
@@ -683,15 +683,29 @@
 
           <section class="settings-card">
             <div class="settings-card-head">
-              <div class="form-section-title">Self-Hosted Anti-Bot Solvers</div>
-              <p class="field-hint">Only localhost, private LAN IPs (10.x / 172.16–31.x / 192.168.x), and internal Docker Compose hostnames are permitted — external solver APIs are blocked.</p>
+              <div class="form-section-title">Anti-Bot Solvers (Built-In &amp; Optional Self-Hosted)</div>
+              <p class="field-hint">Built-in solver runs locally on demand using patched Chromium with zero extra containers. Optional external URLs below only allow localhost, private LAN IPs, or Docker Compose hostnames — third-party solver APIs are blocked.</p>
+            </div>
+
+            <div class="settings-toggle-row">
+              <div class="toggle-copy">
+                <div class="field-label-row">
+                  <span class="field-label-group">
+                    <label class="toggle-title" for="setting-builtin-solver">Built-In Cloudflare &amp; Turnstile Solver</label>
+                    <button type="button" class="info-tip" aria-label="Built-in solver help" data-tooltip="Enabled out of the box. Spawns an isolated, zero-cookie patched Chromium browser on demand (under Xvfb in Docker) to clear Cloudflare interstitials and Turnstile widgets locally, then closes immediately.">?</button>
+                  </span>
+                  <span id="setting-source-builtin-solver" class="badge badge-xs badge-muted">default</span>
+                </div>
+                <span class="field-hint">Recommended for zero-config operation. Mirrors OPTOUTOS_BUILTIN_SOLVER=1 (default on).</span>
+              </div>
+              <input id="setting-builtin-solver" type="checkbox" role="switch" class="toggle-switch" checked>
             </div>
 
             <div class="field">
               <div class="field-label-row">
                 <span class="field-label-group">
-                  <label for="setting-flaresolverr-url">FlareSolverr / Byparr URL</label>
-                  <button type="button" class="info-tip" aria-label="FlareSolverr / Byparr URL help" data-tooltip="Local HTTP endpoint for FlareSolverr or drop-in Byparr (for example http://flaresolverr:8191 or http://byparr:8191 inside Docker Compose). Leave blank to fall back to FLARESOLVERR_URL.">?</button>
+                  <label for="setting-flaresolverr-url">External FlareSolverr / Byparr URL (Optional Override)</label>
+                  <button type="button" class="info-tip" aria-label="FlareSolverr / Byparr URL help" data-tooltip="Optional local HTTP endpoint for FlareSolverr or drop-in Byparr (for example http://flaresolverr:8191 or http://byparr:8191 inside Docker Compose). Leave blank to use the built-in solver.">?</button>
                 </span>
                 <span id="setting-source-flaresolverr" class="badge badge-xs badge-muted">default</span>
               </div>
