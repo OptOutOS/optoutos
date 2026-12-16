@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report broken behavior, adapter drift, or a security/privacy regression.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy warning:** Never paste real PII, raw broker search responses containing real people, profile URLs, vault passphrases, or API tokens. Redact to synthetic values or counts only. For security vulnerabilities, use a private Security Advisory instead (`SECURITY.md`).
+
+  - type: dropdown
+    id: lane
+    attributes:
+      label: Expected Work Lane
+      description: Most bugs use Lane 1 (TDD-only). Use Lane 2 if the fix crosses workspaces, changes persisted state, or touches a safety/privacy/security boundary.
+      options:
+        - "Lane 1 — Lite TDD-Only (localized fix, failing regression test first)"
+        - "Lane 2 — Full Spec-First SDD (cross-workspace, persisted-state, or safety/privacy/security boundary)"
+        - "Lane 0 — Spike / Discovery (need live repro / anti-bot recon first)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps & Environment
+      description: Exact command, route, or UI flow (OS, Node version, Docker vs. local, VPN/solver setup if relevant).
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: Include redacted error messages or HTTP status codes.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: privacy_confirm
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I confirmed this report contains zero real PII, secrets, local personal paths, or unredacted broker profile records.
+          required: true

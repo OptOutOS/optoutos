@@ -1,0 +1,44 @@
+name: Feature / Change Proposal
+description: Propose a new feature, broker adapter, or architectural change (routed into AI SDLC Lane 0, Lane 1, or Lane 2).
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy warning:** Never paste real PII, household names, addresses, phone numbers, email addresses, vault passphrases, or BWS tokens into GitHub issues. Use clearly synthetic placeholders (`Jane Doe`, `alice@example.com`).
+
+  - type: dropdown
+    id: lane
+    attributes:
+      label: Expected Work Lane
+      description: See `docs/AI_SDLC.md` for lane selection criteria.
+      options:
+        - "Lane 0 — Spike / Discovery (unknown live broker behavior or exploratory UX)"
+        - "Lane 1 — Lite TDD-Only (1-2 files, outside safety/privacy/security boundaries)"
+        - "Lane 2 — Full Spec-First SDD (multi-workspace, 3+ files, safety/privacy/security boundary, new schema field, or new broker/transport)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem & Desired Outcome
+      description: What user or system problem does this solve, and how will we know it succeeded?
+      placeholder: "Describe the concrete gap and measurable outcome."
+    validations:
+      required: true
+
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: Explicit Non-Goals
+      description: What is intentionally out of scope?
+      placeholder: "- No external paid APIs\n- No changes to the runRemoval() match gate"
+
+  - type: textarea
+    id: invariants
+    attributes:
+      label: Affected Invariants & Verification Plan
+      description: Which OptOutOS invariants apply (privacy gate, zero PII, layering, anti-bot policy, TLS/Origin/CSP), and what independent or live oracle will verify it?
+    validations:
+      required: true

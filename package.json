@@ -17,13 +17,12 @@
     "test": "npm run test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "verify": "npm run build && npm run lint && npm run typecheck && npm test && node --check apps/web/public/app.js",
     "web": "npm run start --workspace=@optoutos/web"
   },
   "devDependencies": {
     "@rslint/core": "^0.11.0",
     "@types/node": "^26.6.11",
-    "eslint-config-prettier": "^10.2.0",
-    "prettier": "^3.10.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
