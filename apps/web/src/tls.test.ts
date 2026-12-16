@@ -1,16 +1,24 @@
+import { execFile } from "node:child_process";
 import { X509Certificate, createPrivateKey } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { start } from "./server.js";
 import {
   collectTlsSans,
   generateSelfSignedCertificate,
   resolveTlsMaterial,
+  type TlsMaterial,
 } from "./tls.js";
+
+const execFileAsync = promisify(execFile);
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const COMPILED_HEALTHCHECK = join(__dirname, "..", "dist", "healthcheck.js");
 
 const tempDirs: string[] = [];
 
@@ -157,13 +165,19 @@ describe("resolveTlsMaterial", () => {
 
 describe("HTTPS server round-trip", () => {
   it("serves real TLS 1.2/1.3 HTTPS with verified self-signed cert and omits HSTS on self-signed while sending HSTS on custom certs", async () => {
-    const dir = makeTempDir();
-    const selfSigned = resolveTlsMaterial({
-      tlsMode: "auto",
-      tlsDir: dir,
-      sans: ["localhost", "127.0.0.1"],
-    });
-    if (!selfSigned.enabled) throw new Error("expected TLS enabled");
+    const generated = generateSelfSignedCertificate(["localhost", "127.0.0.1"]);
+    const x509 = new X509Certificate(generated.cert);
+    const selfSigned: Extract<TlsMaterial, { enabled: true }> = {
+      enabled: true,
+      source: "self-signed",
+      generated: true,
+      cert: generated.cert,
+      key: generated.key,
+      certPath: "",
+      keyPath: "",
+      fingerprint256: x509.fingerprint256,
+      validTo: x509.validTo,
+    };
 
     const srv = start(0, undefined, "127.0.0.1", selfSigned);
     try {
@@ -178,7 +192,7 @@ describe("HTTPS server round-trip", () => {
               port,
               path: "/api/unlock/status",
               method: "GET",
-              ca: selfSigned.cert,
+              ca: generated.cert,
               rejectUnauthorized: true,
             },
             (r) => {
@@ -216,7 +230,7 @@ describe("HTTPS server round-trip", () => {
               port,
               path: "/api/unlock/status",
               method: "GET",
-              ca: selfSigned.cert,
+              ca: generated.cert,
               rejectUnauthorized: true,
             },
             (r) => {
@@ -233,6 +247,44 @@ describe("HTTPS server round-trip", () => {
       expect(String(res.headers["strict-transport-security"])).toContain("max-age=");
     } finally {
       await new Promise<void>((resolve) => customSrv.close(() => resolve()));
+    }
+  });
+
+  it("verifies compiled healthcheck.js succeeds with NODE_EXTRA_CA_CERTS and fails closed without it", async () => {
+    const dir = makeTempDir();
+    const persisted = resolveTlsMaterial({
+      tlsMode: "auto",
+      tlsDir: dir,
+      sans: ["localhost", "127.0.0.1"],
+    });
+    if (!persisted.enabled) throw new Error("expected TLS enabled");
+
+    const srv = start(0, undefined, "127.0.0.1", persisted);
+    try {
+      await new Promise<void>((resolve) => srv.once("listening", resolve));
+      const { port } = srv.address() as AddressInfo;
+
+      const baseEnv = {
+        ...process.env,
+        OPTOUTOS_WEB_PORT: String(port),
+        OPTOUTOS_TLS: "auto",
+      };
+      delete baseEnv.OPTOUTOS_TLS_CERT;
+      delete baseEnv.NODE_EXTRA_CA_CERTS;
+
+      // With NODE_EXTRA_CA_CERTS pointing to the persisted cert, verified HTTPS passes.
+      await expect(
+        execFileAsync(process.execPath, [COMPILED_HEALTHCHECK], {
+          env: { ...baseEnv, NODE_EXTRA_CA_CERTS: persisted.certPath },
+        }),
+      ).resolves.toBeDefined();
+
+      // Without NODE_EXTRA_CA_CERTS, untrusted self-signed TLS fails closed (exit != 0).
+      await expect(
+        execFileAsync(process.execPath, [COMPILED_HEALTHCHECK], { env: baseEnv }),
+      ).rejects.toThrow();
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
 });
