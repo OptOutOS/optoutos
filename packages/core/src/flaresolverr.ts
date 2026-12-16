@@ -20,6 +20,8 @@
  * capability (set FLARESOLVERR_URL to enable).
  */
 
+import { validateLocalSolverUrl } from "./people/settings.js";
+
 export interface FlareSolverrCookie {
   name: string;
   value: string;
@@ -113,16 +115,23 @@ export class FlareSolverrClient {
   private readonly baseUrl: string;
 
   constructor(baseUrl: string) {
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    const checked = validateLocalSolverUrl(baseUrl);
+    if (!checked.ok) {
+      throw new FlareSolverrError(checked.error);
+    }
+    this.baseUrl = checked.url.replace(/\/+$/, "");
   }
 
   async solve(
     url: string,
     maxTimeoutMs = getFlareSolverrTimeoutFromEnv(),
   ): Promise<FlareSolverrSolution> {
+    const fetchTimeoutMs = Math.max(15_000, maxTimeoutMs + 15_000);
     const res = await fetch(`${this.baseUrl}/v1`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(fetchTimeoutMs),
       body: JSON.stringify({
         cmd: "request.get",
         url,
@@ -166,6 +175,13 @@ export class FlareSolverrClient {
       cookies: data.solution.cookies,
       userAgent: data.solution.userAgent,
     };
+
+    // Preserve explicit upstream HTTP 429 so adapters can trigger the
+    // rate-limit circuit breaker instead of mistaking a rate-limit page for a
+    // generic interactive challenge.
+    if (solution.status === 429) {
+      return solution;
+    }
 
     if (this.isLikelyStillChallenged(solution.response)) {
       throw new FlareSolverrError(

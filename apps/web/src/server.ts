@@ -1301,13 +1301,19 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
     }
 
-    const allowedProfileHosts: string[] = [];
-    try {
-      const optOutHost = new URL(adapter.optOutUrl).hostname.toLowerCase().replace(/^www\./, "");
-      if (optOutHost) allowedProfileHosts.push(optOutHost);
-    } catch {
-      // Ignore malformed adapter optOutUrl; letter-generator falls back cleanly.
-    }
+    const allowedProfileHosts = Array.from(
+      new Set(
+        [adapter.optOutUrl, adapter.searchUrl].flatMap((raw) => {
+          if (!raw) return [];
+          try {
+            const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
+            return host ? [host] : [];
+          } catch {
+            return [];
+          }
+        }),
+      ),
+    );
 
     const existing = person.brokerRunHistory[brokerId]?.emailRequest;
     const runtimeMail = resolveEmailTransportRuntimeConfig(household.settings, process.env);

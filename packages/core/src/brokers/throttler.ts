@@ -21,6 +21,9 @@ const KNOWN_BROKER_FAMILIES: Record<string, string> = {
   thatsthem: "family:spokeo",
   usphonebook: "family:mtalley",
   advancedbackgroundchecks: "family:mtalley",
+  intelius: "family:peopleconnect",
+  truthfinder: "family:peopleconnect",
+  instantcheckmate: "family:peopleconnect",
 };
 
 function slugifyFamily(name: string): string {
