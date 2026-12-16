@@ -65,12 +65,13 @@ export function toUsStateCode(raw: string | undefined): string | undefined {
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   const upper = trimmed.toUpperCase();
-  if (CODE_TO_NAME[upper]) return upper;
-  return NAME_TO_CODE[trimmed.toLowerCase()];
+  if (Object.hasOwn(CODE_TO_NAME, upper)) return upper;
+  const lower = trimmed.toLowerCase();
+  return Object.hasOwn(NAME_TO_CODE, lower) ? NAME_TO_CODE[lower] : undefined;
 }
 
 /** Convert a 2-letter code or state name to its canonical Title-Case full state name, or undefined. */
 export function toUsStateName(raw: string | undefined): string | undefined {
   const code = toUsStateCode(raw);
-  return code ? CODE_TO_NAME[code] : undefined;
+  return code && Object.hasOwn(CODE_TO_NAME, code) ? CODE_TO_NAME[code] : undefined;
 }

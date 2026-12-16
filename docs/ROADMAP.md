@@ -16,10 +16,13 @@ transport)** is the releasable core loop. Automated web-form opt-out
 submission is a bonus, not a v0.1 release blocker. Concretely:
 
 - [x] Real working `search()` for **at least half** (6+/12) of the original
-      target brokers — ✅ **6/12 reached in Round 18**: **5 direct**
-      (`beenverified` 38-state `/people/` directory, `intelius`, `spokeo`,
-      `thatsthem` with local Turnstile solver fallback, and `usphonebook`)
-      plus `advancedbackgroundchecks` with local FlareSolverr.
+      target brokers — ✅ **10/16 live-searchable** (6/12 from the original
+      shortlist plus 4 new adapters added in Spec `002`: **9 direct** —
+      `beenverified` 38-state `/people/` directory, `instantcheckmate`,
+      `intelius`, `peoplefinders`, `searchpeoplefree` [with FlareSolverr
+      fallback], `spokeo`, `thatsthem` [with local Turnstile solver
+      fallback], `truthfinder`, and `usphonebook` — plus
+      `advancedbackgroundchecks` with local FlareSolverr).
 - [ ] At least one **successful, verified, real removal submission** end to
       end (Issue `#8`; currently **zero** — the email deletion workflow has
       been verified through drafting, SMTP/IMAPS transport, reply triage, and
@@ -27,7 +30,7 @@ submission is a bonus, not a v0.1 release blocker. Concretely:
       holding a real household record to verify end to end).
 - [x] Email-based removal path built — ✅ done (2026-12-14, Round 15 +
       PR `#63` automated SMTP/IMAPS transport; Issue `#9` closed). Verified
-      compliance emails on 9/12 registered adapters, 25 privacy-law
+      compliance emails on **13/16 registered adapters**, 25 privacy-law
       jurisdictions + California DROP, ≥60% match-gated deletion and
       follow-up letter drafting (manual `mailto:` / Copy with zero
       credentials required, plus optional zero-dependency TLS-enforced SMTP
@@ -61,36 +64,43 @@ Transparency, match-gated email deletion letters + reply triage, TDD
 discipline, and CI/security hygiene) is genuinely solid — but real
 end-to-end verified removals on most brokers still remain ahead.
 
-## What's built and verified (as of 2026-12-14, Round 19)
+## What's built and verified (as of 2026-12-15, Round 21)
 
-- `packages/core`: broker registry (**all 12 target brokers registered**,
+- `packages/core`: broker registry (**16 brokers registered** — all 12
+  original shortlist brokers plus `peoplefinders`, `searchpeoplefree`,
+  `truthfinder`, and `instantcheckmate` added in Spec `002`, with
   honestly-reported search/opt-out capabilities, verified `complianceEmail`/
-  `legalEntityName`/`complianceSource`/`sharedPortalFamily` metadata on 9/12
-  adapters including `privacyrequest@whitepages.com`, ClustrMaps offline stub
-  for its DNS `127.0.0.1` sinkhole, and Radaris updated for its 2026-08-27
-  NJ court-ordered transfer), removal engine with the privacy-minimization
-  gate, minimum-evidence denominator (`MIN_EVIDENCE_WEIGHT = 0.85`),
-  fail-closed corroboration guard, ambiguity tie detection, persistent
-  encrypted "Not me" dismissals + cross-broker doppelgänger scoring, and
-  per-record `candidateId` targeting, multi-person encrypted household store
-  (`LocalEncryptedFileStore` with scrypt N=32768 + atomic `0o600` fsync
-  writes, and fail-closed `BitwardenSecretsPeopleStore`) with encrypted
-  `HouseholdSettings`, reload-and-merge save concurrency safety,
-  `authorizationRole` (`self` / `minor_child` / `authorized_adult`),
+  `legalEntityName`/`complianceSource`/`sharedPortalFamily` metadata on
+  **13/16** adapters including `privacyrequest@whitepages.com`, ClustrMaps
+  offline stub for its DNS `127.0.0.1` sinkhole, and Radaris updated for its
+  2026-08-27 NJ court-ordered transfer), removal engine with the
+  privacy-minimization gate, minimum-evidence denominator
+  (`MIN_EVIDENCE_WEIGHT = 0.85`), fail-closed corroboration guard, ambiguity
+  tie detection, persistent encrypted "Not me" dismissals + cross-broker
+  doppelgänger scoring, and per-record `candidateId` targeting, multi-person
+  encrypted household store (`LocalEncryptedFileStore` with scrypt N=32768 +
+  atomic `0o600` fsync writes, and fail-closed `BitwardenSecretsPeopleStore`)
+  with encrypted `HouseholdSettings`, reload-and-merge save concurrency
+  safety, `authorizationRole` (`self` / `minor_child` / `authorized_adult`),
   relationship-aware scoring, and encrypted `BrokerEmailRequestSchema`
   lifecycle persistence, offline USPS Pub 28 address standardization +
   opt-in US Census Geocoder verification (`address/validate.ts`), shared
   stealth Playwright launcher (`browser.ts`), FlareSolverr/Byparr and
   Turnstile solver integrations with hostname-only error redaction, runtime
-  overrides, and SSRF local-only URL validation, **live search for 6/12
-  brokers** (`beenverified` 38-state directory, `intelius`, `spokeo`,
-  `thatsthem`, `usphonebook`, plus `advancedbackgroundchecks` via
-  FlareSolverr), **email deletion & reply-triage engine**
-  (`packages/core/src/email/`: `jurisdictions.ts`, `letter-generator.ts`,
-  `reply-classifier.ts`), recurring-run scheduling + scrubbed non-PII JSONL
-  audit logging (`scheduling/`, `logging/run-logger.ts` with recursive
-  evidence-value scrubbing and torn-line recovery), and **CI repo-hygiene
-  leak-check guardrail** (`repo-hygiene.test.ts`).
+  overrides, and SSRF local-only URL validation, **live search for 10/16
+  brokers** (`beenverified` 38-state directory, `instantcheckmate`,
+  `intelius`, `peoplefinders`, `searchpeoplefree`, `spokeo`, `thatsthem`,
+  `truthfinder`, and `usphonebook` directly via Playwright, plus
+  `advancedbackgroundchecks` via FlareSolverr), **email deletion &
+  reply-triage engine** (`packages/core/src/email/`: `jurisdictions.ts`,
+  `letter-generator.ts`, `reply-classifier.ts`, `smtp-transport.ts`,
+  `imap-transport.ts`, `email-service.ts`), shared-family request throttling
+  and exponential cooldowns (`throttler.ts`, including `family:peopleconnect`
+  across `intelius` + `truthfinder` + `instantcheckmate`), recurring-run
+  scheduling + scrubbed non-PII JSONL audit logging (`scheduling/`,
+  `logging/run-logger.ts` with recursive evidence-value scrubbing and
+  torn-line recovery), and **CI repo-hygiene leak-check guardrail**
+  (`repo-hygiene.test.ts`).
 - `apps/cli`: `list-brokers`, `run` (profile-file or household-backed,
   dry-run by default, PII-redacted stdout by default with `--show-pii`
   opt-in, honoring vault settings, dismissals, and run logging), `person
@@ -115,47 +125,50 @@ end-to-end verified removals on most brokers still remain ahead.
   Playwright, default-HTTPS, and DISA STIG header smoke test), Dependabot
   alerts and version updates, deterministic Vitest hygiene/architecture/spec
   harness sensors (`repo-hygiene.test.ts`, `architecture-harness.test.ts`, and
-  `spec-harness.test.ts`), and **583 tests passing across 64 test files**
-  (454 core + 41 CLI + 88 web). The repository follows GitHub Flow with a
+  `spec-harness.test.ts`), and **637 tests passing across 68 test files**
+  (507 core + 41 CLI + 89 web). The repository follows GitHub Flow with a
   client-side `.githooks/pre-push` guard and is currently private on GitHub
   Free, so CodeQL is gated on `repository.private == false` (advanced setup
   excluding `__fixtures__/**`, ready if made public) and GitHub branch
   protection / secret scanning are inactive while private.
 - Governance docs: README, AGENTS, THREAT_MODEL (incl. ToS risk note and the
   revised anti-bot policy), SECURITY, CONTRIBUTING, REQUIREMENTS, DESIGN,
-  AI_SDLC, `specs/` (templates + archived specs), DOCKER, BROKER_STATUS (18
+  AI_SDLC, `specs/` (templates + archived specs), DOCKER, BROKER_STATUS (21
   verification rounds), FLARESOLVERR, PEOPLE_STORE, SCHEDULING, and
   ADAPTER_GUIDE.
 
 ## Immediate next steps (in priority order, revised 2026-12-15)
 
-1. **Expand live-searchable broker coverage beyond the initial 12** — five of
-   the original 12 shortlist entries are dead, transferred, flat-403, or
-   account-gated, and users who have already opted out of the 6 working
-   search brokers need broader live search coverage to find remaining
-   exposures. Run a read-only Lane 0 probe against high-yield US
-   people-search aggregators (for example, TruePeopleSearch,
-   FastPeopleSearch, CyberBackgroundChecks, FamilyTreeNow, Nuwber,
-   PeopleFinders, VoterRecords, and SearchPeopleFree), then build `search()`
-   and verified compliance-email metadata for the live-searchable winners
-   via Lane 2 Spec-First SDD (`specs/`).
-2. **First real, verified end-to-end removal submission (Issue `#8`)** —
-   once search finds a live listing for a real profile, verify the full
-   search → ≥ 60% match → email deletion draft/SMTP send → IMAPS reply
-   triage loop end to end.
+1. **First real, verified end-to-end removal submission (Issue `#8`)** —
+   redeploy to the NAS with the 4 new live-searchable adapters
+   (`peoplefinders`, `searchpeoplefree`, `truthfinder`, and
+   `instantcheckmate`), search a real household profile to find a live
+   listing, and verify the full search → ≥ 60% match → email deletion
+   draft/SMTP send → IMAPS reply triage loop end to end.
+2. **Next search expansion wave (Turnstile-gated brokers)** — VoterRecords,
+   TruePeopleSearch, FamilyTreeNow, SmartBackgroundChecks, and
+   PeopleSearchNow serve Cloudflare Turnstile challenges; once a local
+   Turnstile solver or FlareSolverr is running on the NAS, probe and add
+   their `search()` adapters via Lane 2 Spec-First SDD.
 3. **Live solver-backed DOM capture for InfoTracer and BeenVerified's
-   13-state portal** — PR `#64` wired the Turnstile solver fallback into both
-   adapters, and both intentionally fail closed (`UNVERIFIED_RESULT_DOM`)
-   until real post-submit search HTML is captured and tested. Verify first
-   whether Mullvad VPN IP blocks or Turnstile widgets are the active gate.
-4. **Spokeo `/optout` live reachability (Issue `#7`)** — `candidateId` /
-   `listingUrl` threading is already shipped across core and Web UI; only
-   live reachability and DOM verification of Spokeo's `/optout` form remain.
+   13-state portal** — confirmed live on 2026-12-15 that InfoTracer's
+   `/optout/` is HTTP 200 and BeenVerified's `/svc/optout` is a Cloudflare
+   Turnstile challenge (not a flat VPN IP block). Capture real post-submit
+   search HTML with a live Turnstile solver to replace
+   `UNVERIFIED_RESULT_DOM`.
+4. **Spokeo `/optout` live DOM verification (Issue `#7`)** — confirmed live
+   on 2026-12-15 that `spokeo.com/optout` is back to HTTP 200 with live
+   `url` and `email` inputs (`candidateId` threading is already shipped).
 5. **Self-hosted reCAPTCHA v2 solver evaluation (Issue `#12`)** — lower
    priority now that verified compliance-email deletion covers Advanced
    Background Checks and US Phone Book without solving reCAPTCHA v2.
 
-## Shipped milestone archive (Rounds 7–20)
+## Shipped milestone archive (Rounds 7–21)
+
+- **Expanded live search coverage (Spec 002)** — ✅ done (2026-12-15);
+  added `peoplefinders`, `searchpeoplefree`, `truthfinder`, and
+  `instantcheckmate` (16 registered, 10 live-searchable, 13 verified
+  compliance emails, shared `family:peopleconnect` throttling).
 
 - **USPhonebook & Spokeo & BeenVerified & That'sThem live search** — ✅ done
   (Rounds 6–18); 6/12 original brokers live-searchable (5 direct +

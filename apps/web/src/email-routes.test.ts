@@ -232,6 +232,26 @@ describe("email draft, status, and jurisdiction routes", () => {
     expect(rawLog).not.toContain("valuesIncluded");
   });
 
+  it("preserves searchUrl-host listing links in manual drafts when optOutUrl uses a shared suppression portal", async () => {
+    adapter = makeAdapter({
+      searchUrl: "https://www.truthfinder.com/people-search/",
+      optOutUrl: "https://suppression.peopleconnect.us/login",
+      search: vi.fn(async () => [{
+        candidateId: "tf-123",
+        profileUrl: "https://www.truthfinder.com/search/?pid=tf-123",
+        observedName: "Alex Example",
+        observedAgeRange: "40",
+        observedCity: "Madison",
+        observedState: "WI",
+      }]),
+    });
+    await runSearch("tf-123");
+    const response = await postJson(draftPath(), { candidateId: "tf-123" });
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.draft.body).toContain("https://www.truthfinder.com/search/?pid=tf-123");
+  });
+
   it("persists only request metadata on mark_sent and exposes it via fresh store load and dashboard", async () => {
     const emailRequest = await markSent();
     expect(emailRequest).toMatchObject({ ref: "req-deadbeef", state: "sent", refusalCount: 0 });

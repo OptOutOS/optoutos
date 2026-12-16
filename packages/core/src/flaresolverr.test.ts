@@ -105,4 +105,34 @@ describe("FlareSolverr / Byparr client resilience", () => {
     expect(caught).not.toContain("Doe");
     expect(caught).not.toContain("90210");
   });
+
+  it("rejects non-local FlareSolverr URLs at point of use (SSRF guard) and preserves upstream HTTP 429", async () => {
+    expect(() => new FlareSolverrClient("https://2captcha.com")).toThrow(FlareSolverrError);
+    expect(() => new FlareSolverrClient("http://8.8.8.8:8191")).toThrow(FlareSolverrError);
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          status: "ok",
+          solution: {
+            url: "https://www.searchpeoplefree.com/find/jane-doe/tx/austin",
+            status: 429,
+            headers: {},
+            response: "<html><title>Just a moment...</title><body>cf-turnstile Too many requests</body></html>",
+            cookies: [],
+            userAgent: "Mozilla/5.0",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const client = new FlareSolverrClient("http://127.0.0.1:8191");
+    const solution = await client.solve("https://www.searchpeoplefree.com/find/jane-doe/tx/austin");
+    expect(solution.status).toBe(429);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "http://127.0.0.1:8191/v1",
+      expect.objectContaining({ redirect: "error" }),
+    );
+  });
 });
