@@ -40,11 +40,27 @@ OptOutOS keeps **all persistent state outside the container image**:
    - Set `OPTOUTOS_DATA_DIR=/path/to/your/data` in `.env` to bind-mount an existing NAS/host directory instead — no forked `compose.nas.yml` required.
    - If you also need extra host-specific Compose keys (such as an external Docker network to reach an already-running FlareSolverr container, or a read-only `/certs` mount), place only those overrides in an untracked `compose.override.yml`, which Docker Compose automatically merges on top of `compose.yml`.
 
-With `.env` (and optional `compose.override.yml`) in place, upgrading OptOutOS is always:
+With `.env` (and optional `compose.override.yml`) in place, upgrading OptOutOS using the prebuilt multi-arch GHCR image (`ghcr.io/optoutos/optoutos:latest`, or a commit-pinned `sha-<7char>` tag) is:
 
 ```bash
-git pull --ff-only
-docker compose up -d --build
+docker compose pull
+docker compose up -d
+```
+
+*(Or build locally from source with `git pull --ff-only && docker compose up -d --build`.)*
+
+### Verifying image provenance & signatures
+
+Every published GHCR multi-arch OCI digest is signed with **keyless Sigstore Cosign** (GitHub Actions OIDC + Rekor transparency log) and carries a **GitHub SLSA build provenance attestation**:
+
+```bash
+# Verify SLSA provenance with GitHub CLI
+gh attestation verify oci://ghcr.io/optoutos/optoutos:latest --owner OptOutOS
+
+# Verify keyless Cosign signature
+cosign verify ghcr.io/optoutos/optoutos:latest \
+  --certificate-identity-regexp='^https://github\.com/OptOutOS/optoutos/\.github/workflows/publish-ghcr\.yml@refs/(heads/main|tags/v.*)$' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
 ```
 
 ## Bitwarden Secrets Manager mode (recommended)
