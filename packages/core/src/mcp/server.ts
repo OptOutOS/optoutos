@@ -1,0 +1,703 @@
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/server";
+import type { Page } from "playwright";
+import { launchStealthBrowserPage } from "../browser.js";
+import {
+  getBrokerAdapter,
+  listBrokerIds,
+} from "../brokers/registry.js";
+import { runRemoval } from "../brokers/engine.js";
+import { BrokerThrottler } from "../brokers/throttler.js";
+import type { BrokerAdapter } from "../brokers/types.js";
+import {
+  getBuiltinSolverUnavailableReason,
+  isBuiltinSolverAvailable,
+  isBuiltinSolverEnabled,
+} from "../builtin-solver.js";
+import {
+  fetchBrokerRepliesViaImap,
+  type FetchedImapReply,
+  type ImapReplyQuery,
+  type ImapTransportConfig,
+} from "../email/imap-transport.js";
+import { syncBrokerRepliesViaImap } from "../email/email-service.js";
+import { JsonlRunLogger, sanitizeErrorText } from "../logging/run-logger.js";
+import {
+  resolveEffectiveSettings,
+  resolveEmailTransportRuntimeConfig,
+} from "../people/settings.js";
+import { saveBrokerEmailRequest } from "../people/person-commands.js";
+import { MATCH_CONFIDENCE_THRESHOLD } from "../brokers/matching.js";
+import type { PeopleStore } from "../people/store.js";
+import type { Household, PersonRecord } from "../people/types.js";
+import { getRecheckIntervalDays, isDue } from "../scheduling/scheduler.js";
+import {
+  McpPiiBoundaryError,
+  assertNoPiiInMcpOutput,
+  buildOpaquePersonMap,
+  sanitizeAuditEvidenceForMcp,
+  sanitizeEmailRequestForMcp,
+  scoreToBand,
+  type MatchScoreBand,
+} from "./pii-boundary.js";
+
+/**
+ * Exhaustive list of Tier 1 PII-free MCP tools exposed by OptOutOS (Spec 004).
+ * Tier 2 (PII-bearing match review, email dispatch, and opt-out submission) is
+ * intentionally excluded so external LLMs cannot exfiltrate household PII or
+ * perform irreversible external broker actions.
+ */
+export const OPTOUTOS_MCP_TIER1_TOOLS = [
+  "optoutos_list_brokers",
+  "optoutos_get_system_status",
+  "optoutos_get_dashboard_summary",
+  "optoutos_get_audit_log",
+  "optoutos_run_due_checks",
+  "optoutos_sync_email_replies",
+] as const;
+
+export const MCP_MAX_TOOL_INPUT_ELEMENTS = 1000;
+
+export interface UnlockedMcpContext {
+  store: PeopleStore;
+  logPath: string;
+}
+
+export interface OptOutOsMcpDeps {
+  /** Returns the unlocked household store + run-log path, or null when locked. */
+  getUnlockedContext: () => UnlockedMcpContext | null;
+  /** Optional fallback run-log path readable even while the vault is locked. */
+  getLockedLogPath?: () => string | null;
+  /** Optional broker adapter override for deterministic tests. */
+  getAdapter?: (brokerId: string) => BrokerAdapter | undefined;
+  /** Optional Playwright page provider override for deterministic tests. */
+  withBrowserPage?: <T>(fn: (page: Page) => Promise<T>) => Promise<T>;
+  /** Optional IMAP fetcher override for deterministic tests. */
+  fetchImapRepliesFn?: (
+    config: ImapTransportConfig,
+    query: ImapReplyQuery,
+  ) => Promise<FetchedImapReply[]>;
+  /** Optional shared broker throttler instance. */
+  throttler?: BrokerThrottler;
+  /** Optional clock override for deterministic tests. */
+  now?: () => Date;
+  /** Optional environment override for status inspection. */
+  env?: NodeJS.ProcessEnv;
+}
+
+function textResult(payload: unknown): {
+  content: Array<{ type: "text"; text: string }>;
+} {
+  return {
+    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+  };
+}
+
+function errorResult(code: string, message: string): {
+  isError: true;
+  content: Array<{ type: "text"; text: string }>;
+} {
+  return {
+    isError: true,
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify({ error: code, message: sanitizeErrorText(message) }),
+      },
+    ],
+  };
+}
+
+function safePayloadResult<T>(payload: T, household: Household | null): {
+  isError?: true;
+  content: Array<{ type: "text"; text: string }>;
+} {
+  try {
+    const checked = assertNoPiiInMcpOutput(payload, household);
+    return textResult(checked);
+  } catch (err) {
+    if (err instanceof McpPiiBoundaryError) {
+      return errorResult(
+        "pii_boundary_blocked",
+        "Response blocked by OptOutOS PII boundary guard.",
+      );
+    }
+    return errorResult("internal_error", "Unexpected error while validating MCP output.");
+  }
+}
+
+async function defaultWithBrowserPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
+  const session = await launchStealthBrowserPage();
+  try {
+    return await fn(session.page);
+  } finally {
+    await session.close();
+  }
+}
+
+async function recordBrokerRunSummary(
+  store: PeopleStore,
+  personId: string,
+  brokerId: string,
+  lastRunAt: string,
+  lastStatus: string,
+): Promise<void> {
+  const household = await store.load();
+  const people: PersonRecord[] = household.people.map((p) => {
+    if (p.id !== personId) return p;
+    const prev = p.brokerRunHistory[brokerId];
+    return {
+      ...p,
+      brokerRunHistory: {
+        ...p.brokerRunHistory,
+        [brokerId]: {
+          ...prev,
+          lastRunAt,
+          lastStatus,
+        },
+      },
+    };
+  });
+  await store.save({ ...household, people });
+}
+
+/**
+ * Constructs a fresh, Tier 1 strictly PII-free OptOutOS `McpServer`.
+ * For HTTP Streamable transports, callers MUST invoke this per request so no
+ * session state is shared across clients (CVE-2026-111767 / CVE-2026-111768).
+ */
+export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
+  const server = new McpServer(
+    {
+      name: "optoutos",
+      version: "0.0.1",
+    },
+    {
+      maxToolInputElements: MCP_MAX_TOOL_INPUT_ELEMENTS,
+    },
+  );
+
+  const resolveAdapter = deps.getAdapter ?? getBrokerAdapter;
+  const withBrowserPage = deps.withBrowserPage ?? defaultWithBrowserPage;
+  const getNow = deps.now ?? (() => new Date());
+  const env = deps.env ?? process.env;
+  const throttler = deps.throttler ?? new BrokerThrottler({ now: () => getNow().getTime() });
+
+  // 1. optoutos_list_brokers (zero PII; works locked or unlocked)
+  server.registerTool(
+    "optoutos_list_brokers",
+    {
+      title: "List Registered Data Brokers",
+      description:
+        "Lists all registered OptOutOS data broker adapters and their search, opt-out, and verified compliance-email capabilities. Contains zero PII and works even when the vault is locked.",
+      inputSchema: z.object({}).strict(),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async () => {
+      const brokers = listBrokerIds().map((brokerId) => {
+        const adapter = resolveAdapter(brokerId);
+        return {
+          brokerId,
+          brokerName: adapter?.brokerName ?? brokerId,
+          method: adapter?.method ?? "form",
+          searchSupported: typeof adapter?.search === "function",
+          searchCapability: adapter?.searchCapability ?? "blocked_manual",
+          optOutCapability: adapter?.optOutCapability ?? "manual_captcha",
+          complianceEmail: adapter?.complianceEmail ?? null,
+          sharedPortalFamily: adapter?.sharedPortalFamily ?? null,
+          recheckIntervalDays: getRecheckIntervalDays(brokerId),
+        };
+      });
+      return safePayloadResult({ count: brokers.length, brokers }, null);
+    },
+  );
+
+  // 2. optoutos_get_system_status (zero PII; works locked or unlocked)
+  server.registerTool(
+    "optoutos_get_system_status",
+    {
+      title: "Get OptOutOS System Status",
+      description:
+        "Reports vault lock state, built-in and external anti-bot solver readiness, and boolean email transport readiness without exposing credentials, URLs, or PII.",
+      inputSchema: z.object({}).strict(),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async () => {
+      const ctx = deps.getUnlockedContext();
+      let household: Household | null = null;
+      if (ctx) {
+        household = await ctx.store.load();
+      }
+      const effective = resolveEffectiveSettings(household?.settings, env);
+      const mailRuntime = resolveEmailTransportRuntimeConfig(household?.settings, env);
+      const builtinEnabled = household?.settings?.builtinSolverEnabled ?? isBuiltinSolverEnabled(env);
+      const payload = {
+        tier: "tier1_pii_free" as const,
+        vaultUnlocked: ctx !== null,
+        brokerCount: listBrokerIds().length,
+        peopleCount: household ? household.people.length : null,
+        solvers: {
+          builtinEnabled,
+          builtinAvailable: isBuiltinSolverAvailable(),
+          builtinUnavailableReason: getBuiltinSolverUnavailableReason() ?? null,
+          externalFlaresolverrConfigured: Boolean(effective.flaresolverrUrl),
+          externalTurnstileConfigured: Boolean(effective.turnstileSolverUrl),
+        },
+        emailTransport: {
+          smtpConfigured: mailRuntime.smtpConfigured,
+          imapConfigured: mailRuntime.imapConfigured,
+        },
+      };
+      return safePayloadResult(payload, household);
+    },
+  );
+
+  // 3. optoutos_get_dashboard_summary (strictly opaque person keys; zero PII)
+  server.registerTool(
+    "optoutos_get_dashboard_summary",
+    {
+      title: "Get PII-Free Household Dashboard Summary",
+      description:
+        "Summarizes per-broker coverage, due re-checks, and statutory email request deadlines across household members identified strictly by opaque keys (person_1, person_2, ...) with zero PII.",
+      inputSchema: z
+        .object({
+          personKey: z
+            .string()
+            .regex(/^person_[1-9]\d{0,3}$/)
+            .optional()
+            .describe("Optional opaque person key such as person_1."),
+        })
+        .strict(),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async ({ personKey }) => {
+      const ctx = deps.getUnlockedContext();
+      if (!ctx) {
+        return errorResult("vault_locked", "Household vault is locked; unlock OptOutOS first.");
+      }
+      const household = await ctx.store.load();
+      const now = getNow();
+      const personMap = buildOpaquePersonMap(household);
+      const brokerIds = listBrokerIds();
+
+      let overdueEmailRequests = 0;
+      let totalDueChecks = 0;
+
+      const peopleSummaries = [];
+      for (const person of household.people) {
+        const opaque = personMap.get(person.id);
+        if (!opaque) continue;
+        if (personKey && opaque.personKey !== personKey) continue;
+
+        const statusCounts: Record<string, number> = {};
+        let dueBrokersCount = 0;
+        const brokers = brokerIds.map((brokerId) => {
+          const history = person.brokerRunHistory[brokerId];
+          const due = isDue(person, brokerId, now);
+          if (due) {
+            dueBrokersCount += 1;
+            totalDueChecks += 1;
+          }
+          const lastStatus = history?.lastStatus ?? "never_run";
+          statusCounts[lastStatus] = (statusCounts[lastStatus] ?? 0) + 1;
+
+          const emailReq = history?.emailRequest
+            ? sanitizeEmailRequestForMcp(history.emailRequest, now)
+            : null;
+          if (emailReq?.isOverdue) {
+            overdueEmailRequests += 1;
+          }
+
+          return {
+            brokerId,
+            lastRunAt: history?.lastRunAt ?? null,
+            lastStatus,
+            isDue: due,
+            recheckIntervalDays: getRecheckIntervalDays(brokerId),
+            emailRequest: emailReq,
+          };
+        });
+
+        peopleSummaries.push({
+          personKey: opaque.personKey,
+          personRef: opaque.personRef,
+          dueBrokersCount,
+          statusCounts,
+          brokers,
+        });
+      }
+
+      if (personKey && peopleSummaries.length === 0) {
+        return errorResult("person_not_found", "Requested opaque personKey was not found.");
+      }
+
+      return safePayloadResult(
+        {
+          generatedAt: now.toISOString(),
+          peopleCount: peopleSummaries.length,
+          brokerCount: brokerIds.length,
+          totalDueChecks,
+          overdueEmailRequests,
+          people: peopleSummaries,
+        },
+        household,
+      );
+    },
+  );
+
+  // 4. optoutos_get_audit_log (non-PII JSONL run history)
+  server.registerTool(
+    "optoutos_get_audit_log",
+    {
+      title: "Read Non-PII Audit Run Log",
+      description:
+        "Reads the most recent non-PII run audit entries from OptOutOS's JSONL log, mapping store person IDs to opaque person keys.",
+      inputSchema: z
+        .object({
+          limit: z.number().int().min(1).max(100).default(25),
+          brokerId: z
+            .string()
+            .regex(/^[a-z0-9_-]{1,64}$/)
+            .optional(),
+        })
+        .strict(),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async ({ limit, brokerId }) => {
+      const ctx = deps.getUnlockedContext();
+      const logPath = ctx?.logPath ?? deps.getLockedLogPath?.() ?? null;
+      if (!logPath) {
+        return errorResult("vault_locked", "Audit log path unavailable while vault is locked.");
+      }
+
+      let household: Household | null = null;
+      let personMap = new Map<string, { personKey: string; personRef: string }>();
+      if (ctx) {
+        household = await ctx.store.load();
+        personMap = buildOpaquePersonMap(household);
+      }
+
+      const logger = new JsonlRunLogger(logPath);
+      const allEntries = await logger.readAll();
+      const filtered = brokerId
+        ? allEntries.filter((e) => e.broker === brokerId)
+        : allEntries;
+      const sliced = filtered.slice(-limit).reverse();
+
+      const entries = sliced.map((entry) => {
+        const mapped = personMap.get(entry.personId);
+        return {
+          personKey: mapped?.personKey ?? `ref_${entry.personId.slice(0, 8)}`,
+          broker: entry.broker,
+          status: entry.status,
+          timestamp: entry.timestamp,
+          evidence: sanitizeAuditEvidenceForMcp(entry.evidence),
+          error: entry.error ? sanitizeErrorText(entry.error) : null,
+        };
+      });
+
+      return safePayloadResult({ count: entries.length, entries }, household);
+    },
+  );
+
+  // 5. optoutos_run_due_checks (HARDCODED dryRun: true; zero PII in results)
+  server.registerTool(
+    "optoutos_run_due_checks",
+    {
+      title: "Run Dry-Run Due Broker Checks",
+      description:
+        "Runs search-only (dryRun: true enforced) due checks for one opaque person key or all household members, returning only aggregate candidate counts and confidence bands with zero PII. Never submits opt-out forms or sends emails.",
+      inputSchema: z
+        .object({
+          personKey: z
+            .string()
+            .regex(/^person_[1-9]\d{0,3}$/)
+            .optional(),
+          brokerIds: z
+            .array(z.string().regex(/^[a-z0-9_-]{1,64}$/))
+            .max(32)
+            .optional(),
+          force: z.boolean().default(false),
+        })
+        .strict(),
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+    },
+    async ({ personKey, brokerIds, force }) => {
+      const ctx = deps.getUnlockedContext();
+      if (!ctx) {
+        return errorResult("vault_locked", "Household vault is locked; unlock OptOutOS first.");
+      }
+
+      const household = await ctx.store.load();
+      const now = getNow();
+      const personMap = buildOpaquePersonMap(household);
+      const registeredSet = new Set(listBrokerIds());
+
+      const targetBrokerIds = brokerIds && brokerIds.length > 0
+        ? brokerIds.filter((id) => registeredSet.has(id))
+        : listBrokerIds();
+
+      if (brokerIds && brokerIds.length > 0 && targetBrokerIds.length !== brokerIds.length) {
+        return errorResult("invalid_broker_id", "One or more requested brokerIds are not registered.");
+      }
+
+      const targetPeople = household.people.filter((p) => {
+        const opaque = personMap.get(p.id);
+        return opaque && (!personKey || opaque.personKey === personKey);
+      });
+
+      if (personKey && targetPeople.length === 0) {
+        return errorResult("person_not_found", "Requested opaque personKey was not found.");
+      }
+
+      const results: Array<{
+        personKey: string;
+        brokerId: string;
+        status: string;
+        candidatesFound: number;
+        eligibleMatchCount: number;
+        bestScoreBand: MatchScoreBand;
+        skippedDueReason?: string;
+        error?: string;
+      }> = [];
+
+      const logger = new JsonlRunLogger(ctx.logPath);
+
+      await withBrowserPage(async (page) => {
+        for (const person of targetPeople) {
+          const opaque = personMap.get(person.id)!;
+
+          for (const brokerId of targetBrokerIds) {
+            const adapter = resolveAdapter(brokerId);
+            if (!adapter) continue;
+
+            if (!force && !isDue(person, brokerId, now)) {
+              results.push({
+                personKey: opaque.personKey,
+                brokerId,
+                status: "skipped_not_due",
+                candidatesFound: 0,
+                eligibleMatchCount: 0,
+                bestScoreBand: "none",
+                skippedDueReason: "not_due",
+              });
+              continue;
+            }
+
+            try {
+              const run = await runRemoval(
+                adapter,
+                page,
+                { ...person, relatives: [] },
+                {
+                  dryRun: true, // HARDCODED: Tier 1 MCP NEVER submits opt-outs.
+                  dismissedCandidates: person.dismissedCandidates,
+                  throttler,
+                },
+              );
+
+              const scored = run.scoredCandidates ?? [];
+              const candidatesFound = scored.length;
+              const eligibleMatchCount = scored.filter(
+                (m) => !m.dismissed && m.score >= MATCH_CONFIDENCE_THRESHOLD,
+              ).length;
+              const topScore = scored.reduce(
+                (max, m) => (m.dismissed ? max : Math.max(max, m.score)),
+                0,
+              );
+
+              await recordBrokerRunSummary(
+                ctx.store,
+                person.id,
+                brokerId,
+                run.timestamp,
+                run.status,
+              );
+              await logger.record({ personId: person.id, result: run }).catch(() => undefined);
+
+              results.push({
+                personKey: opaque.personKey,
+                brokerId,
+                status: run.status,
+                candidatesFound,
+                eligibleMatchCount,
+                bestScoreBand: scoreToBand(topScore),
+              });
+            } catch (err) {
+              results.push({
+                personKey: opaque.personKey,
+                brokerId,
+                status: "error",
+                candidatesFound: 0,
+                eligibleMatchCount: 0,
+                bestScoreBand: "none",
+                error: sanitizeErrorText(err instanceof Error ? err.message : String(err)),
+              });
+            }
+          }
+        }
+      });
+
+      return safePayloadResult(
+        {
+          dryRun: true,
+          checkedAt: now.toISOString(),
+          resultsCount: results.length,
+          results,
+        },
+        household,
+      );
+    },
+  );
+
+  // 6. optoutos_sync_email_replies (read-only IMAPS reply classification; zero PII)
+  server.registerTool(
+    "optoutos_sync_email_replies",
+    {
+      title: "Sync Broker Email Replies via IMAP",
+      description:
+        "Polls configured IMAPS inbox for replies to previously tracked deletion requests, classifies their status, and returns strictly non-PII state transitions keyed by opaque personKey, brokerId, and request ref.",
+      inputSchema: z
+        .object({
+          personKey: z
+            .string()
+            .regex(/^person_[1-9]\d{0,3}$/)
+            .optional(),
+          brokerId: z
+            .string()
+            .regex(/^[a-z0-9_-]{1,64}$/)
+            .optional(),
+        })
+        .strict(),
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    async ({ personKey, brokerId }) => {
+      const ctx = deps.getUnlockedContext();
+      if (!ctx) {
+        return errorResult("vault_locked", "Household vault is locked; unlock OptOutOS first.");
+      }
+
+      const household = await ctx.store.load();
+      const mailRuntime = resolveEmailTransportRuntimeConfig(household.settings, env);
+      if (!mailRuntime.imapConfigured) {
+        return errorResult(
+          "imap_not_configured",
+          "IMAP reply polling is not configured in OptOutOS settings.",
+        );
+      }
+
+      const now = getNow();
+      const personMap = buildOpaquePersonMap(household);
+      const fetchFn = deps.fetchImapRepliesFn ?? fetchBrokerRepliesViaImap;
+      const logger = new JsonlRunLogger(ctx.logPath);
+
+      let checkedRequests = 0;
+      let updatedCount = 0;
+      const updates: Array<{
+        personKey: string;
+        brokerId: string;
+        ref: string;
+        newRepliesCount: number;
+        previousState: string;
+        newState: string;
+        replyCategory: string | null;
+      }> = [];
+
+      for (const person of household.people) {
+        const opaque = personMap.get(person.id);
+        if (!opaque) continue;
+        if (personKey && opaque.personKey !== personKey) continue;
+
+        for (const [entryBrokerId, history] of Object.entries(person.brokerRunHistory)) {
+          if (brokerId && entryBrokerId !== brokerId) continue;
+          const existing = history.emailRequest;
+          if (!existing) continue;
+          const adapter = resolveAdapter(entryBrokerId);
+          if (!adapter?.complianceEmail) continue;
+
+          checkedRequests += 1;
+          const synced = await syncBrokerRepliesViaImap({
+            transport: mailRuntime,
+            brokerComplianceEmail: adapter.complianceEmail,
+            existingRequest: existing,
+            now,
+            fetchFn,
+          });
+
+          if (synced.newRepliesCount > 0 && synced.classification) {
+            updatedCount += 1;
+            await saveBrokerEmailRequest(ctx.store, person.id, entryBrokerId, synced.updatedRequest);
+            await logger
+              .record({
+                personId: person.id,
+                result: {
+                  broker: entryBrokerId,
+                  status: "submitted",
+                  timestamp: synced.updatedRequest.lastUpdatedAt,
+                  evidence: {
+                    method: "email",
+                    transport: "imap",
+                    replyClass: synced.classification.category,
+                    ref: existing.ref,
+                  },
+                },
+              })
+              .catch(() => undefined);
+
+            updates.push({
+              personKey: opaque.personKey,
+              brokerId: entryBrokerId,
+              ref: existing.ref,
+              newRepliesCount: synced.newRepliesCount,
+              previousState: existing.state,
+              newState: synced.updatedRequest.state,
+              replyCategory: synced.classification.category,
+            });
+          }
+        }
+      }
+
+      return safePayloadResult(
+        {
+          syncedAt: now.toISOString(),
+          checkedRequests,
+          updatedCount,
+          updates,
+        },
+        household,
+      );
+    },
+  );
+
+  return server;
+}

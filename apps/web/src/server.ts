@@ -95,6 +95,7 @@ import {
   parseAllowedOrigin,
   parseSessionIdleMinutes,
 } from "./cli-args.js";
+import { registerMcpRoute, type McpHttpConfig } from "./mcp-route.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // dist/server.js -> ../public (public/ sits next to src/ at the package root).
@@ -195,6 +196,8 @@ export interface WebServerOptions {
   fetchImapRepliesFn?: (config: ImapTransportConfig, query: ImapReplyQuery) => Promise<FetchedImapReply[]>;
   /** Optional broker throttler override (defaults to a shared server-wide BrokerThrottler). */
   throttler?: BrokerThrottler;
+  /** Optional MCP Streamable HTTP endpoint configuration override (defaults to env; OFF by default). */
+  mcp?: Partial<McpHttpConfig>;
 }
 
 function isZodError(err: unknown): err is { issues: Array<{ path?: unknown[]; message?: string }> } {
@@ -519,6 +522,31 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       logPath: runLogPathFor({ kind: "local-file", path: storePath }),
     };
   }
+
+  // Opt-in Tier 1 PII-free MCP Streamable HTTP endpoint (Spec 004 AC-5; OFF by default).
+  registerMcpRoute(
+    app,
+    () => {
+      checkIdleTimeout();
+      const source = resolveUnlockSource();
+      const lockedLogPath =
+        source.kind === "bws"
+          ? runLogPathFor({ kind: "bws", secretId: source.secretId })
+          : process.env.OPTOUTOS_WEB_STORE_PATH
+            ? runLogPathFor({ kind: "local-file", path: process.env.OPTOUTOS_WEB_STORE_PATH })
+            : null;
+      return {
+        getUnlockedContext: () => resolveHouseholdContext(),
+        getLockedLogPath: () => lockedLogPath,
+        getAdapter: resolveAdapter,
+        withBrowserPage,
+        fetchImapRepliesFn: options.fetchImapRepliesFn,
+        throttler: brokerThrottler,
+        now: () => new Date(now()),
+      };
+    },
+    options.mcp,
+  );
 
   app.get("/api/system/status", async (c) => {
     const effective = resolveEffectiveSettings(savedSettings, process.env, defaultIdleMinutes);
