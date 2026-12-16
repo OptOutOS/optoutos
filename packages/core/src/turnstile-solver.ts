@@ -77,15 +77,23 @@ export function setRuntimeTurnstileSolverConfig(config: { url?: string } | null)
   runtimeTurnstileSolverConfig = config;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 /** Reads runtime vault override or TURNSTILE_SOLVER_URL from the environment; undefined if not configured. */
 export function getTurnstileSolverClientFromEnv(): TurnstileSolverClient | undefined {
   const url = runtimeTurnstileSolverConfig?.url?.trim() || process.env.TURNSTILE_SOLVER_URL?.trim();
-  return url ? new TurnstileSolverClient(url.replace(/\/+$/, "")) : undefined;
+  return url ? new TurnstileSolverClient(stripTrailingSlashes(url)) : undefined;
 }
 
 /** Lightweight reachability probe for a self-hosted Turnstile solver (EzSolver / Turnstile-Solver). */
 export async function probeTurnstileSolver(baseUrl: string, timeoutMs = 4000): Promise<boolean> {
-  const clean = baseUrl.replace(/\/+$/, "");
+  const clean = stripTrailingSlashes(baseUrl);
   for (const path of ["/health", "/"]) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);

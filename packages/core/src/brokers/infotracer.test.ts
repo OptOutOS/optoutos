@@ -80,7 +80,18 @@ function makeMockPage(pages: Array<{ status?: number; html: string }>) {
 describe("classifyInfoTracerPage & parseInfoTracerResults", () => {
   it("classifies rate-limit, AWS WAF, search form, and explicit zero-results pages", () => {
     expect(classifyInfoTracerPage("Too many requests!!", 403)).toBe("rate_limited");
-    expect(classifyInfoTracerPage("<html><body><!-- awswaf.com/challenge.js --></body></html>", 200)).toBe("aws_waf");
+    expect(
+      classifyInfoTracerPage(
+        '<html><head><script src="https://edge.sdk.awswaf.com/abc/challenge.js"></script></head><body></body></html>',
+        200,
+      ),
+    ).toBe("aws_waf");
+    expect(
+      classifyInfoTracerPage(
+        '<html><head><script src="https://notawswaf.com/challenge.js"></script></head><body></body></html>',
+        200,
+      ),
+    ).toBe("results_or_unknown");
     expect(classifyInfoTracerPage(SAMPLE_FORM_HTML, 200)).toBe("search_form");
     expect(classifyInfoTracerPage("<p>No matching records found for that name.</p>", 200)).toBe("zero_results");
   });

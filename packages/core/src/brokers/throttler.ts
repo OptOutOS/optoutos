@@ -27,10 +27,14 @@ const KNOWN_BROKER_FAMILIES: Record<string, string> = {
 };
 
 function slugifyFamily(name: string): string {
-  return name
+  const replaced = name
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/[^a-z0-9]+/g, "-");
+  let start = 0;
+  let end = replaced.length;
+  while (start < end && replaced.charCodeAt(start) === 45) start += 1;
+  while (end > start && replaced.charCodeAt(end - 1) === 45) end -= 1;
+  return replaced.slice(start, end);
 }
 
 /**

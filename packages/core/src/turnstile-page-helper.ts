@@ -1,3 +1,4 @@
+import * as cheerio from "cheerio";
 import type { Page } from "playwright";
 import { TurnstileSolverClient, TurnstileSolveResult, extractTurnstileSitekey } from "./turnstile-solver.js";
 
@@ -9,12 +10,11 @@ const SAFE_CALLBACK_IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
  * non-identifiers so callers never execute arbitrary code.
  */
 export function extractTurnstileCallback(html: string): string | undefined {
-  const widgetMatch = /<(?:div|span)\b[^>]*\b(?:class\s*=\s*["'][^"']*cf-turnstile[^"']*["']|data-sitekey\s*=\s*["'][^"']+["'])[^>]*>/i.exec(
-    html,
-  );
-  if (!widgetMatch) return undefined;
-  const cbMatch = /\bdata-callback\s*=\s*["']([^"']+)["']/i.exec(widgetMatch[0]);
-  const candidate = cbMatch?.[1]?.trim();
+  const $ = cheerio.load(html);
+  const el = $("div.cf-turnstile, span.cf-turnstile, div[data-sitekey], span[data-sitekey]")
+    .filter((_i, node) => Boolean($(node).attr("data-callback")))
+    .first();
+  const candidate = el.attr("data-callback")?.trim();
   if (!candidate || !SAFE_CALLBACK_IDENT.test(candidate)) return undefined;
   return candidate;
 }

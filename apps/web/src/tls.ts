@@ -4,7 +4,7 @@ import {
   randomBytes,
   sign as cryptoSign,
 } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
 
@@ -334,29 +334,27 @@ export function resolveTlsMaterial(options: ResolveTlsOptions): TlsMaterial {
   const certPath = join(options.tlsDir, "server.crt");
   const keyPath = join(options.tlsDir, "server.key");
 
-  if (existsSync(certPath) && existsSync(keyPath)) {
-    try {
-      const cert = readFileSync(certPath, "utf8");
-      const key = readFileSync(keyPath, "utf8");
-      const x509 = new X509Certificate(cert);
-      const expiresAt = Date.parse(x509.validTo);
-      const stillFresh = Number.isFinite(expiresAt) && expiresAt - Date.now() > RENEW_BEFORE_MS;
-      if (stillFresh && certCoversAllSans(x509, sans)) {
-        return {
-          enabled: true,
-          source: "self-signed",
-          generated: false,
-          cert,
-          key,
-          certPath,
-          keyPath,
-          fingerprint256: x509.fingerprint256,
-          validTo: x509.validTo,
-        };
-      }
-    } catch {
-      // Corrupted/unreadable persisted self-signed cert — regenerate cleanly below.
+  try {
+    const cert = readFileSync(certPath, "utf8");
+    const key = readFileSync(keyPath, "utf8");
+    const x509 = new X509Certificate(cert);
+    const expiresAt = Date.parse(x509.validTo);
+    const stillFresh = Number.isFinite(expiresAt) && expiresAt - Date.now() > RENEW_BEFORE_MS;
+    if (stillFresh && certCoversAllSans(x509, sans)) {
+      return {
+        enabled: true,
+        source: "self-signed",
+        generated: false,
+        cert,
+        key,
+        certPath,
+        keyPath,
+        fingerprint256: x509.fingerprint256,
+        validTo: x509.validTo,
+      };
     }
+  } catch {
+    // Missing, corrupted, or unreadable persisted self-signed cert — regenerate cleanly below.
   }
 
   mkdirSync(options.tlsDir, { recursive: true, mode: 0o700 });

@@ -57,7 +57,7 @@ interface SmtpResponse {
 }
 
 const DEFAULT_SMTP_TIMEOUT_MS = 20_000;
-const SAFE_MESSAGE_ID_RE = /^<[^<>\s\r\n]+@[^<>\s\r\n]+>$/;
+const SAFE_MESSAGE_ID_RE = /^<[^<>@\s\r\n]+@[^<>@\s\r\n]+>$/;
 
 function assertSafeHeaderValue(name: string, value: string): string {
   const trimmed = value.trim();

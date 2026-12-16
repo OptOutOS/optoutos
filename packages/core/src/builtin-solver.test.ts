@@ -7,6 +7,7 @@ import {
   getBuiltinSolverUnavailableReason,
   isBuiltinSolverAvailable,
   isBuiltinSolverEnabled,
+  isCloudflareChallengeFrameUrl,
   parseMajorMinorVersion,
   resolveChallengePageSolver,
   resolveTurnstileSolver,
@@ -541,5 +542,21 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
     expect(envExample).toContain("OPTOUTOS_BUILTIN_SOLVER");
     expect(dockerDoc).toMatch(/3\.17/);
     expect(dockerDoc).toMatch(/getrandom|arc4random/i);
+  });
+
+  it("matches only exact HTTPS challenges.cloudflare.com frame hostnames", () => {
+    expect(
+      isCloudflareChallengeFrameUrl("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g"),
+    ).toBe(true);
+    expect(
+      isCloudflareChallengeFrameUrl("https://evil.example/?next=challenges.cloudflare.com"),
+    ).toBe(false);
+    expect(
+      isCloudflareChallengeFrameUrl("https://challenges.cloudflare.com.evil.example/widget"),
+    ).toBe(false);
+    expect(
+      isCloudflareChallengeFrameUrl("http://challenges.cloudflare.com/widget"),
+    ).toBe(false);
+    expect(isCloudflareChallengeFrameUrl("not-a-url")).toBe(false);
   });
 });
