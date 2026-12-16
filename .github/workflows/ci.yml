@@ -200,14 +200,19 @@ jobs:
           trap 'rm -f "$CERT_FILE"; docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
 
           for _ in $(seq 1 20); do
-            if docker exec "$CID" node apps/web/dist/healthcheck.js >/dev/null 2>&1; then
+            if docker exec -e NODE_EXTRA_CA_CERTS=/data/tls/server.crt "$CID" node apps/web/dist/healthcheck.js >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
 
-          # Prove container healthcheck succeeds over verified HTTPS.
-          docker exec "$CID" node apps/web/dist/healthcheck.js
+          # Prove container healthcheck succeeds over verified HTTPS with NODE_EXTRA_CA_CERTS
+          # and fails closed without trusting the self-signed certificate.
+          docker exec -e NODE_EXTRA_CA_CERTS=/data/tls/server.crt "$CID" node apps/web/dist/healthcheck.js
+          if docker exec "$CID" node apps/web/dist/healthcheck.js >/dev/null 2>&1; then
+            echo "Expected healthcheck without NODE_EXTRA_CA_CERTS to fail TLS verification" >&2
+            exit 1
+          fi
 
           # Verify the auto-generated self-signed cert via curl --cacert (no -k bypass).
           docker cp "$CID:/data/tls/server.crt" "$CERT_FILE"

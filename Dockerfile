@@ -103,6 +103,6 @@ EXPOSE 4173
 USER pwuser
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["node", "apps/web/dist/healthcheck.js"]
+  CMD ["sh", "-c", "CERT_DIR=\"${OPTOUTOS_TLS_DIR:-$(dirname \"${OPTOUTOS_WEB_STORE_PATH:-/data/household.enc.json}\")/tls}\"; CERT=\"${CERT_DIR}/server.crt\"; if [ -z \"${NODE_EXTRA_CA_CERTS:-}\" ] && [ -z \"${OPTOUTOS_TLS_CERT:-}\" ] && [ -f \"$CERT\" ]; then NODE_EXTRA_CA_CERTS=\"$CERT\" exec node apps/web/dist/healthcheck.js; else exec node apps/web/dist/healthcheck.js; fi"]
 
 CMD ["node", "apps/web/dist/cli.js"]
