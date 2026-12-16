@@ -143,12 +143,12 @@ jobs:
           ignore-unfixed: true
           exit-code: "0"
 
-      - name: Verify non-root user, bws CLI, OptOutOS CLI, and Chromium launch
+      - name: Verify non-root user, bws CLI, core broker registry, and Chromium launch
         run: |
           set -euo pipefail
           test "$(docker run --rm --entrypoint id optoutos:ci -un)" = "pwuser"
           docker run --rm --entrypoint bws optoutos:ci --version
-          BROKERS=$(docker run --rm --entrypoint node optoutos:ci apps/cli/dist/cli.js list-brokers)
+          BROKERS=$(docker run --rm --entrypoint node optoutos:ci -e 'import("./packages/core/dist/index.js").then(m => console.log(m.listBrokerIds().join("\n")))')
           grep -q "spokeo" <<< "$BROKERS"
           docker run --rm --init --cap-drop=ALL --read-only \
             --tmpfs /tmp:rw,noexec,nosuid,size=256m --memory=2g --pids-limit=512 \

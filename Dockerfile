@@ -40,7 +40,6 @@ ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
 
 COPY package.json package-lock.json ./
 COPY packages/core/package.json ./packages/core/
-COPY apps/cli/package.json ./apps/cli/
 COPY apps/web/package.json ./apps/web/
 
 RUN npm ci --omit=dev --no-audit --no-fund --maxsockets=4
@@ -51,14 +50,11 @@ RUN npm ci --no-audit --no-fund --maxsockets=4
 
 COPY packages/core/tsconfig.json ./packages/core/
 COPY packages/core/src ./packages/core/src
-COPY apps/cli/tsconfig.json ./apps/cli/
-COPY apps/cli/src ./apps/cli/src
 COPY apps/web/tsconfig.json ./apps/web/
 COPY apps/web/src ./apps/web/src
 COPY apps/web/public ./apps/web/public
 
 RUN npm run build --workspace=@optoutos/core \
- && npm run build --workspace=@optoutos/cli \
  && npm run build --workspace=@optoutos/web
 
 FROM mcr.microsoft.com/playwright:v1.66.0-noble AS runtime
@@ -87,10 +83,8 @@ COPY --from=bws-installer /usr/local/bin/bws /usr/local/bin/bws
 COPY --from=deps-prod --chown=pwuser:pwuser /app/package.json ./
 COPY --from=deps-prod --chown=pwuser:pwuser /app/node_modules ./node_modules
 COPY --from=deps-prod --chown=pwuser:pwuser /app/packages/core/package.json ./packages/core/
-COPY --from=deps-prod --chown=pwuser:pwuser /app/apps/cli/package.json ./apps/cli/
 COPY --from=deps-prod --chown=pwuser:pwuser /app/apps/web/package.json ./apps/web/
 COPY --from=builder --chown=pwuser:pwuser /app/packages/core/dist ./packages/core/dist
-COPY --from=builder --chown=pwuser:pwuser /app/apps/cli/dist ./apps/cli/dist
 COPY --from=builder --chown=pwuser:pwuser /app/apps/web/dist ./apps/web/dist
 COPY --from=builder --chown=pwuser:pwuser /app/apps/web/public ./apps/web/public
 

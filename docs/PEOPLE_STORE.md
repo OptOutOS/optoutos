@@ -77,7 +77,7 @@ Regression test added (`matching.test.ts`).
 
 ## What's NOT built yet
 
-- ~~CLI subcommands~~ **DONE (2026-09-09)**: `person add/edit/list/link` and
-  `run --person <id> --store <path>` are implemented in `apps/cli`. See its
-  README for usage. Verified live end-to-end against a real broker.
+- Household member/relationship management and broker runs are driven through
+  the Web UI (`apps/web`); the legacy `apps/cli` surface was removed so one
+  surface owns the entire workflow.
 - No migration path for `formatVersion` bumps beyond `1`.

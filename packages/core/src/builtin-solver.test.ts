@@ -537,7 +537,7 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
     const dockerDoc = readFileSync(resolve(repoRoot, "docs/DOCKER.md"), "utf8");
 
     const composeMatches = compose.match(/OPTOUTOS_BUILTIN_SOLVER:\s*\$\{OPTOUTOS_BUILTIN_SOLVER:-\}/g) ?? [];
-    expect(composeMatches.length).toBeGreaterThanOrEqual(2);
+    expect(composeMatches.length).toBeGreaterThanOrEqual(1);
     expect(envExample).toContain("OPTOUTOS_BUILTIN_SOLVER");
     expect(dockerDoc).toMatch(/3\.17/);
     expect(dockerDoc).toMatch(/getrandom|arc4random/i);
