@@ -1,54 +1,36 @@
 # Security Policy
 
-## Reporting a vulnerability
+## Reporting a Vulnerability
 
-Please **do not** open a public GitHub issue for security vulnerabilities.
+If you discover a security or privacy vulnerability in OptOutOS — especially anything that could leak personal information (PII), weaken encryption at rest or in transit, bypass the search-first privacy-minimization gate, or expose credentials — **please do not open a public GitHub issue**.
 
-Instead, use GitHub's private vulnerability reporting (Security tab → "Report a
-vulnerability") on this repository, or email the maintainers at the address listed in
-the repository's GitHub profile. We aim to acknowledge reports within 5 business days.
+Instead, report it privately via **GitHub Private Vulnerability Reporting** (under this repository's **Security → Advisories** tab).
+
+Include as much detail as you safely can without attaching real personal data: affected package/file, reproduction steps with synthetic data (`@example.com`, fake names), and potential impact. We aim to acknowledge reports within 72 hours.
 
 ## Scope
 
-In scope:
-- `packages/core` — the removal engine, PII-source abstractions, broker adapters
-- `apps/cli` — the local-first CLI client
-- `apps/cloud/terraform` — the IaC for self-hosted AWS deployments (misconfigurations
-  that would weaken the default security posture)
+The entire OptOutOS codebase is in scope, with highest priority on:
 
-Out of scope:
-- Vulnerabilities in third-party data broker websites themselves
-- Social engineering against project maintainers
+- `packages/core` — household PII store encryption (`AES-256-GCM` + `scrypt`), Bitwarden Secrets Manager (`bws`) integration, search-first privacy-minimization gate (`engine.ts`), candidate matcher, built-in `patchright` solver SSRF & isolation controls, SMTP/IMAPS email deletion engine, and non-PII `.runs.jsonl` log scrubber.
+- `apps/web` — HTTPS/TLS auto-provisioning, session cookie & inactivity auto-lock lifecycle, CSRF/Origin/CSP headers, brute-force unlock throttling, and vault settings masking.
+- Container & CI supply chain — `Dockerfile`, `compose.yml`, and `.github/workflows/`.
 
-## Design commitments relevant to security review
+See [THREAT_MODEL.md](./THREAT_MODEL.md) and [docs/SECURITY_BENCHMARKS.md](./docs/SECURITY_BENCHMARKS.md) for our threat model, anti-bot policy, and CIS Docker / DISA ASD STIG hardening matrix.
 
-See [THREAT_MODEL.md](./THREAT_MODEL.md) for the full threat model and
-[docs/SECURITY_BENCHMARKS.md](./docs/SECURITY_BENCHMARKS.md) for the CIS Docker Benchmark
-and DISA ASD STIG control matrix. Summary commitments:
+## Out of Scope
 
-- No telemetry, analytics, or phone-home in the reference build.
-- Encryption by default: household PII is always encrypted at rest (`AES-256-GCM`
-  with memory-hard `scrypt` `N=32768` key derivation or Bitwarden Secrets Manager), and the
-  local/container Web UI serves HTTPS (`TLSv1.2+`) by default using either bring-your-own
-  PEM certs (e.g., Let's Encrypt DNS-01 or an internal CA) or an auto-generated, persisted
-  ECDSA P-256 self-signed certificate.
-- Authenticated browser sessions and automatic lock: unlocking issues a per-session
-  `HttpOnly; SameSite=Strict` (and `Secure` over HTTPS) cookie with a default 15-minute
-  inactivity auto-lock (`OPTOUTOS_SESSION_IDLE_MINUTES`), strict CSP / clickjacking /
-  Fetch-Metadata headers, and required `Origin` validation on LAN/NAS deployments.
-- Hardened container defaults: non-root `pwuser`, `cap_drop: [ALL]`, `read_only: true`
-  with hardened `/tmp` tmpfs, `pids_limit`, `mem_limit`, and `no-new-privileges:true`.
-- PII is never written to logs (redaction at the logging boundary is a required code
-  review check on any PR touching `packages/core`).
-- PII source is pluggable and defaults to a password-manager integration or local
-  runtime input — never checked into config files or committed to git.
-- Self-hosted cloud Terraform ships with least-privilege IAM, per-deployment KMS
-  encryption, and no shared cross-tenant infrastructure by construction.
-- Dependencies are pinned; supply-chain review is part of the CI pipeline (planned:
-  `npm audit` / OSV-Scanner gate on PRs touching `package-lock.json`).
+- Anti-bot / CAPTCHA defenses operated by third-party data brokers themselves (brokers actively block automation; OptOutOS intentionally fails closed on unresolved challenges and never uses paid third-party CAPTCHA-solving APIs).
+- Denial of service against third-party broker websites (please never test against real broker endpoints in ways that exceed normal single-user traffic).
+- Compromise of the host machine where the user stores their own passphrase, `BWS_ACCESS_TOKEN`, or unlocked browser session.
 
-## Disclosure policy
+## Security Practices & Automated CI Gates
 
-We will credit reporters (unless they prefer anonymity) in release notes once a fix
-ships. We ask for a reasonable disclosure window (90 days is our default ask) before
-any public write-up, given this project's volunteer maintenance model.
+Every pull request and push to `main` is gated by:
+
+- **Strict local + CI verification (`npm run verify`):** TypeScript strict build + typecheck, 69-rule Rslint (`@rslint/core`), Vitest unit/integration suite, and frontend syntax validation.
+- **Deterministic repo-hygiene & architecture tests:** Fails CI if hardcoded secrets, non-synthetic emails, real PII patterns, unpinned GitHub Action references, or banned third-party CAPTCHA dependencies appear anywhere in the repo.
+- **Dependency vulnerability scanning:** `npm audit --omit=dev --audit-level=high` plus automated Dependabot version and security updates.
+- **Secret history scanning:** Pinned Gitleaks (`v8.30.1`, SHA-256 verified) across full git history.
+- **Static analysis (SAST):** Semgrep OSS (`p/typescript`, `p/nodejs`, `p/security-audit`) and GitHub CodeQL (`javascript-typescript` + `actions`, active on public repositories).
+- **Container image security:** Pinned Trivy (`v0.77.0`) library CVE gate before CI pass and before GHCR image publishing, plus CIS-hardened runtime smoke tests (`USER pwuser`, `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges:true`, verified default HTTPS).
