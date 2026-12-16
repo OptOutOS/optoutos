@@ -1,134 +1,95 @@
 # OptOutOS
 
-**A FOSS, local-first engine for removing your personal data from online data brokers.**
+**Free, open-source (AGPL-3.0), local-first personal data broker removal tool.**
 
-Data brokers and "people search" sites republish your name, address, phone number,
-relatives, and more — usually sourced from a small handful of aggregators. OptOutOS
-automates opting you out of those aggregators, prioritizing **privacy, security, and an
-intuitive experience** over convenience shortcuts that require trusting a third party
-with your PII.
+Commercial data-removal services charge recurring subscriptions and require handing your most sensitive personal information to a central cloud server. OptOutOS flips that model: your household's personal data stays encrypted on your own device (or in your own Bitwarden Secrets Manager vault), broker searches send only the minimum fields needed to check whether a listing exists, and **no removal request is ever sent unless an on-device match clears the confidence gate**.
 
-## Why another one of these?
+---
 
-Most existing tools in this space are either:
-- Commercial SaaS (Optery, Incogni, DeleteMe, EasyOptOuts) — closed-source, you must
-  trust their servers with your PII.
-- Abandoned/thin FOSS scripts — broker lists rot fast; no shared core architecture.
+## Key principles
 
-The [Privacy Guides community has explicitly stated](https://discuss.privacyguides.net/t/what-s-the-best-data-removal-service/19652)
-that the correct architecture is **local-first**: an app that runs on your own device
-and programmatically fills opt-out forms, so your PII never leaves your machine unless
-you explicitly choose a self-hosted cloud deployment. OptOutOS is built around that
-principle from day one.
+1. **Zero central PII server.** Your household store is encrypted locally with AES-256-GCM + `scrypt` (`N=32768`, 32 MiB/derivation) or stored in your own Bitwarden Secrets Manager vault.
+2. **Search-first privacy minimization.** OptOutOS never proactively sends your full personal information to a broker that does not list you. Searches use minimal `searchFields` only, score candidates locally against your household profile, and **fail closed** below the 60% confidence threshold (`MIN_EVIDENCE_WEIGHT = 0.85`).
+3. **Built-in out-of-the-box challenge handling — zero paid CAPTCHA APIs.** An on-demand, locally run `patchright` browser solver (headed Chromium under ephemeral `Xvfb` with strict SSRF validation and zero access to household vault data) handles Cloudflare JS and Turnstile challenges out of the box on Linux kernels `>= 3.17`, macOS, and Windows. Older NAS kernels (`< 3.17`, such as Synology DS916+) are auto-detected and can use the optional internal FlareSolverr sidecar. Paid third-party CAPTCHA APIs (2Captcha, CapSolver, etc.) are permanently banned.
+4. **Hardened by default.** The Web UI defaults to HTTPS (`OPTOUTOS_TLS=auto` with persisted ECDSA P-256 self-signed cert), loopback binding (`127.0.0.1:4173`), `HttpOnly; SameSite=Strict; Secure` session cookies, 15-minute sliding inactivity auto-lock, strict CSP/Origin guards, and CIS-hardened Docker containers (`USER pwuser`, `cap_drop: [ALL]`, `read_only: true`, `no-new-privileges:true`).
+5. **PII-free audit logs.** Run logs (`.runs.jsonl`) and one-click **Copy Summary / Export JSON** exports store only UUIDs, broker slugs, statuses, timestamps, candidate counts, and scores — never names, addresses, phones, emails, or profile URLs.
 
-## Architecture
+---
 
-```
-packages/core     — broker registry, removal engine, PII-source abstraction,
-                     Playwright adapters, evidence logging (shared by every surface)
-apps/cli          — local-first CLI client (built, working)
-apps/web          — local-only web GUI (Hono; built, working)
-apps/desktop      — (planned) native wrapper, deferred in favor of the web GUI
-apps/cloud        — (scaffolded, de-scoped) Terraform + Lambda container for
-                     self-hosted scheduled runs — see docs/DESIGN.md "Local-first pivot"
+## Quick start (Docker — recommended)
+
+Pull the prebuilt multi-arch (`linux/amd64` + `linux/arm64`) container image from GitHub Container Registry and start the hardened Web UI on `https://127.0.0.1:4173`:
+
+```bash
+docker compose pull && docker compose up -d
 ```
 
-Two deployment modes, one engine:
-- **Local-first (default):** PII never leaves your machine. You run the CLI (or later,
-  the desktop app) yourself, on your own schedule.
-- **Self-hosted cloud (opt-in):** deploy your own isolated AWS stack via Terraform for
-  unattended scheduled runs. PII is envelope-encrypted per-deployment (your own KMS
-  key); no shared infrastructure between deployments, ever.
-
-## Broker priority list
-
-Starting with the ~12 aggregator-tier brokers identified by Privacy Guides as covering
-most smaller people-search sites by resale:
-
-Advanced Background Checks, BeenVerified, CheckPeople, ClustrMaps, InfoTracer,
-Intelius, PublicDataUSA, Radaris, Spokeo, That's Them, USPhonebook, Whitepages.
-
-See `packages/core/src/brokers/` for the per-broker config/adapter status.
-
-## Design principles (non-negotiable)
-
-1. **No telemetry, no phone-home, no analytics** in the reference build. Any optional
-   network calls (e.g. broker-registry update checks) are opt-in and disclosed.
-2. **PII is never logged.** Loggers redact known PII fields at the boundary.
-3. **PII source is pluggable**, never hardcoded: local file, environment, a password
-   manager (e.g. Bitwarden Secrets Manager), or cloud KMS-encrypted storage.
-4. Designed to meet [Privacy Guides' data-removal-service criteria](https://www.privacyguides.org/en/data-broker-removals/#criteria):
-   not white-labeled, no data-broker industry affiliation, PII used only for opt-out.
-5. **Anti-bot bypass is in scope using real-browser, locally-run solvers only**
-   (revised 2026-09-09 — see THREAT_MODEL.md "Anti-bot / CAPTCHA policy"); no
-   third-party paid CAPTCHA-solving API is ever used. Email is the last-resort
-   removal method, not the primary anti-bot workaround.
-
-## Quick start (Docker / Rancher Desktop — recommended)
+Or build locally from source:
 
 ```bash
 docker compose up -d --build
 ```
 
-Open **https://127.0.0.1:4173** in your browser (or set `OPTOUTOS_PUBLISH_HOST`, `OPTOUTOS_WEB_PORT`, and `OPTOUTOS_ALLOWED_ORIGIN` to serve over HTTPS on a NAS/LAN IP and custom port). Both encryption at rest (`AES-256-GCM` + `scrypt` or Bitwarden Secrets Manager) and encryption in transit (HTTPS with an auto-generated, persisted ECDSA P-256 self-signed cert in `/data/tls`, or bring-your-own Let's Encrypt / CA PEMs) are enabled by default. The container image bundles Node, matching Playwright Chromium, and the SHA-256-verified Bitwarden Secrets Manager CLI (`bws`), and runs strictly as non-root `pwuser`. See [docs/DOCKER.md](docs/DOCKER.md) for NAS/LAN setup, Let's Encrypt DNS-01 options, Bitwarden Secrets Manager mode, the optional internal-only `--profile flaresolverr` sidecar, and one-shot `schedule-run`.
+Open `https://127.0.0.1:4173` in your browser, create or unlock your encrypted household store, add your household members (and link relationships), and run a **Search Only** scan across all live-searchable brokers.
 
-## Quick start (local Node development)
+- **LAN / NAS deployment (Synology, Unraid, TrueNAS, Linux):** See [docs/DOCKER.md](docs/DOCKER.md) for `OPTOUTOS_PUBLISH_HOST`, `OPTOUTOS_ALLOWED_ORIGIN`, persistent `/data` volumes, and Linux kernel `< 3.17` FlareSolverr sidecar fallback.
+- **Bitwarden Secrets Manager (`bws`) backend:** Supported natively alongside local passphrase-encrypted stores (`docs/DOCKER.md`, `docs/PEOPLE_STORE.md`).
+
+### Local Node.js development (Node >= 22.12)
 
 ```bash
-npm install
-npm run build
-npm run web
+npm ci
+npm run verify   # build, 69-rule Rslint, strict TS7 typecheck, Vitest suite, frontend syntax check
+npm run web      # start the Web UI on https://127.0.0.1:4173
 ```
 
-Then open **https://127.0.0.1:4173** in your browser (binds to `127.0.0.1` over HTTPS with an auto-generated, persisted self-signed cert in `~/.optoutos/tls` by default; pass `--tls=off` only behind a local TLS reverse proxy).
-- **Local encrypted file (default):** uses `~/.optoutos/household.enc.json` (override with `--store <path>` or `OPTOUTOS_WEB_STORE_PATH`). First launch prompts to create and confirm a passphrase.
-- **Bitwarden Secrets Manager:** set `BWS_ACCESS_TOKEN` and `OPTOUTOS_BWS_SECRET_ID` before launching, then click **Unlock Vault** (on non-loopback LAN/NAS origins, also set `OPTOUTOS_WEB_UNLOCK_SECRET`, or set `OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN=1` only behind an authenticating reverse proxy).
-- **Optional local solvers:** set `FLARESOLVERR_URL` (e.g., `http://127.0.0.1:8191`) to unlock Cloudflare-challenged search on Advanced Background Checks (BeenVerified 38-state directory, Spokeo, Intelius, That'sThem, and US Phone Book search directly via headless Chromium without FlareSolverr), and `TURNSTILE_SOLVER_URL` for local Turnstile solving.
-- **Run safety:** the Web UI defaults to **Search only (Dry run)** on every screen load and resets after every run; live removal requires switching to Execute (or approving a specific verified record in the Review modal) and checking the explicit confirmation box.
+---
 
-## Status
+## Architecture
 
-🚧 Working spike / pre-alpha with a hardened core — not yet an MVP. **5/12
-registered brokers** support live direct headless-Chromium search
-(BeenVerified 38-state `/people/` directory, Intelius, Spokeo, That'sThem
-with local Turnstile-solver support, and US Phone Book), **1** requires
-local FlareSolverr (Advanced Background Checks), **4** are verified
-manual-only (CheckPeople, InfoTracer, PublicDataUSA, and Whitepages —
-honestly reporting `requires_manual_verification` with 0 PII sent), and
-**2** are offline/transferred (ClustrMaps DNS-sinkholed to `127.0.0.1`;
-Radaris.com transferred under its 2026-08-27 NJ court order). A functional
-local Web UI (BWS and passphrase unlock with exponential brute-force
-backoff and fail-closed LAN BWS unlock guard, encrypted **Settings** modal
-for solvers, paywall bypass, and idle auto-lock, CSP-safe tooltips, full
-household and relationship CRUD with offline USPS Pub 28 address
-standardization + opt-in US Census Geocoder verification, per-person
-authorized-agent capacity roles, per-person broker dashboard, issue #15 run
-control with mandatory search-only default, live progress, lock-triggered
-run cancellation, Review & Request Transparency modal showing
-minimum-evidence-gated match signals, tie warnings, persistent encrypted
-**"Not me"** dismissals + cross-broker doppelgänger scoring, exact
-sent/withheld fields, targeted per-record takedown, **issue #9
-match-gated Email Deletion Letter & Follow-Up workflow** across 9 brokers
-with verified compliance emails, 25 privacy-law jurisdictions + California
-DROP, local Paste Broker Reply triage, and encrypted request lifecycle
-tracking, plus a non-PII audit log viewer) is built and packaged as a
-CIS-hardened multi-stage Docker / Rancher Desktop container (`Dockerfile`,
-`compose.yml`, `docs/DOCKER.md`, `docs/SECURITY_BENCHMARKS.md`), backed by
-**516 passing tests** (including a CI repo-hygiene PII/secret leak-check
-guardrail and a live CI CIS-hardened container build, default-HTTPS, and
-DISA STIG header smoke test). Zero real removal submissions have completed
-end to end yet. See [docs/ROADMAP.md](docs/ROADMAP.md) for the honest
-current state and priorities, and the [wiki's Project Status & MVP
-page](https://github.com/OptOutOS/optoutos/wiki/Project-Status-and-MVP) for
-a human-readable summary.
+```text
+packages/core   — broker registry (16 US brokers), privacy-minimization removal engine,
+                  confidence matcher, built-in patchright + external solver abstractions,
+                  encrypted multi-person household store (AES-256-GCM / BWS),
+                  automated TLS SMTP / IMAPS legal-deletion email engine,
+                  scheduling engine, and PII-free JSONL audit logger
+apps/web        — Hono 5 local/LAN HTTPS Web UI (vault unlock, household & relationship CRUD,
+                  per-person broker dashboard, search-only-by-default run control,
+                  Review & Request Transparency modal, "Not me" cross-broker doppelgänger
+                  suppression, automated SMTP/IMAPS email deletion, and audit log export)
+```
+
+---
+
+## Current status (honest)
+
+- **16 US data brokers registered**, **10 live-searchable out of the box** (`advancedbackgroundchecks`, `beenverified`, `instantcheckmate`, `intelius`, `peoplefinders`, `searchpeoplefree`, `spokeo`, `thatsthem`, `truthfinder`, `usphonebook`), and **13 brokers with verified compliance email addresses** for CCPA/CPRA, VCDPA, CPA, CTDPA, TDPSA, and GDPR/UK-GDPR deletion letters.
+- **Automated SMTP + IMAPS email deletion** is implemented with per-broker alias generation, daily send caps, reply classification, follow-up/final-notice state machine, and vault-only masked credentials.
+- **Search-only dry run is the default.** Interactive web-form opt-out automation and first real end-to-end removal verification remain tracked in [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/BROKER_STATUS.md](docs/BROKER_STATUS.md).
+
+---
+
+## Documentation
+
+| Topic | Document |
+|---|---|
+| Docker, NAS/LAN HTTPS, & kernel requirements | [docs/DOCKER.md](docs/DOCKER.md) |
+| Built-in solver & optional FlareSolverr sidecar | [docs/FLARESOLVERR.md](docs/FLARESOLVERR.md) |
+| Broker coverage & live verification evidence | [docs/BROKER_STATUS.md](docs/BROKER_STATUS.md) |
+| Architecture & design decisions | [docs/DESIGN.md](docs/DESIGN.md) |
+| Threat model & anti-bot policy | [THREAT_MODEL.md](THREAT_MODEL.md) |
+| Security policy & vulnerability reporting | [SECURITY.md](SECURITY.md) |
+| CIS Docker & DISA STIG hardening matrix | [docs/SECURITY_BENCHMARKS.md](docs/SECURITY_BENCHMARKS.md) |
+| Encrypted household store & matching | [docs/PEOPLE_STORE.md](docs/PEOPLE_STORE.md) |
+| Writing a new broker adapter | [docs/ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md) |
+| Roadmap & priorities | [docs/ROADMAP.md](docs/ROADMAP.md) |
+
+---
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for the development guide (architecture,
-layering rules, verification discipline, what's in/out of scope) —
-written for AI coding assistants and human contributors alike.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for the GitHub Flow workflow, strict TDD requirements, risk-tiered Spec-Driven Development (`docs/AI_SDLC.md`), and verification gates.
 
 ## License
 
-AGPL-3.0 — see [LICENSE](./LICENSE). Chosen specifically to prevent closed-source SaaS
-resale of this project without contributing improvements back.
+AGPL-3.0 — see [LICENSE](./LICENSE). Chosen specifically so improvements to privacy and removal tooling remain free and open-source rather than wrapped into closed-source SaaS products.

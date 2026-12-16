@@ -1,25 +1,24 @@
-# OptOutOS container stack for Rancher Desktop, Docker Desktop, and Synology Container Manager.
+# OptOutOS container stack for Docker Desktop, Rancher Desktop, Linux servers, and Synology NAS.
 #
-# Quick start (HTTPS by default with persisted self-signed cert on https://127.0.0.1:4173):
+# Quick start using the prebuilt GHCR image (HTTPS on https://127.0.0.1:4173):
+#   docker compose pull && docker compose up -d
+#
+# Or build locally from source:
 #   docker compose up -d --build
 #
 # NAS / LAN deployment (HTTPS on https://<nas-ip>:<port> or any custom port; SAN auto-added):
 #   OPTOUTOS_PUBLISH_HOST=0.0.0.0 OPTOUTOS_WEB_PORT=4173 \
-#     OPTOUTOS_ALLOWED_ORIGIN=https://<nas-ip>:4173 docker compose up -d --build
+#     OPTOUTOS_ALLOWED_ORIGIN=https://<nas-ip>:4173 docker compose up -d
 #
-# Optional FlareSolverr sidecar (enables live search for Advanced Background Checks):
-#   FLARESOLVERR_URL=http://flaresolverr:8191 docker compose --profile flaresolverr up -d --build
-#
-# One-shot CLI / recurring schedule-run (never runs a daemon in the background):
-#   docker compose --profile cli run --rm optoutos-cli list-brokers
-#   docker compose --profile cli run --rm optoutos-cli schedule-run --store /data/household.enc.json
+# Optional internal-only FlareSolverr sidecar override (older NAS kernels < 3.17):
+#   FLARESOLVERR_URL=http://flaresolverr:8191 docker compose --profile flaresolverr up -d
 
 services:
   optoutos:
+    image: ${OPTOUTOS_IMAGE:-ghcr.io/optoutos/optoutos:latest}
     build:
       context: .
       dockerfile: Dockerfile
-    image: optoutos:local
     restart: unless-stopped
     init: true
     # CIS Docker Benchmark v1.6/v1.7 container hardening:
