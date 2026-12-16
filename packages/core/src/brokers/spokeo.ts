@@ -7,7 +7,7 @@ import {
   type SearchRequestDescription,
 } from "./types.js";
 import type { SearchCandidate } from "./matching.js";
-import { getFlareSolverrClientFromEnv } from "../flaresolverr.js";
+import { resolveChallengePageSolver } from "../builtin-solver.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
 import { toUsStateName } from "./us-states.js";
 import * as cheerio from "cheerio";
@@ -263,26 +263,41 @@ export class SpokeoAdapter implements BrokerAdapter {
       );
     }
 
-    const flareSolverr = getFlareSolverrClientFromEnv();
-    if (!flareSolverr) {
+    const challengeSolver = resolveChallengePageSolver();
+    if (!challengeSolver) {
       throw new SearchBlockedError(
         "ANTIBOT_BLOCKED",
-        "Spokeo blocked direct browser search (HTTP 403 / anti-bot challenge). Configure FLARESOLVERR_URL or verify manually.",
+        "Spokeo blocked direct browser search (HTTP 403 / anti-bot challenge). Enable the built-in solver, configure FLARESOLVERR_URL, or verify manually.",
         { transport: "playwright", targetUrl: primaryUrl },
       );
     }
 
     try {
-      const solution = await flareSolverr.solve(primaryUrl);
+      const solution = await challengeSolver.solve(primaryUrl);
+      if (solution.status === 429) {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          "Spokeo returned HTTP 429 / Too many requests via challenge solver.",
+          { transport: challengeSolver.transport, targetUrl: primaryUrl },
+        );
+      }
       const parsed = parseSpokeoResults(solution.response);
       if (parsed.length > 0 || !fallbackUrl) return parsed;
-      const stateSol = await flareSolverr.solve(fallbackUrl);
+      const stateSol = await challengeSolver.solve(fallbackUrl);
+      if (stateSol.status === 429) {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          "Spokeo returned HTTP 429 / Too many requests via challenge solver.",
+          { transport: challengeSolver.transport, targetUrl: fallbackUrl },
+        );
+      }
       return parseSpokeoResults(stateSol.response);
     } catch (err) {
+      if (err instanceof SearchBlockedError) throw err;
       throw new SearchBlockedError(
         "FLARESOLVERR_FAILED",
-        `Spokeo search via FlareSolverr failed: ${err instanceof Error ? err.message : String(err)}`,
-        { transport: "flaresolverr", targetUrl: primaryUrl },
+        `Spokeo search via Cloudflare solver failed: ${err instanceof Error ? err.message : String(err)}`,
+        { transport: challengeSolver.transport, targetUrl: primaryUrl, cause: err },
       );
     }
   }

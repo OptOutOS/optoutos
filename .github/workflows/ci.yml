@@ -154,14 +154,38 @@ jobs:
             --tmpfs /tmp:rw,noexec,nosuid,size=256m --memory=2g --pids-limit=512 \
             --shm-size=1g --security-opt=no-new-privileges:true \
             --entrypoint node optoutos:ci -e '
-            import("playwright").then(async ({ chromium }) => {
+            (async () => {
+              const { chromium } = await import("playwright");
               const browser = await chromium.launch({ headless: true });
               const page = await browser.newPage();
               await page.setContent("<h1>ok</h1>");
               const text = await page.textContent("h1");
               await browser.close();
               if (text !== "ok") process.exit(1);
-            });
+
+              const { withVirtualDisplay, findPlaywrightChromiumExecutable, isBuiltinSolverAvailable } =
+                await import("./packages/core/dist/index.js");
+              if (!isBuiltinSolverAvailable()) {
+                throw new Error("Built-in solver reported unavailable inside container image.");
+              }
+              const pr = await import("patchright");
+              const title = await withVirtualDisplay(async (displayEnv) => {
+                const pb = await pr.chromium.launch({
+                  headless: false,
+                  executablePath: findPlaywrightChromiumExecutable(),
+                  env: displayEnv,
+                });
+                try {
+                  const p = await pb.newPage();
+                  await p.goto("data:text/html,<title>patchright-xvfb-ok</title><h1>OK</h1>");
+                  return await p.title();
+                } finally {
+                  await pb.close();
+                }
+              });
+              console.log("Built-in patchright + Xvfb smoke title:", title);
+              if (title !== "patchright-xvfb-ok") process.exit(1);
+            })().catch((e) => { console.error(e); process.exit(1); });
           '
 
       - name: Smoke-test hardened Web UI container (CIS Docker + DISA STIG + default HTTPS)

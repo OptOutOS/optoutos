@@ -1,7 +1,7 @@
 import type { Page } from "playwright";
 import * as cheerio from "cheerio";
 import type { PiiProfile } from "../pii.js";
-import { getFlareSolverrClientFromEnv } from "../flaresolverr.js";
+import { resolveChallengePageSolver } from "../builtin-solver.js";
 import {
   detectAntiBotInHtml,
   hasAntiBotMarkerOnPage,
@@ -275,17 +275,17 @@ export class SearchPeopleFreeAdapter implements BrokerAdapter {
     const useFlareSolverr = async (
       targetUrl: string,
     ): Promise<{ candidates: SearchCandidate[]; verifiedEmpty: boolean }> => {
-      const client = getFlareSolverrClientFromEnv();
+      const client = resolveChallengePageSolver();
       if (!client) {
         throw new SearchBlockedError(
           "ANTIBOT_BLOCKED",
-          "SearchPeopleFREE anti-bot challenge blocked search; FlareSolverr is not configured.",
+          "SearchPeopleFREE anti-bot challenge blocked search; neither built-in solver nor FlareSolverr is enabled.",
           { transport: "playwright", targetUrl },
         );
       }
       try {
         const solution = await client.solve(targetUrl);
-        return evaluateResponse(solution.status ?? 0, solution.response ?? "", "flaresolverr", targetUrl);
+        return evaluateResponse(solution.status ?? 0, solution.response ?? "", client.transport, targetUrl);
       } catch (err) {
         if (err instanceof SearchBlockedError) throw err;
         const rateLimited = /429|too many requests|rate[- ]?limit/i.test(
@@ -294,9 +294,9 @@ export class SearchPeopleFreeAdapter implements BrokerAdapter {
         throw new SearchBlockedError(
           rateLimited ? "WAF_RATE_LIMITED" : "ANTIBOT_BLOCKED",
           rateLimited
-            ? "SearchPeopleFREE FlareSolverr request was rate-limited."
-            : "SearchPeopleFREE FlareSolverr could not clear the anti-bot challenge.",
-          { transport: "flaresolverr", targetUrl, cause: err },
+            ? "SearchPeopleFREE challenge solver request was rate-limited."
+            : "SearchPeopleFREE challenge solver could not clear the anti-bot challenge.",
+          { transport: client.transport, targetUrl, cause: err },
         );
       }
     };

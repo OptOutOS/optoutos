@@ -111,14 +111,27 @@ describe("classifyInfoTracerPage & parseInfoTracerResults", () => {
 
 describe("InfoTracerAdapter.search", () => {
   const prevUrl = process.env.TURNSTILE_SOLVER_URL;
+  const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
 
   beforeEach(() => {
     solveTurnstileOnPageMock.mockReset();
+    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
   });
 
   afterEach(() => {
     if (prevUrl === undefined) delete process.env.TURNSTILE_SOLVER_URL;
     else process.env.TURNSTILE_SOLVER_URL = prevUrl;
+    if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+  });
+
+  it("enables playwright transport out of the box when built-in solver is on", () => {
+    delete process.env.TURNSTILE_SOLVER_URL;
+    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    const adapter = new InfoTracerAdapter();
+    expect(adapter.describeSearchRequest({ firstName: "John", lastName: "Smith" }).transport).toBe(
+      "playwright",
+    );
   });
 
   it("fails closed with transport=none and zero PII sent when TURNSTILE_SOLVER_URL is unset", async () => {

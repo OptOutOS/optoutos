@@ -33,7 +33,7 @@ export function extractTurnstileCallback(html: string): string | undefined {
  */
 export async function solveTurnstileOnPage(
   page: Page,
-  client: TurnstileSolverClient,
+  client: Pick<TurnstileSolverClient, "solve">,
   timeoutSeconds = 45,
 ): Promise<TurnstileSolveResult | undefined> {
   const html = await page.content();

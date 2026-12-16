@@ -6,6 +6,7 @@ import {
   type HouseholdSettings,
 } from "./types.js";
 import { DEFAULT_FLARESOLVERR_TIMEOUT_MS, getFlareSolverrTimeoutFromEnv } from "../flaresolverr.js";
+import { isBuiltinSolverEnabled } from "../builtin-solver.js";
 import { readAllowPaywallBypassFromEnv } from "../brokers/engine.js";
 import {
   DEFAULT_BROKER_JITTER_MS,
@@ -55,6 +56,7 @@ export interface EffectiveBrokerThrottleSettings {
 }
 
 export interface EffectiveSettings {
+  builtinSolverEnabled: boolean;
   flaresolverrUrl: string | null;
   flaresolverrTimeoutMs: number;
   turnstileSolverUrl: string | null;
@@ -63,6 +65,7 @@ export interface EffectiveSettings {
   emailTransport: EffectiveEmailTransportSettings;
   brokerThrottle: EffectiveBrokerThrottleSettings;
   sources: {
+    builtinSolverEnabled: SettingSource;
     flaresolverrUrl: SettingSource;
     flaresolverrTimeoutMs: SettingSource;
     turnstileSolverUrl: SettingSource;
@@ -98,6 +101,7 @@ export interface EmailTransportSettingsPatch {
 }
 
 export interface HouseholdSettingsPatch {
+  builtinSolverEnabled?: boolean | null;
   flaresolverrUrl?: string | null;
   flaresolverrTimeoutMs?: number | null;
   turnstileSolverUrl?: string | null;
@@ -363,6 +367,12 @@ export async function updateHouseholdSettings(
 ): Promise<HouseholdSettings> {
   const household = await store.load();
   const next: HouseholdSettings = { ...(household.settings ?? {}) };
+
+  if ("builtinSolverEnabled" in patch) {
+    const val = patch.builtinSolverEnabled;
+    if (val === null || val === undefined) delete next.builtinSolverEnabled;
+    else next.builtinSolverEnabled = val;
+  }
 
   if ("flaresolverrUrl" in patch) {
     const val = patch.flaresolverrUrl;
@@ -637,7 +647,18 @@ export function resolveEffectiveSettings(
     source: brokerThrottleSource,
   };
 
+  const envBuiltinRaw = env.OPTOUTOS_BUILTIN_SOLVER?.trim();
+  const builtinSolverEnabled =
+    saved?.builtinSolverEnabled ?? isBuiltinSolverEnabled(env);
+  const builtinSolverEnabledSource: SettingSource =
+    saved?.builtinSolverEnabled !== undefined
+      ? "vault"
+      : envBuiltinRaw
+        ? "env"
+        : "default";
+
   return {
+    builtinSolverEnabled,
     flaresolverrUrl,
     flaresolverrTimeoutMs,
     turnstileSolverUrl,
@@ -646,6 +667,7 @@ export function resolveEffectiveSettings(
     emailTransport,
     brokerThrottle,
     sources: {
+      builtinSolverEnabled: builtinSolverEnabledSource,
       flaresolverrUrl: flaresolverrUrlSource,
       flaresolverrTimeoutMs: flaresolverrTimeoutSource,
       turnstileSolverUrl: turnstileSolverSource,

@@ -16,13 +16,14 @@ transport)** is the releasable core loop. Automated web-form opt-out
 submission is a bonus, not a v0.1 release blocker. Concretely:
 
 - [x] Real working `search()` for **at least half** (6+/12) of the original
-      target brokers — ✅ **10/16 live-searchable** (6/12 from the original
-      shortlist plus 4 new adapters added in Spec `002`: **9 direct** —
-      `beenverified` 38-state `/people/` directory, `instantcheckmate`,
-      `intelius`, `peoplefinders`, `searchpeoplefree` [with FlareSolverr
-      fallback], `spokeo`, `thatsthem` [with local Turnstile solver
-      fallback], `truthfinder`, and `usphonebook` — plus
-      `advancedbackgroundchecks` with local FlareSolverr).
+      target brokers — ✅ **10/16 live-searchable out of the box** (6/12 from
+      the original shortlist plus 4 new adapters added in Spec `002`), now
+      backed by the **built-in on-demand `patchright` Cloudflare & Turnstile
+      solver** (Spec `003`, default ON with zero external sidecar containers;
+      external `FLARESOLVERR_URL` / `TURNSTILE_SOLVER_URL` remain optional
+      overrides): `advancedbackgroundchecks`, `beenverified`, `instantcheckmate`,
+      `intelius`, `peoplefinders`, `searchpeoplefree`, `spokeo`, `thatsthem`,
+      `truthfinder`, and `usphonebook` (plus `infotracer` Turnstile-backed path).
 - [ ] At least one **successful, verified, real removal submission** end to
       end (Issue `#8`; currently **zero** — the email deletion workflow has
       been verified through drafting, SMTP/IMAPS transport, reply triage, and
