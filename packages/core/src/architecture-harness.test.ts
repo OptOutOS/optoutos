@@ -470,10 +470,33 @@ function stripYamlComment(line: string): string {
   return line;
 }
 
+export function hasRootVerifyCiStep(ciYamlContent: string): boolean {
+  const lines = ciYamlContent.split(/\r?\n/);
+  let inJobs = false;
+  for (const rawLine of lines) {
+    const stripped = stripYamlComment(rawLine);
+    if (!stripped.trim()) continue;
+    const indent = stripped.length - stripped.trimStart().length;
+    const trimmed = stripped.trim();
+    if (indent === 0) {
+      inJobs = trimmed === "jobs:";
+      continue;
+    }
+    if (!inJobs) continue;
+    if (/^(?:-\s+)?run:\s*["']?npm run verify["']?$/.test(trimmed)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function findCiParityViolations(
   ciYamlContent: string,
   workspaces: Array<{ dir: string }>,
 ): string[] {
+  if (hasRootVerifyCiStep(ciYamlContent)) {
+    return [];
+  }
   const coveredDirs = new Set<string>();
   const lines = ciYamlContent.split(/\r?\n/);
   let inJobs = false;
@@ -677,6 +700,9 @@ export function findDistPollutionViolations(
 }
 
 export function hasCiFrontendSyntaxCheck(ciYamlContent: string): boolean {
+  if (hasRootVerifyCiStep(ciYamlContent)) {
+    return true;
+  }
   const lines = ciYamlContent.split(/\r?\n/);
   for (const rawLine of lines) {
     const stripped = stripYamlComment(rawLine).trim();
@@ -783,10 +809,24 @@ describe("architecture and AI SDLC harness", () => {
       ]),
     ).toEqual([".github/workflows/ci.yml: missing CI job for workspace 'apps/web'"]);
 
+    expect(
+      findCiParityViolations(
+        "jobs:\n  verify:\n    steps:\n      # - run: npm run verify\n",
+        [{ dir: "packages/core" }],
+      ),
+    ).toEqual([".github/workflows/ci.yml: missing CI job for workspace 'packages/core'"]);
+    expect(
+      findCiParityViolations(
+        "jobs:\n  verify:\n    steps:\n      - run: npm run verify\n",
+        [{ dir: "packages/core" }, { dir: "apps/cli" }, { dir: "apps/web" }],
+      ),
+    ).toEqual([]);
+
     const ciYaml = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     const workspaces = discoverWorkspaces(REPO_ROOT);
     const liveViolations = findCiParityViolations(ciYaml, workspaces);
     expect(liveViolations, liveViolations.join("\n")).toEqual([]);
+    expect(hasRootVerifyCiStep(ciYaml)).toBe(true);
   });
 
   it("AC-4: extracts repo-relative doc paths, ignores placeholders, and validates live governance docs", () => {
@@ -819,6 +859,9 @@ describe("architecture and AI SDLC harness", () => {
     expect(verify).toContain("npm run typecheck");
     expect(verify).toContain("npm test");
     expect(verify).toContain("node --check apps/web/public/app.js");
+    for (const key of ["build", "lint", "typecheck", "test"] as const) {
+      expect(rootPkg.scripts?.[key] ?? "", `root script '${key}' must target all workspaces`).toContain("--workspaces");
+    }
   });
 
   it("AC-9: enforces anti-bot dependency bans, clean dist/ builds, and CI frontend syntax parity", () => {
