@@ -2,14 +2,18 @@
 
 # Base image matches package.json's exact pinned playwright version (multi-arch amd64 + arm64,
 # Node 26, Chromium pre-installed at /ms-playwright, and built-in non-root `pwuser`).
-FROM mcr.microsoft.com/playwright:v1.66.0-noble AS builder
+# Split bws download, production-only node_modules, and TypeScript compilation into dedicated
+# stages so:
+#   1. Code-only deploys reuse cached `bws`, `deps-prod` (`node_modules`), and `builder` devDeps
+#      (no post-source `npm prune` busting the runtime `COPY --chown node_modules` layer).
+#   2. `builder` chains `FROM deps-prod` so BuildKit never runs two `npm ci` processes in parallel
+#      on low-RAM 4-core NAS hosts, while bounding sockets and V8 heap to avoid swap thrashing.
+FROM mcr.microsoft.com/playwright:v1.66.0-noble AS bws-installer
 
 ARG TARGETARCH
 ARG BWS_VERSION=2.1.0
 ARG BWS_SHA256_AMD64=ba8233c3a4aee5d43e3c73bbd04d99e9bc5aba13bbbfd06d89b073abe732b860
 ARG BWS_SHA256_ARM64=18253757286e119d450133a87eb463bf8c1ce418ce24c834f4f250d60cba6f9e
-
-WORKDIR /app
 
 # Install the official Bitwarden Secrets Manager CLI (`bws`) with strict SHA-256 verification
 # so BWS-backed household stores work inside the container without weakening supply-chain safety.
@@ -27,12 +31,23 @@ RUN set -eu; \
     install -m 0755 /tmp/bws-extract/bws /usr/local/bin/bws; \
     rm -rf "/tmp/${BWS_ZIP}" /tmp/bws-extract
 
+FROM mcr.microsoft.com/playwright:v1.66.0-noble AS deps-prod
+
+WORKDIR /app
+
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    NODE_OPTIONS="--max-old-space-size=1024"
+
 COPY package.json package-lock.json ./
 COPY packages/core/package.json ./packages/core/
 COPY apps/cli/package.json ./apps/cli/
 COPY apps/web/package.json ./apps/web/
 
-RUN npm ci
+RUN npm ci --omit=dev --no-audit --no-fund --maxsockets=4
+
+FROM deps-prod AS builder
+
+RUN npm ci --no-audit --no-fund --maxsockets=4
 
 COPY packages/core/tsconfig.json ./packages/core/
 COPY packages/core/src ./packages/core/src
@@ -44,8 +59,7 @@ COPY apps/web/public ./apps/web/public
 
 RUN npm run build --workspace=@optoutos/core \
  && npm run build --workspace=@optoutos/cli \
- && npm run build --workspace=@optoutos/web \
- && npm prune --omit=dev
+ && npm run build --workspace=@optoutos/web
 
 FROM mcr.microsoft.com/playwright:v1.66.0-noble AS runtime
 
@@ -63,14 +77,14 @@ WORKDIR /app
 RUN install -d -m 0700 -o pwuser -g pwuser /data /data/.optoutos /data/tls \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
-COPY --from=builder /usr/local/bin/bws /usr/local/bin/bws
-COPY --from=builder --chown=pwuser:pwuser /app/package.json ./
-COPY --from=builder --chown=pwuser:pwuser /app/node_modules ./node_modules
-COPY --from=builder --chown=pwuser:pwuser /app/packages/core/package.json ./packages/core/
+COPY --from=bws-installer /usr/local/bin/bws /usr/local/bin/bws
+COPY --from=deps-prod --chown=pwuser:pwuser /app/package.json ./
+COPY --from=deps-prod --chown=pwuser:pwuser /app/node_modules ./node_modules
+COPY --from=deps-prod --chown=pwuser:pwuser /app/packages/core/package.json ./packages/core/
+COPY --from=deps-prod --chown=pwuser:pwuser /app/apps/cli/package.json ./apps/cli/
+COPY --from=deps-prod --chown=pwuser:pwuser /app/apps/web/package.json ./apps/web/
 COPY --from=builder --chown=pwuser:pwuser /app/packages/core/dist ./packages/core/dist
-COPY --from=builder --chown=pwuser:pwuser /app/apps/cli/package.json ./apps/cli/
 COPY --from=builder --chown=pwuser:pwuser /app/apps/cli/dist ./apps/cli/dist
-COPY --from=builder --chown=pwuser:pwuser /app/apps/web/package.json ./apps/web/
 COPY --from=builder --chown=pwuser:pwuser /app/apps/web/dist ./apps/web/dist
 COPY --from=builder --chown=pwuser:pwuser /app/apps/web/public ./apps/web/public
 

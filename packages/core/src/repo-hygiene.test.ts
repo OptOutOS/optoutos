@@ -187,6 +187,18 @@ describe("repository leak scanner", () => {
     }
   });
 
+  it("keeps Dockerfile production node_modules cached across source edits and bounds npm ci resource usage", () => {
+    const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const dockerfile = readFileSync(resolve(repositoryRoot, "Dockerfile"), "utf8");
+    expect(dockerfile).toMatch(/npm ci[^\n]*--omit=dev/);
+    expect(dockerfile).not.toMatch(/npm prune\s+--omit=dev/);
+    expect(dockerfile).toMatch(/--no-audit/);
+    expect(dockerfile).toMatch(/--no-fund/);
+    expect(dockerfile).toMatch(/--maxsockets=\d+/);
+    expect(dockerfile).toMatch(/--max-old-space-size=\d+/);
+    expect(dockerfile).toMatch(/PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1/);
+  });
+
   it("pins every GitHub Action in .github/workflows to a full 40-char commit SHA", () => {
     const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
     const workflows = execFileSync("git", ["ls-files", ".github/workflows/*.yml"], {
