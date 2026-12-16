@@ -72,9 +72,15 @@ WORKDIR /app
 
 # Persist local encrypted stores (/data/household.enc.json), persisted TLS cert/key
 # (/data/tls/server.crt + server.key), local run logs, and BWS non-PII run logs inside /data.
+# Ensure Xvfb is available for the built-in on-demand patchright solver under
+# headless Linux containers (mcr.microsoft.com/playwright usually ships xvfb;
+# fallback apt-get keeps it guaranteed without downloading a second Chromium).
 # Strip package-manager CLIs (npm/npx/corepack) from the runtime image — the container runs
 # pre-built JS directly via `node`, eliminating unused tooling and bundled npm/tar CVEs.
-RUN install -d -m 0700 -o pwuser -g pwuser /data /data/.optoutos /data/tls \
+RUN if ! command -v Xvfb >/dev/null 2>&1; then \
+      apt-get update && apt-get install -y --no-install-recommends xvfb && rm -rf /var/lib/apt/lists/*; \
+    fi \
+ && install -d -m 0700 -o pwuser -g pwuser /data /data/.optoutos /data/tls \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 COPY --from=bws-installer /usr/local/bin/bws /usr/local/bin/bws

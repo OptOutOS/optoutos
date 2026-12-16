@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { setBuiltinSolverExecutorForTesting } from "../builtin-solver.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -104,19 +105,25 @@ describe("buildBeenVerifiedSearchUrl", () => {
 describe("BeenVerifiedAdapter.search", () => {
   const prevFs = process.env.FLARESOLVERR_URL;
   const prevTs = process.env.TURNSTILE_SOLVER_URL;
+  const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
 
   beforeEach(() => {
     delete process.env.FLARESOLVERR_URL;
     delete process.env.TURNSTILE_SOLVER_URL;
+    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    setBuiltinSolverExecutorForTesting(null);
     solveTurnstileOnPageMock.mockReset();
     flareSolveMock.mockReset();
   });
 
   afterEach(() => {
+    setBuiltinSolverExecutorForTesting(null);
     if (prevFs === undefined) delete process.env.FLARESOLVERR_URL;
     else process.env.FLARESOLVERR_URL = prevFs;
     if (prevTs === undefined) delete process.env.TURNSTILE_SOLVER_URL;
     else process.env.TURNSTILE_SOLVER_URL = prevTs;
+    if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
   });
 
   it("returns [] when required name fields are missing", async () => {
@@ -206,6 +213,40 @@ describe("BeenVerifiedAdapter.search", () => {
     });
 
     expect(results).toEqual([]);
+  });
+
+  it("uses built-in patchright solver out of the box when /people/ hits Cloudflare 403 and FLARESOLVERR_URL is unset (AC-4)", async () => {
+    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    delete process.env.FLARESOLVERR_URL;
+    const fixture = loadFixture();
+    const builtinPage = vi.fn(async (url: string) => ({
+      url,
+      status: 200,
+      headers: {},
+      response: fixture,
+      cookies: [],
+      userAgent: "Mozilla/5.0",
+    }));
+    setBuiltinSolverExecutorForTesting({
+      solvePage: builtinPage,
+      solveTurnstile: async () => ({ token: "stub-token-aaaaaaa", elapsedSeconds: 1 }),
+    });
+    const adapter = new BeenVerifiedAdapter();
+    const page = {
+      goto: vi.fn(async () => ({ status: () => 403 })),
+      waitForTimeout: vi.fn(async () => {}),
+      content: vi.fn(async () => "<title>Just a moment...</title>"),
+      locator: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+    };
+
+    const results = await adapter.search(page as never, {
+      firstName: "John",
+      lastName: "Smith",
+      addresses: [{ street: "", city: "Fairbanks", state: "AK", zip: "", country: "US" }],
+    });
+
+    expect(builtinPage).toHaveBeenCalledOnce();
+    expect(results).toHaveLength(30);
   });
 
   it("fails closed with SearchBlockedError when anti-bot / HTTP 403 blocks search", async () => {

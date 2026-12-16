@@ -8,7 +8,7 @@ import {
   type SearchRequestDescription,
 } from "./types.js";
 import type { SearchCandidate } from "./matching.js";
-import { getTurnstileSolverClientFromEnv } from "../turnstile-solver.js";
+import { resolveTurnstileSolver } from "../builtin-solver.js";
 import { solveTurnstileOnPage } from "../turnstile-page-helper.js";
 import { toUsStateCode } from "./us-states.js";
 
@@ -226,13 +226,13 @@ export class InfoTracerAdapter implements BrokerAdapter {
   readonly requiredFields = [] as const;
   readonly searchCapability = "requires_turnstile_solver" as const;
   readonly searchCapabilityReason =
-    "Requires a local Cloudflare Turnstile solver (TURNSTILE_SOLVER_URL) for automated lookup on members.infotracer.com/removeMyData/ (also subject to AWS WAF / IP rate limits).";
+    "Solved automatically via the built-in Cloudflare Turnstile solver (or optional TURNSTILE_SOLVER_URL override) on members.infotracer.com/removeMyData/ (also subject to AWS WAF / IP rate limits).";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
     "InfoTracer's record lookup & opt-out at members.infotracer.com/removeMyData/ is gated by Cloudflare Turnstile (email privacy@infotracer.com also accepted).";
 
   describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
-    const solverClient = getTurnstileSolverClientFromEnv();
+    const solverClient = resolveTurnstileSolver();
     if (!solverClient) {
       return {
         targetUrl: INFOTRACER_REMOVE_DATA_URL,
@@ -261,11 +261,11 @@ export class InfoTracerAdapter implements BrokerAdapter {
     const lastName = minimalProfile.lastName?.trim();
     if (!firstName || !lastName) return [];
 
-    const solverClient = getTurnstileSolverClientFromEnv();
+    const solverClient = resolveTurnstileSolver();
     if (!solverClient) {
       throw new SearchBlockedError(
         "TURNSTILE_CHALLENGE",
-        "InfoTracer free record search at members.infotracer.com/removeMyData/ requires solving Cloudflare Turnstile — configure TURNSTILE_SOLVER_URL or search manually.",
+        "InfoTracer free record search at members.infotracer.com/removeMyData/ requires solving Cloudflare Turnstile — enable the built-in solver, configure TURNSTILE_SOLVER_URL, or search manually.",
         { transport: "none", targetUrl: INFOTRACER_REMOVE_DATA_URL },
       );
     }

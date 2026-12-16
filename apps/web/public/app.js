@@ -357,27 +357,61 @@ function setStatusRow(row, dotClass, valText) {
   if (val) val.textContent = valText;
 }
 
+function hasBuiltinSolverReady(status = systemStatus) {
+  return status.builtinSolverEnabled === true && status.builtinSolverAvailable !== false;
+}
+
+function hasEffectiveChallengeSolver(status = systemStatus) {
+  return status.flaresolverrReachable === true || hasBuiltinSolverReady(status);
+}
+
+function hasEffectiveTurnstileSolver(status = systemStatus) {
+  return status.turnstileSolverReachable === true || hasBuiltinSolverReady(status);
+}
+
 async function refreshSystemStatus(opts = {}) {
   const probe = opts.probe === true;
   try {
     const s = await api(probe ? "/api/system/status?probe=1" : "/api/system/status");
     systemStatus = s;
+    const builtinReady = hasBuiltinSolverReady(s);
+
     if (!s.flaresolverrConfigured) {
-      setStatusRow(statusFlaresolverr, "dot-muted", "Not set");
+      if (builtinReady) {
+        setStatusRow(statusFlaresolverr, "dot-emerald", "Built-in");
+      } else if (s.builtinSolverEnabled === true && s.builtinSolverAvailable === false) {
+        setStatusRow(statusFlaresolverr, "dot-amber", "No Chromium");
+      } else {
+        setStatusRow(statusFlaresolverr, "dot-muted", "Off");
+      }
     } else if (s.flaresolverrReachable === true) {
       setStatusRow(statusFlaresolverr, "dot-emerald", "Online");
     } else if (s.flaresolverrReachable === false) {
-      setStatusRow(statusFlaresolverr, "dot-danger", "Offline");
+      setStatusRow(
+        statusFlaresolverr,
+        builtinReady ? "dot-emerald" : "dot-danger",
+        builtinReady ? "Built-in" : "Offline",
+      );
     } else {
       setStatusRow(statusFlaresolverr, "dot-emerald", "Configured");
     }
 
     if (!s.turnstileSolverConfigured) {
-      setStatusRow(statusTurnstile, "dot-muted", "Off");
+      if (builtinReady) {
+        setStatusRow(statusTurnstile, "dot-emerald", "Built-in");
+      } else if (s.builtinSolverEnabled === true && s.builtinSolverAvailable === false) {
+        setStatusRow(statusTurnstile, "dot-amber", "No Chromium");
+      } else {
+        setStatusRow(statusTurnstile, "dot-muted", "Off");
+      }
     } else if (s.turnstileSolverReachable === true) {
       setStatusRow(statusTurnstile, "dot-emerald", "Online");
     } else if (s.turnstileSolverReachable === false) {
-      setStatusRow(statusTurnstile, "dot-danger", "Offline");
+      setStatusRow(
+        statusTurnstile,
+        builtinReady ? "dot-emerald" : "dot-danger",
+        builtinReady ? "Built-in" : "Offline",
+      );
     } else {
       setStatusRow(statusTurnstile, "dot-emerald", "Configured");
     }
@@ -1438,13 +1472,10 @@ function isRowSolverRequired(row) {
 
 function isRowLiveSearchable(row) {
   if (row.searchCapability === "working") return true;
-  if (row.searchCapability === "requires_flaresolverr" && systemStatus.flaresolverrReachable === true) {
+  if (row.searchCapability === "requires_flaresolverr" && hasEffectiveChallengeSolver()) {
     return true;
   }
-  if (
-    row.searchCapability === "requires_turnstile_solver" &&
-    systemStatus.turnstileSolverReachable === true
-  ) {
+  if (row.searchCapability === "requires_turnstile_solver" && hasEffectiveTurnstileSolver()) {
     return true;
   }
   return false;
@@ -1458,11 +1489,17 @@ function capabilityBadgeInfo(row) {
     if (systemStatus.flaresolverrReachable === true) {
       return { label: "FlareSolverr Live", cls: "badge-emerald" };
     }
-    return { label: "Needs FlareSolverr", cls: "badge-amber" };
+    if (hasBuiltinSolverReady()) {
+      return { label: "Built-in Solver", cls: "badge-emerald" };
+    }
+    return { label: "Needs Solver", cls: "badge-amber" };
   }
   if (row.searchCapability === "requires_turnstile_solver") {
     if (systemStatus.turnstileSolverReachable === true) {
       return { label: "Turnstile Live", cls: "badge-emerald" };
+    }
+    if (hasBuiltinSolverReady()) {
+      return { label: "Built-in Solver", cls: "badge-emerald" };
     }
     return { label: "Needs Turnstile", cls: "badge-amber" };
   }
@@ -2819,8 +2856,8 @@ function updateRunModeUI() {
     }
     btn.disabled = !allowed;
     const isSolverOffline =
-      (cap === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true) ||
-      (cap === "requires_turnstile_solver" && systemStatus.turnstileSolverReachable !== true);
+      (cap === "requires_flaresolverr" && !hasEffectiveChallengeSolver()) ||
+      (cap === "requires_turnstile_solver" && !hasEffectiveTurnstileSolver());
     btn.textContent = isExec ? "Execute" : isSolverOffline ? "Try Search" : "Search";
     btn.className = isExec ? "btn btn-outline-danger btn-sm" : "btn btn-soft-emerald btn-sm";
   }
@@ -3069,9 +3106,8 @@ function renderBrokers(rows) {
       runBtn.disabled = !allowed;
       runBtn.className = isExec ? "btn btn-outline-danger btn-sm" : "btn btn-soft-emerald btn-sm";
       const isSolverOffline =
-        (row.searchCapability === "requires_flaresolverr" && systemStatus.flaresolverrReachable !== true) ||
-        (row.searchCapability === "requires_turnstile_solver" &&
-          systemStatus.turnstileSolverReachable !== true);
+        (row.searchCapability === "requires_flaresolverr" && !hasEffectiveChallengeSolver()) ||
+        (row.searchCapability === "requires_turnstile_solver" && !hasEffectiveTurnstileSolver());
       runBtn.textContent = isExec ? "Execute" : isSolverOffline ? "Try Search" : "Search";
       runBtn.title = row.searchCapabilityReason || "";
       runBtn.addEventListener("click", () => startRun({ brokerIds: [row.brokerId], dueOnly: false }));
@@ -3530,6 +3566,7 @@ const settingsResetButton = document.getElementById("settings-reset-button");
 const settingsForm = document.getElementById("settings-form");
 const settingsError = document.getElementById("settings-error");
 const settingsFeedback = document.getElementById("settings-feedback");
+const settingBuiltinSolver = document.getElementById("setting-builtin-solver");
 const settingFlaresolverrUrl = document.getElementById("setting-flaresolverr-url");
 const settingFlaresolverrTimeout = document.getElementById("setting-flaresolverr-timeout");
 const settingTurnstileUrl = document.getElementById("setting-turnstile-url");
@@ -3600,12 +3637,16 @@ function populateSettingsForm(data) {
   const eff = data?.effective || {};
   const src = eff.sources || {};
   if (data && data.mailPresets) mailProviderPresets = data.mailPresets;
+  if (settingBuiltinSolver) {
+    settingBuiltinSolver.checked = eff.builtinSolverEnabled !== false;
+  }
   settingFlaresolverrUrl.value = eff.flaresolverrUrl || "";
   settingFlaresolverrTimeout.value = String(Math.round((eff.flaresolverrTimeoutMs || 90000) / 1000));
   settingTurnstileUrl.value = eff.turnstileSolverUrl || "";
   settingPaywallBypass.checked = Boolean(eff.allowPaywallBypass);
   settingIdleMinutes.value = String(eff.sessionIdleMinutes ?? 15);
 
+  setSourceBadge("setting-source-builtin-solver", src.builtinSolverEnabled);
   setSourceBadge("setting-source-flaresolverr", src.flaresolverrUrl);
   setSourceBadge("setting-source-timeout", src.flaresolverrTimeoutMs);
   setSourceBadge("setting-source-turnstile", src.turnstileSolverUrl);
@@ -3761,6 +3802,7 @@ if (settingsResetButton) {
       const data = await api("/api/settings", {
         method: "PUT",
         body: JSON.stringify({
+          builtinSolverEnabled: null,
           flaresolverrUrl: null,
           flaresolverrTimeoutMs: null,
           turnstileSolverUrl: null,
@@ -3857,6 +3899,7 @@ if (settingsForm) {
       const data = await api("/api/settings", {
         method: "PUT",
         body: JSON.stringify({
+          builtinSolverEnabled: settingBuiltinSolver ? settingBuiltinSolver.checked : true,
           flaresolverrUrl: settingFlaresolverrUrl.value.trim() || null,
           flaresolverrTimeoutMs: Math.round(timeoutSec * 1000),
           turnstileSolverUrl: settingTurnstileUrl.value.trim() || null,

@@ -39,16 +39,19 @@ export class TurnstileSolverClient {
 
   async solve(sitekey: string, siteurl: string, timeoutSeconds = 45): Promise<TurnstileSolveResult> {
     const targetHost = safeHostForError(siteurl);
+    const requestTimeoutMs = Math.max(15_000, (timeoutSeconds + 15) * 1000);
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}/solve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sitekey, siteurl, timeout: timeoutSeconds }),
+        signal: AbortSignal.timeout(requestTimeoutMs),
       });
     } catch (err) {
       throw new TurnstileSolverError(
-        `Could not reach Turnstile solver service at ${this.baseUrl} for ${targetHost}: ${err instanceof Error ? err.message : String(err)}`,
+        `Could not reach Turnstile solver service for ${targetHost}.`,
+        { cause: err },
       );
     }
 

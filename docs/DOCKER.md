@@ -60,10 +60,17 @@ BWS_ACCESS_TOKEN=... OPTOUTOS_BWS_SECRET_ID=... docker compose up -d --build
 In BWS mode, your encrypted household record never touches the container's
 disk; only the non-PII `.runs.jsonl` audit log is written to `/data`.
 
-## Optional FlareSolverr sidecar (`advancedbackgroundchecks`)
+## Built-in anti-bot solver & optional FlareSolverr sidecar
 
-Enable the internal-only `flaresolverr` profile (no ports published to the
-host):
+OptOutOS ships with a **built-in on-demand `patchright` solver** enabled out of
+the box (`OPTOUTOS_BUILTIN_SOLVER=1` default). The container image includes
+`Xvfb` and reuses `/ms-playwright` Chromium — no extra sidecar containers or
+idle RAM are needed for `thatsthem`, `advancedbackgroundchecks`, `beenverified`,
+`searchpeoplefree`, `spokeo`, or `infotracer`. Disable it anytime via
+`OPTOUTOS_BUILTIN_SOLVER=0` or the Web UI **Settings** modal.
+
+If you prefer an external FlareSolverr / Byparr sidecar override, enable the
+internal-only `flaresolverr` profile (no ports published to the host):
 
 ```bash
 FLARESOLVERR_URL=http://flaresolverr:8191 docker compose --profile flaresolverr up -d --build

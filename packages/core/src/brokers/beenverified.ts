@@ -10,8 +10,10 @@ import {
 import type { SearchCandidate } from "./matching.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
 import { toUsStateCode } from "./us-states.js";
-import { getFlareSolverrClientFromEnv } from "../flaresolverr.js";
-import { getTurnstileSolverClientFromEnv } from "../turnstile-solver.js";
+import {
+  resolveChallengePageSolver,
+  resolveTurnstileSolver,
+} from "../builtin-solver.js";
 import { solveTurnstileOnPage } from "../turnstile-page-helper.js";
 
 /**
@@ -252,7 +254,7 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
   readonly requiredFields = ["firstName", "lastName", "addresses"] as const;
   readonly searchCapability = "working" as const;
   readonly searchCapabilityReason =
-    "Live Playwright /people/ directory (38 states, zero CAPTCHA, with FlareSolverr fallback on Cloudflare 403); remaining 13 states (incl. WA/CA/TX) attempt /svc/optout/search/ when FLARESOLVERR_URL or TURNSTILE_SOLVER_URL is configured.";
+    "Live Playwright /people/ directory (38 states, with built-in solver or FlareSolverr fallback on Cloudflare 403); remaining 13 states (incl. WA/CA/TX) attempt /svc/optout/search/ automatically via the built-in solver (or FLARESOLVERR_URL / TURNSTILE_SOLVER_URL overrides).";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
     "BeenVerified opt-out search at /svc/optout/search/ requires passing Cloudflare Managed Challenge / Turnstile and confirming by email.";
@@ -260,7 +262,7 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
   describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
     const stateCode = toUsStateCode(minimalProfile.addresses?.[0]?.state);
     if (stateCode && !BEENVERIFIED_PUBLIC_DIRECTORY_STATES.has(stateCode)) {
-      const hasSolver = Boolean(getFlareSolverrClientFromEnv() || getTurnstileSolverClientFromEnv());
+      const hasSolver = Boolean(resolveChallengePageSolver() || resolveTurnstileSolver());
       if (!hasSolver) {
         return {
           targetUrl: this.optOutUrl,
@@ -307,13 +309,13 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
     lastName: string,
     stateCode: string,
   ): Promise<SearchCandidate[]> {
-    const flareSolverr = getFlareSolverrClientFromEnv();
-    const turnstileSolver = getTurnstileSolverClientFromEnv();
+    const flareSolverr = resolveChallengePageSolver();
+    const turnstileSolver = resolveTurnstileSolver();
 
     if (!flareSolverr && !turnstileSolver) {
       throw new SearchBlockedError(
         "STATE_NOT_IN_PUBLIC_DIRECTORY",
-        `BeenVerified omits ${stateCode} from its public /people/ directory — did not send PII; full 50-state lookup requires ${this.optOutUrl} (configure FLARESOLVERR_URL / TURNSTILE_SOLVER_URL or search manually).`,
+        `BeenVerified omits ${stateCode} from its public /people/ directory — did not send PII; full 50-state lookup requires ${this.optOutUrl} (enable the built-in solver, configure FLARESOLVERR_URL / TURNSTILE_SOLVER_URL, or search manually).`,
         { transport: "none", targetUrl: this.optOutUrl },
       );
     }
@@ -324,6 +326,13 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
       if (flareSolverr) {
         try {
           const solution = await flareSolverr.solve(this.optOutUrl);
+          if (solution.status === 429) {
+            throw new SearchBlockedError(
+              "WAF_RATE_LIMITED",
+              "BeenVerified /svc/optout/search/ returned HTTP 429 (rate limited) via challenge solver — did not send PII.",
+              { transport: flareSolverr.transport, targetUrl: this.optOutUrl },
+            );
+          }
           if (solution.cookies.length > 0 && typeof page.context === "function") {
             const ctx = page.context();
             if (ctx && typeof ctx.addCookies === "function") {
@@ -342,11 +351,12 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
             }
           }
         } catch (err) {
+          if (err instanceof SearchBlockedError) throw err;
           if (!turnstileSolver) {
             throw new SearchBlockedError(
               "CLOUDFLARE_CHALLENGE",
-              `BeenVerified /svc/optout/search/ Cloudflare Managed Challenge could not be cleared via FlareSolverr: ${err instanceof Error ? err.message : String(err)} — did not send PII.`,
-              { transport: "flaresolverr", targetUrl: this.optOutUrl, cause: err },
+              `BeenVerified /svc/optout/search/ Cloudflare Managed Challenge could not be cleared via challenge solver — did not send PII.`,
+              { transport: flareSolverr.transport, targetUrl: this.optOutUrl, cause: err },
             );
           }
         }
@@ -505,18 +515,29 @@ export class BeenVerifiedAdapter implements BrokerAdapter {
       }
 
       if (status === 403 || (await hasAntiBotMarkerOnPage(page))) {
-        const flareSolverr = getFlareSolverrClientFromEnv();
-        if (flareSolverr) {
+        const challengeSolver = resolveChallengePageSolver();
+        if (challengeSolver) {
           try {
-            const solution = await flareSolverr.solve(targetUrl);
+            const solution = await challengeSolver.solve(targetUrl);
+            if (solution.status === 429) {
+              throw new SearchBlockedError(
+                "WAF_RATE_LIMITED",
+                "BeenVerified returned HTTP 429 / Too many requests on public directory search.",
+                { transport: challengeSolver.transport, targetUrl },
+              );
+            }
             if (solution.status === 404) return [];
             const fsParsed = parseBeenVerifiedResults(solution.response);
             if (fsParsed.length > 0) return fsParsed;
+            if (/<title>\s*beenverified\s*\|\s*error\s*<\/title>|no\s+(?:matching\s+)?(?:records?|results?)\s+found|page not found/i.test(solution.response)) {
+              return [];
+            }
           } catch (err) {
+            if (err instanceof SearchBlockedError) throw err;
             throw new SearchBlockedError(
               "ANTIBOT_BLOCKED",
-              `BeenVerified /people/ search blocked (HTTP ${status || "challenge"}) and FlareSolverr fallback failed: ${err instanceof Error ? err.message : String(err)}`,
-              { transport: "flaresolverr", targetUrl, cause: err },
+              `BeenVerified /people/ search blocked (HTTP ${status || "challenge"}) and Cloudflare solver fallback failed: ${err instanceof Error ? err.message : String(err)}`,
+              { transport: challengeSolver.transport, targetUrl, cause: err },
             );
           }
         }

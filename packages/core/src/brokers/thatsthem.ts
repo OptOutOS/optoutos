@@ -9,6 +9,7 @@ import {
 import type { SearchCandidate } from "./matching.js";
 import type { PiiProfile } from "../pii.js";
 import { getTurnstileSolverClientFromEnv, TurnstileSolverError } from "../turnstile-solver.js";
+import { resolveChallengePageSolver, resolveTurnstileSolver } from "../builtin-solver.js";
 import { solveTurnstileOnPage } from "../turnstile-page-helper.js";
 import { toUsStateCode } from "./us-states.js";
 
@@ -65,9 +66,24 @@ export function detectThatsThemWafState(html: string): ThatsThemWafState {
   return "ok";
 }
 
+function decodeBase64Href(encoded: string | undefined): string | undefined {
+  if (!encoded) return undefined;
+  try {
+    const decoded = Buffer.from(encoded.trim(), "base64").toString("utf8").trim();
+    if (decoded.startsWith("/") || decoded.startsWith("https://")) {
+      return decoded;
+    }
+  } catch {
+    // Ignore malformed base64 href attributes.
+  }
+  return undefined;
+}
+
 /**
  * Parses That'sThem `.record` cards from public search results HTML.
- * Verified live 2026-12-14 against https://thatsthem.com/name/John-Smith/Seattle-WA.
+ * Supports both legacy Bootstrap `.record` cards (`.name`, `.age`, `.address`)
+ * and the redesigned 2026 Tailwind `.record` cards (`h2 span[x-href]`, `Lives in ...`,
+ * `Born ... (NN years old)`, `Current Address:` sections).
  */
 export function parseThatsThemResults(html: string): SearchCandidate[] {
   const $ = cheerio.load(html);
@@ -76,21 +92,30 @@ export function parseThatsThemResults(html: string): SearchCandidate[] {
   $(".record").each((idx, el) => {
     const $card = $(el);
     const nameLink = $card.find(".name a").first();
+    const modernNameSpan = $card.find("h2 span[x-href], h2 a").first();
     const observedName =
       nameLink.text().replace(/\s+/g, " ").trim() ||
       $card.find(".name, [itemprop='name']").first().text().replace(/\s+/g, " ").trim() ||
+      modernNameSpan.text().replace(/\s+/g, " ").trim() ||
+      $card.find("h2").first().text().replace(/\s+/g, " ").trim() ||
       undefined;
     if (!observedName) return;
 
-    const href = nameLink.attr("href")?.trim();
+    const href =
+      nameLink.attr("href")?.trim() ||
+      modernNameSpan.attr("href")?.trim() ||
+      decodeBase64Href(modernNameSpan.attr("x-href"));
     const profileUrl = href
       ? href.startsWith("http")
         ? href
         : `https://thatsthem.com${href.startsWith("/") ? "" : "/"}${href}`
       : undefined;
 
+    const cardText = $card.text().replace(/\s+/g, " ").trim();
+
     const ageText = $card.find(".age").first().text().replace(/\s+/g, " ").trim();
-    const ageMatch = /\b(\d{1,3})\b/.exec(ageText);
+    const ageMatch =
+      /\b(\d{1,3})\b/.exec(ageText) || /\((\d{1,3})\s*years?\s*old\)/i.exec(cardText);
     const observedAgeRange = ageMatch?.[1];
 
     let observedStreet = $card.find(".street, [itemprop='streetAddress']").first().text().trim() || undefined;
@@ -109,12 +134,42 @@ export function parseThatsThemResults(html: string): SearchCandidate[] {
       }
     }
 
+    // Modern 2026 Tailwind card: "<p>Lives in Austin, TX</p>" and "<h3>Current Address:</h3> ..."
+    if (!observedCity || !observedState) {
+      const livesMatch = /\bLives in\s+([A-Za-z .'-]+?),\s*([A-Z]{2})\b/.exec(cardText);
+      if (livesMatch) {
+        if (!observedCity && livesMatch[1]) observedCity = livesMatch[1].trim();
+        if (!observedState && livesMatch[2]) observedState = livesMatch[2].trim().toUpperCase();
+      }
+    }
+    if (!observedStreet || !observedZip) {
+      const addrMatch =
+        /Current Address:\s*([^,\n]+?)\s+([A-Za-z .'-]+),\s*([A-Z]{2})\s*(\d{5}(?:-\d{4})?)/i.exec(
+          cardText,
+        );
+      if (addrMatch) {
+        if (!observedStreet && addrMatch[1]) observedStreet = addrMatch[1].trim();
+        if (!observedCity && addrMatch[2]) observedCity = addrMatch[2].trim();
+        if (!observedState && addrMatch[3]) observedState = addrMatch[3].trim().toUpperCase();
+        if (!observedZip && addrMatch[4]) observedZip = addrMatch[4].trim();
+      }
+    }
+
     const observedPhone =
       $card.find(".phone a, .phone, [itemprop='telephone']").first().text().replace(/\s+/g, " ").trim() || undefined;
     const observedEmail =
       $card.find(".email a, .email, [itemprop='email']").first().text().replace(/\s+/g, " ").trim() || undefined;
 
-    const aliasesText = $card.find(".aliases").first().text().replace(/\s+/g, " ").trim();
+    let aliasesText = $card.find(".aliases").first().text().replace(/\s+/g, " ").trim();
+    if (!aliasesText) {
+      $card.find("p").each((_, pEl) => {
+        if (aliasesText) return;
+        const pText = $(pEl).text().replace(/\s+/g, " ").trim();
+        if (/^Known as:/i.test(pText)) {
+          aliasesText = pText;
+        }
+      });
+    }
     const extra: Record<string, string> = {};
     if (aliasesText) extra.aliases = aliasesText.replace(/^Known as:\s*/i, "").trim();
 
@@ -222,25 +277,52 @@ export class ThatsThemAdapter implements BrokerAdapter {
       }
 
       if (wafState === "turnstile") {
-        const solverClient = getTurnstileSolverClientFromEnv();
-        if (solverClient) {
+        const externalTurnstile = getTurnstileSolverClientFromEnv();
+        if (externalTurnstile) {
           try {
-            await solveTurnstileOnPage(page, solverClient);
+            await solveTurnstileOnPage(page, externalTurnstile);
             await page.waitForTimeout(2500);
             html = await page.content();
             wafState = detectThatsThemWafState(html);
           } catch (err) {
-            throw new SearchBlockedError(
-              "TURNSTILE_CHALLENGE",
-              `That'sThem Sentinel Turnstile solver failed: ${err instanceof Error ? err.message : String(err)}`,
-              { transport: "playwright", targetUrl },
-            );
+            // Fall through to built-in page solver if enabled; otherwise fail closed below.
+            if (!resolveChallengePageSolver()) {
+              throw new SearchBlockedError(
+                "TURNSTILE_CHALLENGE",
+                `That'sThem Sentinel Turnstile solver failed: ${err instanceof Error ? err.message : String(err)}`,
+                { transport: "playwright", targetUrl, cause: err },
+              );
+            }
+          }
+        }
+        if (wafState === "turnstile" || wafState === "checking") {
+          const pageSolver = resolveChallengePageSolver();
+          if (pageSolver) {
+            try {
+              const solution = await pageSolver.solve(targetUrl);
+              if (solution.status === 429) {
+                throw new SearchBlockedError(
+                  "WAF_RATE_LIMITED",
+                  "That'sThem returned HTTP 429 / rate limit via Cloudflare solver.",
+                  { transport: pageSolver.transport, targetUrl },
+                );
+              }
+              html = solution.response;
+              wafState = detectThatsThemWafState(html);
+            } catch (err) {
+              if (err instanceof SearchBlockedError) throw err;
+              throw new SearchBlockedError(
+                "TURNSTILE_CHALLENGE",
+                `That'sThem Sentinel Turnstile solver failed: ${err instanceof Error ? err.message : String(err)}`,
+                { transport: pageSolver.transport, targetUrl, cause: err },
+              );
+            }
           }
         }
         if (wafState === "turnstile" || wafState === "checking") {
           throw new SearchBlockedError(
             "TURNSTILE_CHALLENGE",
-            "That'sThem served Sentinel 'Confirm you're human' Turnstile — configure TURNSTILE_SOLVER_URL or search manually.",
+            "That'sThem served Sentinel 'Confirm you're human' Turnstile — enable the built-in solver, configure TURNSTILE_SOLVER_URL, or search manually.",
             { transport: "playwright", targetUrl },
           );
         }
@@ -257,6 +339,33 @@ export class ThatsThemAdapter implements BrokerAdapter {
       if (parsed.length > 0) return parsed;
 
       const status = res?.status() ?? 0;
+      if (status === 403) {
+        const pageSolver = resolveChallengePageSolver();
+        if (pageSolver) {
+          try {
+            const solution = await pageSolver.solve(targetUrl);
+            if (solution.status === 429 || detectThatsThemWafState(solution.response) === "rate_limited") {
+              throw new SearchBlockedError(
+                "WAF_RATE_LIMITED",
+                "That'sThem returned HTTP 429 / rate limit after solver attempt.",
+                { transport: pageSolver.transport, targetUrl },
+              );
+            }
+            const solvedParsed = parseThatsThemResults(solution.response);
+            if (solvedParsed.length > 0) return solvedParsed;
+            if (/found\s+0\s+results|no\s+records?\s+found|couldn['’]t\s+find/i.test(solution.response) || solution.status === 404) {
+              return [];
+            }
+          } catch (err) {
+            if (err instanceof SearchBlockedError) throw err;
+            throw new SearchBlockedError(
+              "TURNSTILE_CHALLENGE",
+              `That'sThem HTTP 403 challenge could not be cleared: ${err instanceof Error ? err.message : String(err)}`,
+              { transport: pageSolver.transport, targetUrl, cause: err },
+            );
+          }
+        }
+      }
       if (status === 403 || status === 429) {
         throw new SearchBlockedError(
           "WAF_RATE_LIMITED",
@@ -308,7 +417,7 @@ export class ThatsThemAdapter implements BrokerAdapter {
 
     const turnstileChallenge = page.locator(".cf-turnstile, #cf-turnstile, [class*='cf-chl-widget']");
     if (await turnstileChallenge.count()) {
-      const solverClient = getTurnstileSolverClientFromEnv();
+      const solverClient = resolveTurnstileSolver();
       if (!solverClient) {
         return {
           broker: this.brokerId,

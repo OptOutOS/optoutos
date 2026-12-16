@@ -78,14 +78,21 @@ subject's own opt-out right, as distinct from bulk/malicious scraping.
   service (2Captcha, CapSolver, Scrappey, etc.) — those require sending the
   challenge (and often site/traffic metadata) to an external company, which
   is a real trust boundary this project does not cross. Only real-browser,
-  locally-run solvers (e.g. a self-hosted [EzSolver](https://github.com/ismoiloffS/EzSolver)-
-  or [Theyka/Turnstile-Solver](https://github.com/Theyka/Turnstile-Solver)-style
-  service, following the same self-hosted-HTTP-service pattern already used
-  for FlareSolverr) are in scope. If no reliable solver exists for a given
-  challenge type at all (e.g. an anti-bot vendor this project has no working
-  solver for), the adapter must fail closed to `requires_manual_verification`
-  — never guess, never fabricate a submission, never retry indefinitely
-  against a challenge it cannot actually clear.
+  locally-run solvers are in scope:
+  1. **Built-in on-demand `patchright` solver (default ON as of 2026-12-15, Spec 003):**
+     runs inside OptOutOS using the pre-installed Playwright Chromium binary
+     (under an on-demand `Xvfb` display in headless Linux/Docker) inside an
+     ephemeral, zero-cookie context serialized through a single-slot mutex
+     (`maxConcurrent = 1`), with strict HTTPS/non-private-IP SSRF validation
+     and zero access to household vault data. Disable via `OPTOUTOS_BUILTIN_SOLVER=0`
+     or the Web UI Settings toggle.
+  2. **Optional self-hosted external solver overrides (`FLARESOLVERR_URL` /
+     `TURNSTILE_SOLVER_URL`):** localhost/private-LAN/Compose-internal HTTP
+     services (FlareSolverr, Byparr, EzSolver, Theyka/Turnstile-Solver).
+  If no reliable solver can clear a given challenge (e.g., flat Cloudflare
+  IP/ASN bans or unsupported CAPTCHAs), the adapter must fail closed to
+  `requires_manual_verification` — never guess, never fabricate a submission,
+  never retry indefinitely against a challenge it cannot actually clear.
 
 ## reCAPTCHA v2 (self-hosted, puzzle-solving) is in scope; v3 is undecided
 (2026-09-10)
