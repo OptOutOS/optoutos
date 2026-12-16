@@ -45,7 +45,7 @@ jobs:
       - name: Semgrep OSS SAST (TypeScript, Node.js, Security Audit)
         run: |
           set -euo pipefail
-          docker run --rm -v "${PWD}:/src:ro" semgrep/semgrep:1.189.0 \
+          docker run --rm -v "${PWD}:/src:ro" mirror.gcr.io/semgrep/semgrep:1.189.0 \
             semgrep scan \
             --config p/typescript \
             --config p/nodejs \

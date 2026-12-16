@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 
 # Base image matches package.json's exact pinned playwright version (multi-arch amd64 + arm64,
 # Node 26, Chromium pre-installed at /ms-playwright, and built-in non-root `pwuser`).
