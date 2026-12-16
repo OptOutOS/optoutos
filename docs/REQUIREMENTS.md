@@ -36,20 +36,22 @@ actual decision trail if you need "why" on something not covered here.
   exists) > email (GDPR/CCPA-style request, last resort — revised
   2026-09-09, previously form > email with email as the anti-bot fallback).
 
-### Should have (not yet built)
-- **FR9.** CAPTCHA/Turnstile solver integration (real-browser-based, e.g.
-  EzSolver/Theyka/Turnstile-Solver-style self-hosted service) — now the
-  higher-leverage near-term unlock per the revised anti-bot policy, since it
-  directly addresses the 7/12 brokers currently blocked by Cloudflare/
-  Turnstile on their web forms.
-- **FR10.** Email-based removal path (SMTP/GDPR-CCPA template) — demoted to
-  last-resort fallback (was previously the primary anti-bot workaround) for
-  brokers where no technical bypass path exists at all.
-- **FR11.** Scheduled/recurring re-runs — brokers re-list people from fresh
-  source data periodically; a one-time run is not sufficient for real
-  protection.
-- **FR12.** A packaged distribution (npm publish and/or binary/Docker image)
-  so a non-technical user doesn't need to clone+build TypeScript themselves.
+### Should have (status updated 2026-12-15)
+- **FR9.** CAPTCHA/Turnstile solver integration (real-browser-based, e.g.,
+  self-hosted Turnstile solver service via `TURNSTILE_SOLVER_URL`) — ✅ shipped
+  and wired into adapters that require Turnstile solving; brokers with flat
+  upstream IP/ASN blocks still fail closed.
+- **FR10.** Email-based removal path (GDPR/CCPA/state-law deletion letters +
+  optional TLS SMTP/IMAPS transport) — ✅ shipped (manual zero-credential
+  `mailto:` / Copy workflow plus optional TLS-enforced SMTP/IMAPS automation
+  and deterministic local reply classification).
+- **FR11.** Scheduled/recurring re-runs — ✅ shipped (`schedule-run` CLI,
+  per-broker cadence tracking, non-PII `.runs.jsonl` audit log, and
+  `docs/SCHEDULING.md`).
+- **FR12.** A packaged distribution so a non-technical user does not need to
+  clone and build TypeScript themselves — ✅ hardened Docker image and Compose
+  stack shipped (`Dockerfile`, `compose.yml`, `docs/DOCKER.md`); npm publish
+  and standalone binaries remain deferred.
 
 ### Could have (explicitly deferred)
 - **FR13.** Desktop GUI (`apps/desktop`, planned in README, not started).
@@ -69,9 +71,11 @@ actual decision trail if you need "why" on something not covered here.
 - **NFR4 (Auditability).** Match-scoring logic must be simple/explainable
   (field-weighted, not ML), so a privacy-critical gate can be verified by
   code inspection, not just tested behaviorally.
-- **NFR5 (Quality).** TDD for all new work (red-green-refactor); every
-  adapter/engine change ships with regression tests, not just manual
-  verification.
+- **NFR5 (Quality).** Risk-tiered Spec-First SDD for multi-workspace or
+  safety/security-boundary work (`docs/AI_SDLC.md`) and strict TDD
+  (red-green-refactor) for all new code; every adapter/engine change ships with
+  regression tests and passes `npm run verify` (including deterministic
+  hygiene, layering, and spec harness sensors), not just manual verification.
 - **NFR6 (CI/Supply chain).** Automated dependency updates (Dependabot),
   secret scanning, CodeQL, and branch protection requiring passing CI —
   all using free GitHub features, no paid tooling required.

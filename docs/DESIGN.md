@@ -298,11 +298,16 @@ isn't enough to safely default into BWS mode); otherwise falls back to
 memory, is never logged (redacted `toString`/`toJSON`), and auto-expires
 after 15 minutes idle.
 
-**Security posture:** the server binds to `127.0.0.1` only — never
-`0.0.0.0` — matching the CLI's local-first trust model exactly. No
-remote-access mode is planned; a user wanting remote access is expected
-to use their own VPN/SSH tunnel, same as any other localhost-only admin
-tool.
+**Security posture (updated 2026-12-14 for hardened Docker & LAN HTTPS):**
+local CLI runs bind to `127.0.0.1:4173` and Docker Compose publishes on
+`127.0.0.1` by default, with encryption in transit enabled by default
+(`OPTOUTOS_TLS=auto` self-signed cert or a custom cert/key pair; plaintext is
+opt-in only behind a loopback reverse proxy). Users who explicitly opt into
+LAN deployment (see `docs/DOCKER.md`) must configure `OPTOUTOS_PUBLISH_HOST`,
+`OPTOUTOS_ALLOWED_ORIGIN`, and (for BWS unlock over LAN)
+`OPTOUTOS_WEB_UNLOCK_SECRET`, backed by fail-closed Origin validation,
+`HttpOnly; SameSite=Strict; Secure` session cookies, strict CSP/clickjacking
+headers, and CIS/DISA STIG container hardening.
 
 **Scope shipped (updated 2026-12-11):**
 - Launch CLI (`apps/web/src/cli.ts`, `npm run web`, default port `4173`,
