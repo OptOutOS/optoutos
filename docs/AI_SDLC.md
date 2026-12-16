@@ -128,7 +128,9 @@ Never substitute source-string checks for user-observable behavior.
 | GitHub Actions pinned to 40-char SHAs & Playwright Docker tag locked | `packages/core/src/repo-hygiene.test.ts` |
 | Strict workspace layering (`apps/*` → `packages/core` only) | `packages/core/src/architecture-harness.test.ts` |
 | Per-package Rslint isolation (no root config dropping type-aware rules) | `packages/core/src/architecture-harness.test.ts` |
-| Every workspace covered by a CI job | `packages/core/src/architecture-harness.test.ts` |
+| Every workspace covered by a CI job & frontend JS syntax checked in CI | `packages/core/src/architecture-harness.test.ts` + `.github/workflows/ci.yml` |
+| Anti-bot policy (zero third-party CAPTCHA-solving dependencies) & clean `dist/` builds | `packages/core/src/architecture-harness.test.ts` |
 | Zero broken repo-relative paths in core governance docs | `packages/core/src/architecture-harness.test.ts` |
+| Stage-0 structured GitHub Issue intake forms (lane routing + PII warning) | `packages/core/src/architecture-harness.test.ts` + `.github/ISSUE_TEMPLATE/config.yml` |
 | Spec frontmatter, archive lifecycle, EARS `SHALL` wording, zero `[OPEN:]`, and `AC-N` → test traceability | `packages/core/src/spec-harness.test.ts` |
 | SAST, dependency CVEs, container CVEs, and default-HTTPS DISA STIG smoke test | `.github/workflows/ci.yml` (Semgrep, `npm audit`, Trivy, Docker) |

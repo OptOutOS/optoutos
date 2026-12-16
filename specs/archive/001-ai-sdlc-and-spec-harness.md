@@ -78,6 +78,17 @@ pr: "" # filled on merge
   THE SYSTEM SHALL run workspace build, lint, typecheck, all tests (including
   the architecture and spec harnesses), and `node --check apps/web/public/app.js`,
   exiting non-zero if any check fails.
+- **AC-9:** WHILE OptOutOS enforces its anti-bot policy and clean production
+  builds, THE SYSTEM SHALL fail tests if any package manifest includes a
+  third-party CAPTCHA-solving API or bypass plugin, if any workspace
+  `tsconfig.json` or emitted `dist/` directory leaks test/harness files, or if
+  `.github/workflows/ci.yml` omits a non-commented `node --check` syntax check
+  for `public/app.js`.
+- **AC-10:** WHILE the repository uses GitHub Issues for Stage-0 AI SDLC
+  intake, THE SYSTEM SHALL ship `.github/ISSUE_TEMPLATE/config.yml`,
+  `.github/ISSUE_TEMPLATE/feature.yml`, and `.github/ISSUE_TEMPLATE/bug.yml`
+  that classify work lanes (`Lane 0` / `Lane 1` / `Lane 2`) and prohibit
+  pasting real PII or credentials into issues.
 
 ## Boundaries & Failure Modes
 
@@ -103,11 +114,12 @@ pr: "" # filled on merge
   - `docs/AI_SDLC.md` — canonical AI-native SDLC playbook
   - `docs/DESIGN.md` — Decision #13 recording rationale for repo-native SDD + harness
   - `AGENTS.md` — trim to ~100-line prescriptive map + code-precedence rule
-  - `CONTRIBUTING.md`, `.github/pull_request_template.md` — risk-tiered lanes
-    and PR Evidence Packet
+  - `CONTRIBUTING.md`, `.github/pull_request_template.md`,
+    `.github/ISSUE_TEMPLATE/{config,feature,bug}.yml`, `.github/workflows/ci.yml` —
+    intake forms, risk-tiered lanes, PR Evidence Packet, and CI frontend syntax parity
   - `package.json` — add single-command `npm run verify` script
   - `packages/core/tsconfig.json` — exclude `src/**/__test-*.ts` helpers from `dist/`
-  - `packages/core/src/architecture-harness.test.ts` — AC-1, AC-2, AC-3, AC-4, AC-8
+  - `packages/core/src/architecture-harness.test.ts` — AC-1, AC-2, AC-3, AC-4, AC-8, AC-9, AC-10
   - `packages/core/src/spec-harness.test.ts` — AC-5, AC-6, AC-7
 - **Ordered TDD slices:**
   1. Write RED tests for `architecture-harness.test.ts` (AC-1..AC-4, AC-8) and
@@ -131,3 +143,5 @@ pr: "" # filled on merge
 | AC-6 | `packages/core/src/spec-harness.test.ts` | Synthetic weak-wording & `[OPEN: ...]` fixtures + live `specs/` scan |
 | AC-7 | `packages/core/src/spec-harness.test.ts` | Synthetic ghost-test & uncited-AC fixtures + live `specs/archive/` scan |
 | AC-8 | `packages/core/src/architecture-harness.test.ts` | Real execution of `npm run verify` from repo root + hosted GitHub Actions CI |
+| AC-9 | `packages/core/src/architecture-harness.test.ts` | Synthetic banned-dependency, dist-leak, and commented-CI fixtures + live repo & `dist/` scan |
+| AC-10 | `packages/core/src/architecture-harness.test.ts` | Live validation of `.github/ISSUE_TEMPLATE/{config,feature,bug}.yml` |

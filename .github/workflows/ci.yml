@@ -157,6 +157,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Frontend JS syntax check
+        run: node --check public/app.js
+
       - name: Test
         run: npm test
 

@@ -600,6 +600,93 @@ function listTrackedWorkspaceSources(repoRoot: string): SourceFileEntry[] {
   return files;
 }
 
+const BANNED_CAPTCHA_DEPENDENCY_PATTERNS = [
+  /2captcha/i,
+  /anti[-_]?captcha/i,
+  /capsolver/i,
+  /rucaptcha/i,
+  /deathbycaptcha/i,
+  /nopecha/i,
+  /plugin-recaptcha/i,
+];
+
+export function findBannedAntiBotDependencies(
+  manifests: Array<{ relPath: string; deps: string[] }>,
+): string[] {
+  const violations: string[] = [];
+  for (const manifest of manifests) {
+    for (const pkgName of manifest.deps) {
+      if (BANNED_CAPTCHA_DEPENDENCY_PATTERNS.some((re) => re.test(pkgName))) {
+        violations.push(
+          `${manifest.relPath}: forbidden third-party CAPTCHA-solving dependency '${pkgName}'`,
+        );
+      }
+    }
+  }
+  return violations;
+}
+
+function walkFilesRelative(rootDir: string, prefix = ""): string[] {
+  if (!existsSync(rootDir)) return [];
+  const files: string[] = [];
+  for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const full = resolve(rootDir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...walkFilesRelative(full, rel));
+    } else if (entry.isFile()) {
+      files.push(rel);
+    }
+  }
+  return files;
+}
+
+export function findDistPollutionViolations(
+  repoRoot: string,
+  workspaces: Array<{ dir: string }>,
+): string[] {
+  const violations: string[] = [];
+  for (const ws of workspaces) {
+    const tsconfigPath = resolve(repoRoot, ws.dir, "tsconfig.json");
+    if (existsSync(tsconfigPath)) {
+      const tsconfig = JSON.parse(readFileSync(tsconfigPath, "utf8")) as {
+        exclude?: string[];
+      };
+      const excludes = tsconfig.exclude ?? [];
+      if (!excludes.some((pat) => pat.includes(".test.ts"))) {
+        violations.push(`${ws.dir}/tsconfig.json: exclude must omit '*.test.ts' from dist/`);
+      }
+      if (
+        ws.dir === "packages/core" &&
+        !excludes.some((pat) => pat.includes("__test-"))
+      ) {
+        violations.push(
+          `${ws.dir}/tsconfig.json: exclude must omit '__test-*.ts' helpers from dist/`,
+        );
+      }
+    }
+
+    const distDir = resolve(repoRoot, ws.dir, "dist");
+    for (const rel of walkFilesRelative(distDir)) {
+      if (/(?:^|\/)(?:__test-.*|.*\.test\.[^/]+|.*-harness\.[^/]+)$/i.test(rel)) {
+        violations.push(`${ws.dir}/dist/${rel}: test/harness artifact leaked into production dist/`);
+      }
+    }
+  }
+  return violations;
+}
+
+export function hasCiFrontendSyntaxCheck(ciYamlContent: string): boolean {
+  const lines = ciYamlContent.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const stripped = stripYamlComment(rawLine).trim();
+    if (/node\s+--check\s+(?:apps\/web\/)?public\/app\.js\b/.test(stripped)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 describe("architecture and AI SDLC harness", () => {
   it("AC-1: detects cross-app dependencies, cross-app imports, and core-to-app imports", () => {
     const workspaces: WorkspaceInfo[] = [
@@ -732,5 +819,67 @@ describe("architecture and AI SDLC harness", () => {
     expect(verify).toContain("npm run typecheck");
     expect(verify).toContain("npm test");
     expect(verify).toContain("node --check apps/web/public/app.js");
+  });
+
+  it("AC-9: enforces anti-bot dependency bans, clean dist/ builds, and CI frontend syntax parity", () => {
+    expect(
+      findBannedAntiBotDependencies([
+        { relPath: "packages/core/package.json", deps: ["@2captcha/captcha-solver"] },
+      ]),
+    ).toEqual([
+      "packages/core/package.json: forbidden third-party CAPTCHA-solving dependency '@2captcha/captcha-solver'",
+    ]);
+    expect(hasCiFrontendSyntaxCheck("# run: node --check public/app.js\n")).toBe(false);
+    expect(hasCiFrontendSyntaxCheck("      - run: node --check public/app.js\n")).toBe(true);
+
+    const workspaces = discoverWorkspaces(REPO_ROOT);
+    const rootPkgRaw = JSON.parse(
+      readFileSync(resolve(REPO_ROOT, "package.json"), "utf8"),
+    ) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
+    };
+    const manifests = [
+      {
+        relPath: "package.json",
+        deps: [
+          ...Object.keys(rootPkgRaw.dependencies ?? {}),
+          ...Object.keys(rootPkgRaw.devDependencies ?? {}),
+          ...Object.keys(rootPkgRaw.optionalDependencies ?? {}),
+        ],
+      },
+      ...workspaces.map((ws) => ({ relPath: `${ws.dir}/package.json`, deps: ws.deps })),
+    ];
+    expect(findBannedAntiBotDependencies(manifests)).toEqual([]);
+
+    const distViolations = findDistPollutionViolations(REPO_ROOT, workspaces);
+    expect(distViolations, distViolations.join("\n")).toEqual([]);
+
+    const ciYaml = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+    expect(hasCiFrontendSyntaxCheck(ciYaml)).toBe(true);
+  });
+
+  it("AC-10: ships structured Stage-0 AI SDLC GitHub Issue intake templates with lane classification and PII warnings", () => {
+    const configPath = resolve(REPO_ROOT, ".github/ISSUE_TEMPLATE/config.yml");
+    const featurePath = resolve(REPO_ROOT, ".github/ISSUE_TEMPLATE/feature.yml");
+    const bugPath = resolve(REPO_ROOT, ".github/ISSUE_TEMPLATE/bug.yml");
+
+    expect(existsSync(configPath), "missing .github/ISSUE_TEMPLATE/config.yml").toBe(true);
+    expect(existsSync(featurePath), "missing .github/ISSUE_TEMPLATE/feature.yml").toBe(true);
+    expect(existsSync(bugPath), "missing .github/ISSUE_TEMPLATE/bug.yml").toBe(true);
+
+    const configText = readFileSync(configPath, "utf8");
+    expect(configText).toMatch(/blank_issues_enabled:\s*false/);
+
+    for (const [label, p] of [
+      ["feature.yml", featurePath],
+      ["bug.yml", bugPath],
+    ] as const) {
+      const content = readFileSync(p, "utf8");
+      expect(content, `${label} must classify Lane 1 / Lane 2`).toMatch(/Lane 1/);
+      expect(content, `${label} must classify Lane 2`).toMatch(/Lane 2/);
+      expect(content, `${label} must warn against pasting real PII`).toMatch(/PII/);
+    }
   });
 });
