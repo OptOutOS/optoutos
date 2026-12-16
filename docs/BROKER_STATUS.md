@@ -814,3 +814,17 @@ Shipped a unified, locally-run built-in solver (`packages/core/src/builtin-solve
   - **AdvancedBackgroundChecks (`advancedbackgroundchecks`):** cleared Cloudflare 403 interstitial in `8.8s` → **19 real parsed candidates** (succeeding where legacy FlareSolverr failed).
   - **BeenVerified (`beenverified`):** cleared `/people/` directory in `2.9s` → **30 real parsed candidates**.
 - **Wired adapters:** `advancedbackgroundchecks`, `beenverified`, `thatsthem`, `searchpeoplefree`, `spokeo`, and `infotracer`.
+
+## Round 23 — Spokeo `/optout` Live Forensic Inspection & Fail-Closed Candidate Gate (2026-12-16, Issue #7)
+
+Ran a read-only live Lane 0 probe of `https://www.spokeo.com/optout` over Mullvad VPN (`AS11878`) across plain HTTP, stock headless Playwright, and headed `patchright`:
+
+- **Live findings:**
+  - Plain HTTP and headed `patchright` receive **HTTP 200** with `form.optout_container` (`input[name="url"]`, `input[name="email"]`, `button[type="submit"]`), whereas stock headless Playwright receives **HTTP 403**.
+  - Spokeo's React bundle (`optout/index.entry`) wraps the form in `entryWrapper.lazyImport(...)`, which downloads chunk `84862` **on first user interaction (`click`/`focus`)** and mounts an **interactive Google reCAPTCHA v2 checkbox + image challenge** (`size="normal"`, `type="image"`, `recaptchaKey` in SSR `__PRELOADED_STATE__`).
+  - Client & server validation on `POST /opt_out` strictly requires `{ authenticity_token, email, recaptcha, url }`, followed by clicking an emailed confirmation link.
+- **Adapter updates (`packages/core/src/brokers/spokeo.ts`):**
+  - Updated `SpokeoAdapter.optOutCapability` from `manual_email` to `manual_captcha` to accurately reflect the interactive reCAPTCHA v2 + confirmation-email gate.
+  - Threaded the verified `candidate?: SearchCandidate` into `SpokeoAdapter.optOut()` with strict HTTPS `spokeo.com` / `www.spokeo.com` origin validation (`resolveSpokeoListingUrl`) and SSR + hydrated reCAPTCHA v2 detection (`detectSpokeoOptOutRecaptcha`).
+  - Fails closed cleanly to `requires_manual_verification` with structured, zero-PII evidence (`blocker: "interactive_recaptcha_v2"`, `emailConfirmationRequired: true`, `hasVerifiedListingUrl: true`, `complianceEmail: "privacy@spokeo.com"`) rather than bypassing CAPTCHAs or leaking person-bearing listing URLs into `.runs.jsonl`.
+  - Users can complete removal via the compliance email path (`privacy@spokeo.com`, match-gated) or paste the verified listing URL manually at `https://www.spokeo.com/optout`.

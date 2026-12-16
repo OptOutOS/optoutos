@@ -1,8 +1,15 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { parseSpokeoResults, buildSpokeoSearchUrl } from "./spokeo.js";
+import type { Page } from "playwright";
+import {
+  SpokeoAdapter,
+  parseSpokeoResults,
+  buildSpokeoSearchUrl,
+  resolveSpokeoListingUrl,
+  detectSpokeoOptOutRecaptcha,
+} from "./spokeo.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -97,5 +104,105 @@ describe("buildSpokeoSearchUrl", () => {
     expect(buildSpokeoSearchUrl({ firstName: "John", lastName: "Smith" })).toBe(
       "https://www.spokeo.com/John-Smith",
     );
+  });
+});
+
+describe("Spokeo opt-out validation and lazy reCAPTCHA v2 fail-closed gate (Issue #7)", () => {
+  it("resolves only canonical spokeo.com listing URLs and rejects off-origin or missing candidates", () => {
+    expect(
+      resolveSpokeoListingUrl({
+        candidateId: "/Jane-Sample/Texas/Austin/p12345678",
+        profileUrl: "https://www.spokeo.com/Jane-Sample/Texas/Austin/p12345678",
+      }),
+    ).toBe("https://www.spokeo.com/Jane-Sample/Texas/Austin/p12345678");
+
+    expect(
+      resolveSpokeoListingUrl({
+        candidateId: "/Jane-Sample/Texas/Austin/p12345678",
+      }),
+    ).toBe("https://www.spokeo.com/Jane-Sample/Texas/Austin/p12345678");
+
+    expect(
+      resolveSpokeoListingUrl({
+        candidateId: "p1",
+        profileUrl: "https://evil.example/Jane-Sample/Texas/Austin/p12345678",
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveSpokeoListingUrl({
+        candidateId: "https://spokeo.com.evil.example/p1",
+      }),
+    ).toBeUndefined();
+
+    expect(resolveSpokeoListingUrl(undefined)).toBeUndefined();
+  });
+
+  it("detects both SSR lazy-hydrated recaptchaKey state and mounted reCAPTCHA v2 anchor markup", () => {
+    expect(
+      detectSpokeoOptOutRecaptcha(
+        '<script>window.__PRELOADED_STATE__={"data":{"recaptchaKey":"synthetic-recaptcha-sitekey"}}</script>',
+      ),
+    ).toBe(true);
+    expect(
+      detectSpokeoOptOutRecaptcha(
+        '<form class="optout_container"><iframe src="https://www.google.com/recaptcha/api2/anchor?k=abc"></iframe></form>',
+      ),
+    ).toBe(true);
+    expect(
+      detectSpokeoOptOutRecaptcha(
+        '<form class="optout_container"><input name="url"><input name="email"></form>',
+      ),
+    ).toBe(false);
+  });
+
+  it("fails closed before navigation when candidate listing URL is missing or off-origin", async () => {
+    const adapter = new SpokeoAdapter();
+    expect(adapter.optOutCapability).toBe("manual_captcha");
+    const goto = vi.fn();
+    const page = { goto } as unknown as Page;
+
+    const res = await adapter.optOut(page, { emails: ["person@example.com"] }, undefined);
+    expect(res.status).toBe("requires_manual_verification");
+    expect(goto).not.toHaveBeenCalled();
+    expect(JSON.stringify(res.evidence)).not.toContain("person@example.com");
+  });
+
+  it("fails closed to requires_manual_verification with zero PII in evidence when /optout requires interactive reCAPTCHA v2", async () => {
+    const adapter = new SpokeoAdapter();
+    const ssrHtml = [
+      '<html><body><form class="optout_container">',
+      '<input type="url" name="url"><input type="email" name="email">',
+      '</form><script>window.__PRELOADED_STATE__={"data":{"recaptchaKey":"synthetic-recaptcha-sitekey"}}</script></body></html>',
+    ].join("");
+    const page = {
+      goto: vi.fn().mockResolvedValue({ status: () => 200 }),
+      content: vi.fn().mockResolvedValue(ssrHtml),
+      title: vi.fn().mockResolvedValue("Spokeo | People Search | Opt Out"),
+      locator: vi.fn().mockReturnValue({
+        count: vi.fn().mockResolvedValue(0),
+      }),
+    } as unknown as Page;
+
+    const res = await adapter.optOut(
+      page,
+      { emails: ["sensitive.user@example.com"] },
+      {
+        candidateId: "/Jane-Doe/Texas/Austin/p99999999",
+        profileUrl: "https://www.spokeo.com/Jane-Doe/Texas/Austin/p99999999",
+        observedName: "Jane Doe",
+      },
+    );
+
+    expect(res.status).toBe("requires_manual_verification");
+    expect(res.evidence.blocker).toBe("interactive_recaptcha_v2");
+    expect(res.evidence.emailConfirmationRequired).toBe(true);
+    expect(res.evidence.hasVerifiedListingUrl).toBe(true);
+    expect(res.evidence.complianceEmail).toBe("privacy@spokeo.com");
+    // Privacy boundary: neither email nor person-bearing listing URL may enter evidence (.runs.jsonl)
+    const serialized = JSON.stringify(res.evidence);
+    expect(serialized).not.toContain("sensitive.user@example.com");
+    expect(serialized).not.toContain("Jane-Doe");
+    expect(serialized).not.toContain("Austin");
   });
 });
