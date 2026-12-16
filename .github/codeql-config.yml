@@ -1,5 +1,11 @@
 name: "OptOutOS CodeQL config"
 
+# Run the security-extended query suite across javascript-typescript and actions
+# (includes all default queries plus deeper CWE coverage without noisy style rules).
+disable-default-queries: true
+queries:
+  - uses: security-extended
+
 # Rationale for paths-ignore (2026-09-10, resolving code-scanning alert #4):
 #
 # packages/core/src/brokers/__fixtures__/ contains captured HTML snapshots
@@ -23,4 +29,3 @@ paths-ignore:
   - "packages/core/src/brokers/__fixtures__/**"
   - "apps/web/dist/**"
   - "packages/core/dist/**"
-  - "apps/cli/dist/**"
