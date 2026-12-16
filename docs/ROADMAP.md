@@ -110,21 +110,24 @@ end-to-end verified removals on most brokers still remain ahead.
   viewer.
 - **Tooling**: linting on **Rslint** (`@rslint/core`) with TypeScript 7.0
   native `.ts` config loading on Node 22.
-- CI/security: GitHub Actions CI (`lint`, `typecheck`, `build`, `test`
+- CI/security: GitHub Actions CI (`Security` [npm audit, Gitleaks, Semgrep],
+  `lint`, `typecheck`, `build`, `node --check public/app.js`, and `test`
   across `packages/core`, `apps/cli`, and `apps/web`, plus CIS-hardened
-  Docker image build with `--cap-drop=ALL --read-only` Playwright,
-  default-HTTPS, and DISA STIG header smoke test), Dependabot alerts and
-  version updates, CI repo-hygiene PII/secret leak test, and **516 tests
-  passing across 55 test files** (393 core + 41 CLI + 82 web). The
-  repository follows GitHub Flow with a client-side `.githooks/pre-push`
-  guard and is currently private on GitHub Free, so CodeQL is gated on
-  `repository.private == false` (advanced setup excluding
-  `__fixtures__/**`, ready if made public) and GitHub branch protection /
-  secret scanning are inactive while private.
-- Governance docs: README, THREAT_MODEL (incl. ToS risk note and the revised
-  anti-bot policy), SECURITY, CONTRIBUTING, REQUIREMENTS, DESIGN,
-  BROKER_STATUS (18 verification rounds), FLARESOLVERR, PEOPLE_STORE,
-  SCHEDULING, and ADAPTER_GUIDE.
+  Docker image build with Trivy CVE scans, `--cap-drop=ALL --read-only`
+  Playwright, default-HTTPS, and DISA STIG header smoke test), Dependabot
+  alerts and version updates, deterministic Vitest hygiene/architecture/spec
+  harness sensors (`repo-hygiene.test.ts`, `architecture-harness.test.ts`, and
+  `spec-harness.test.ts`), and **583 tests passing across 64 test files**
+  (454 core + 41 CLI + 88 web). The repository follows GitHub Flow with a
+  client-side `.githooks/pre-push` guard and is currently private on GitHub
+  Free, so CodeQL is gated on `repository.private == false` (advanced setup
+  excluding `__fixtures__/**`, ready if made public) and GitHub branch
+  protection / secret scanning are inactive while private.
+- Governance docs: README, AGENTS, THREAT_MODEL (incl. ToS risk note and the
+  revised anti-bot policy), SECURITY, CONTRIBUTING, REQUIREMENTS, DESIGN,
+  AI_SDLC, `specs/` (templates + archived specs), DOCKER, BROKER_STATUS (18
+  verification rounds), FLARESOLVERR, PEOPLE_STORE, SCHEDULING, and
+  ADAPTER_GUIDE.
 
 ## Immediate next steps (in priority order, revised 2026-09-09, Round 8)
 
@@ -193,9 +196,10 @@ end-to-end verified removals on most brokers still remain ahead.
    fail-closed/verification-discipline rules every adapter must follow.
    Written from 7+ real adapters, not speculatively in advance of having
    any.
-9. **Web GUI** — ✅ functional local Web UI shipped (2026-12-11).
-   `apps/web` (Hono local-only server at `127.0.0.1:4173`, launched via
-   `npm run web`) now delivers: BWS and passphrase-prompt unlock, full
+9. **Web GUI** — ✅ functional local/LAN HTTPS Web UI shipped (2026-12-11,
+   hardened Docker + default HTTPS added 2026-12-14). `apps/web` (Hono 5
+   server defaulting to `127.0.0.1:4173` over HTTPS, launched via
+   `npm run web` or `docker compose up`) now delivers: BWS and passphrase-prompt unlock, full
    household and relationship CRUD (issue #13 — done), per-person broker
    dashboard with honest search/opt-out capability badges, due status, and
    manual opt-out links (issue #14 — done), **run control with a mandatory
@@ -241,20 +245,22 @@ was decided against.
 - Passphrase recovery for `LocalEncryptedFileStore` — deliberately absent
   (see DESIGN.md), but the backup/rotation *runbook* for users is not yet
   written. Should exist before recommending this to anyone non-technical.
-- Packaged distribution (npm publish, binary, Docker image).
+- Packaged distribution via npm publish or standalone binary (hardened Docker
+  image and Compose stack shipped via `Dockerfile`, `compose.yml`, and
+  `docs/DOCKER.md`).
 
 ## Process gaps worth closing (not code, but real risk)
 
 Tracked as GitHub issues (label: `backlog`) rather than left as prose here —
 see https://github.com/OptOutOS/optoutos/issues?q=is%3Aopen+label%3Abacklog
-for the current live list. As of 2026-09-10:
+for the current live list. Snapshot (updated 2026-12-15):
 
 - [#7](https://github.com/OptOutOS/optoutos/issues/7) Recheck Spokeo
   `/optout` reachability; unhold candidateId threading.
 - [#8](https://github.com/OptOutOS/optoutos/issues/8) First real, verified
   end-to-end broker removal submission.
-- [#9](https://github.com/OptOutOS/optoutos/issues/9) Email-based removal
-  path (last-resort fallback).
+- ~~[#9](https://github.com/OptOutOS/optoutos/issues/9) Email-based removal
+  path~~ — ✅ shipped (2026-12-14).
 - [#10](https://github.com/OptOutOS/optoutos/issues/10) Autonomous/
   background work has no delivery guarantee to `main` — found 2026-09-10
   when 20 orphaned git worktrees (2 with real unmerged work) turned up

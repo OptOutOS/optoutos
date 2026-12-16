@@ -298,11 +298,16 @@ isn't enough to safely default into BWS mode); otherwise falls back to
 memory, is never logged (redacted `toString`/`toJSON`), and auto-expires
 after 15 minutes idle.
 
-**Security posture:** the server binds to `127.0.0.1` only — never
-`0.0.0.0` — matching the CLI's local-first trust model exactly. No
-remote-access mode is planned; a user wanting remote access is expected
-to use their own VPN/SSH tunnel, same as any other localhost-only admin
-tool.
+**Security posture (updated 2026-12-14 for hardened Docker & LAN HTTPS):**
+local CLI runs bind to `127.0.0.1:4173` and Docker Compose publishes on
+`127.0.0.1` by default, with encryption in transit enabled by default
+(`OPTOUTOS_TLS=auto` self-signed cert or a custom cert/key pair; plaintext is
+opt-in only behind a loopback reverse proxy). Users who explicitly opt into
+LAN deployment (see `docs/DOCKER.md`) must configure `OPTOUTOS_PUBLISH_HOST`,
+`OPTOUTOS_ALLOWED_ORIGIN`, and (for BWS unlock over LAN)
+`OPTOUTOS_WEB_UNLOCK_SECRET`, backed by fail-closed Origin validation,
+`HttpOnly; SameSite=Strict; Secure` session cookies, strict CSP/clickjacking
+headers, and CIS/DISA STIG container hardening.
 
 **Scope shipped (updated 2026-12-11):**
 - Launch CLI (`apps/web/src/cli.ts`, `npm run web`, default port `4173`,
@@ -394,6 +399,32 @@ tool.
   badges, Review & Request Transparency modal (including Section 4 Email
   Deletion Letter & Follow-Up), live progress polling, manual opt-out
   links, and audit log viewer.
+
+### 13. Repo-native Spec-First SDD & deterministic Vitest harness over external SDD CLIs (2026-12-15)
+**Decision:** Adopt a zero-dependency, repo-native AI-native SDLC
+(`docs/AI_SDLC.md`, `specs/`, trimmed prescriptive `AGENTS.md`, risk-tiered
+PR Evidence Packet, and single-command `npm run verify`) paired with
+deterministic Vitest harness sensors
+(`packages/core/src/architecture-harness.test.ts` and
+`packages/core/src/spec-harness.test.ts`), rather than installing external SDD
+frameworks (`spec-kit`, `OpenSpec`, `BMAD`, or `Kiro`).
+**Why:**
+- **Zero dependency & supply-chain footprint:** Aligns with `THREAT_MODEL.md`
+  and works identically across Hermes, Claude Code, Codex, and human
+  contributors with no Python/`uv`/agent-wrapper lock-in.
+- **Right-sized ceremony (risk-tiered lanes):** Lane 0 (Spike), Lane 1 (Lite
+  TDD-only), and Lane 2 (Full Spec-First SDD) avoid heavy multi-file pipelines
+  on trivial fixes while requiring crisp ~1-page EARS (`SHALL`) contracts on
+  multi-workspace or safety/security-boundary work.
+- **Anti-drift by construction:** Change specs move from `specs/` to
+  `specs/archive/` on completion as historical intent records; executable tests
+  and canonical `docs/` remain the living source of truth (`AGENTS.md` states
+  explicitly that verified code overrides stale prose).
+- **Computational sensors over prose rules:** Workspace layering, per-package
+  Rslint isolation, CI workspace parity, governance doc-path freshness, EARS
+  `SHALL` criteria, zero unresolved `[OPEN:]` markers, and `AC-N` → test-file
+  traceability are all checked deterministically on every `npm run verify` and
+  CI run.
 
 ## Storage backends
 
