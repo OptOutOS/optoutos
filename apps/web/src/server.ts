@@ -60,6 +60,8 @@ import {
   type ImapTransportConfig,
   type ImapReplyQuery,
   type FetchedImapReply,
+  setRuntimeBuiltinSolverConfig,
+  isBuiltinSolverAvailable,
   setRuntimeFlareSolverrConfig,
   setRuntimeTurnstileSolverConfig,
   probeTurnstileSolver,
@@ -328,6 +330,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     idleTimeoutMinutes =
       sessionIdleTimeoutMs > 0 ? Math.round(sessionIdleTimeoutMs / 60_000) : 0;
 
+    setRuntimeBuiltinSolverConfig(
+      savedSettings?.builtinSolverEnabled !== undefined
+        ? { enabled: savedSettings.builtinSolverEnabled }
+        : null,
+    );
     setRuntimeFlareSolverrConfig(
       savedSettings &&
         (savedSettings.flaresolverrUrl !== undefined ||
@@ -531,7 +538,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         ? await probeTurnstileSolver(effective.turnstileSolverUrl)
         : null;
 
+    const builtinSolverEnabled = effective.builtinSolverEnabled;
+    const builtinSolverAvailable = isBuiltinSolverAvailable();
+
     return c.json({
+      builtinSolverEnabled,
+      builtinSolverAvailable,
       flaresolverrConfigured: Boolean(effective.flaresolverrUrl),
       flaresolverrReachable,
       flaresolverrTimeoutMs: effective.flaresolverrTimeoutMs,
@@ -588,6 +600,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const raw = parsed as Record<string, unknown>;
     const patch: HouseholdSettingsPatch = {};
 
+    if ("builtinSolverEnabled" in raw) {
+      if (raw.builtinSolverEnabled !== null && typeof raw.builtinSolverEnabled !== "boolean") {
+        return c.json({ error: "builtinSolverEnabled must be a boolean or null." }, 400);
+      }
+      patch.builtinSolverEnabled = raw.builtinSolverEnabled;
+    }
     if ("flaresolverrUrl" in raw) {
       if (raw.flaresolverrUrl !== null && typeof raw.flaresolverrUrl !== "string") {
         return c.json({ error: "flaresolverrUrl must be a string or null." }, 400);

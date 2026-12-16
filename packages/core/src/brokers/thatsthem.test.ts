@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { setBuiltinSolverExecutorForTesting } from "../builtin-solver.js";
 import {
   ThatsThemAdapter,
   buildThatsThemSearchUrl,
@@ -67,6 +68,36 @@ describe("parseThatsThemResults", () => {
     expect(candidates[1]?.observedCity).toBe("Seattle");
     expect(candidates[1]?.observedState).toBe("WA");
     expect(candidates[1]?.observedZip).toBe("98104");
+  });
+
+  it("parses redesigned 2026 Tailwind .record cards with base64 x-href, Lives in, Born age, and Current Address", () => {
+    const encodedHref = Buffer.from("/name/Avery-Exampleton", "utf8").toString("base64");
+    const html = `
+      <div class="record">
+        <div>
+          <h2><span x-href="${encodedHref}" role="link">Avery Exampleton</span></h2>
+          <p>Known as: Avery J. Exampleton • A. Exampleton</p>
+          <p>Lives in Austin, TX</p>
+          <p>Born April 1984 (42 years old)</p>
+        </div>
+        <div>
+          <h3>Current Address:</h3>
+          <p>742 Evergreen Terrace Austin, TX 78701</p>
+        </div>
+      </div>
+    `;
+    const candidates = parseThatsThemResults(html);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
+      candidateId: "/name/Avery-Exampleton",
+      profileUrl: "https://thatsthem.com/name/Avery-Exampleton",
+      observedName: "Avery Exampleton",
+      observedAgeRange: "42",
+      observedCity: "Austin",
+      observedState: "TX",
+      observedZip: "78701",
+      extra: { aliases: "Avery J. Exampleton • A. Exampleton" },
+    });
   });
 
   it("returns [] for HTML without .record cards", () => {
@@ -175,26 +206,80 @@ describe("ThatsThemAdapter.search", () => {
   });
 
   it("fails closed with TURNSTILE_CHALLENGE when Confirm you're human appears without solver", async () => {
-    const adapter = new ThatsThemAdapter();
-    const page = {
-      goto: vi.fn(async () => ({ status: () => 200 })),
-      waitForTimeout: vi.fn(async () => {}),
-      content: vi.fn(
-        async () =>
-          "<title>Checking your browser</title><body>Confirm you're human<script src='/sentinel/s.js'></script></body>",
-      ),
-      locator: vi.fn(() => ({ count: vi.fn(async () => 0) })),
-    };
+    const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
+    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    try {
+      const adapter = new ThatsThemAdapter();
+      const page = {
+        goto: vi.fn(async () => ({ status: () => 200 })),
+        waitForTimeout: vi.fn(async () => {}),
+        content: vi.fn(
+          async () =>
+            "<title>Checking your browser</title><body>Confirm you're human<script src='/sentinel/s.js'></script></body>",
+        ),
+        locator: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+      };
 
-    await expect(
-      adapter.search(page as never, {
+      await expect(
+        adapter.search(page as never, {
+          firstName: "John",
+          lastName: "Smith",
+          addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
+        }),
+      ).rejects.toMatchObject({
+        name: "SearchBlockedError",
+        code: "TURNSTILE_CHALLENGE",
+      });
+    } finally {
+      if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+      else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+    }
+  });
+
+  it("uses built-in solver out of the box to clear Sentinel Turnstile and parse results directly (AC-4)", async () => {
+    const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
+    const prevTs = process.env.TURNSTILE_SOLVER_URL;
+    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    delete process.env.TURNSTILE_SOLVER_URL;
+    const builtinPage = vi.fn(async (url: string) => ({
+      url,
+      status: 200,
+      headers: {},
+      response: `<div class="record"><div class="name"><a href="/name/John-Smith/Seattle-WA">John Smith</a></div><div class="age">42 years old</div><div class="address"><span class="street">100 Pine St</span> <span class="city">Seattle</span>, <span class="state">WA</span></div></div>`,
+      cookies: [],
+      userAgent: "Mozilla/5.0",
+    }));
+    setBuiltinSolverExecutorForTesting({
+      solvePage: builtinPage,
+      solveTurnstile: async () => ({ token: "stub-token-aaaaaaa", elapsedSeconds: 1 }),
+    });
+    try {
+      const adapter = new ThatsThemAdapter();
+      const page = {
+        goto: vi.fn(async () => ({ status: () => 403 })),
+        waitForTimeout: vi.fn(async () => {}),
+        content: vi.fn(
+          async () =>
+            "<title>Checking your browser</title><body>Confirm you're human<script src='/sentinel/s.js'></script></body>",
+        ),
+        locator: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+      };
+
+      const results = await adapter.search(page as never, {
         firstName: "John",
         lastName: "Smith",
         addresses: [{ street: "", city: "Seattle", state: "WA", zip: "", country: "US" }],
-      }),
-    ).rejects.toMatchObject({
-      name: "SearchBlockedError",
-      code: "TURNSTILE_CHALLENGE",
-    });
+      });
+
+      expect(builtinPage).toHaveBeenCalledOnce();
+      expect(results).toHaveLength(1);
+      expect(results[0]?.observedName).toBe("John Smith");
+    } finally {
+      setBuiltinSolverExecutorForTesting(null);
+      if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+      else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+      if (prevTs === undefined) delete process.env.TURNSTILE_SOLVER_URL;
+      else process.env.TURNSTILE_SOLVER_URL = prevTs;
+    }
   });
 });

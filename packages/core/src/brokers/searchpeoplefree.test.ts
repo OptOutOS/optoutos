@@ -106,36 +106,50 @@ describe("SearchPeopleFREE AC-2: minimal search URL, disclosure, parsing, and so
     expect(results).toHaveLength(1);
   });
 
-  it("fails closed without FlareSolverr when Playwright sees HTTP 403 or a Cloudflare challenge", async () => {
+  it("fails closed without FlareSolverr or built-in solver when Playwright sees HTTP 403 or a Cloudflare challenge", async () => {
+    const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
     delete process.env.FLARESOLVERR_URL;
-    for (const page of [
-      fakePage({ status: 403 }),
-      fakePage({ html: '<html><title>Just a moment...</title><body>checking your browser</body></html>' }),
-    ]) {
-      await expect(new SearchPeopleFreeAdapter().search(page as never, profile)).rejects.toMatchObject({
-        name: "SearchBlockedError",
-        code: "ANTIBOT_BLOCKED",
-        transport: "playwright",
-      });
+    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    try {
+      for (const page of [
+        fakePage({ status: 403 }),
+        fakePage({ html: '<html><title>Just a moment...</title><body>checking your browser</body></html>' }),
+      ]) {
+        await expect(new SearchPeopleFreeAdapter().search(page as never, profile)).rejects.toMatchObject({
+          name: "SearchBlockedError",
+          code: "ANTIBOT_BLOCKED",
+          transport: "playwright",
+        });
+      }
+      expect(flareSolveMock).not.toHaveBeenCalled();
+    } finally {
+      if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+      else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
     }
-    expect(flareSolveMock).not.toHaveBeenCalled();
   });
 
   it("fails closed if the FlareSolverr response remains challenged or solve throws", async () => {
+    const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
     process.env.FLARESOLVERR_URL = "http://solver.example";
-    const page = fakePage({ status: 403, html: "<html>cf-turnstile</html>" });
-    flareSolveMock.mockResolvedValueOnce({ status: 200, response: '<html><title>Just a moment...</title>cf-turnstile</html>' });
-    await expect(new SearchPeopleFreeAdapter().search(page as never, profile)).rejects.toMatchObject({
-      code: "ANTIBOT_BLOCKED",
-      transport: "flaresolverr",
-    });
-    const cause = new Error("solver unavailable");
-    flareSolveMock.mockRejectedValueOnce(cause);
-    await expect(new SearchPeopleFreeAdapter().search(page as never, profile)).rejects.toMatchObject({
-      code: "ANTIBOT_BLOCKED",
-      transport: "flaresolverr",
-      cause,
-    });
+    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    try {
+      const page = fakePage({ status: 403, html: "<html>cf-turnstile</html>" });
+      flareSolveMock.mockResolvedValueOnce({ status: 200, response: '<html><title>Just a moment...</title>cf-turnstile</html>' });
+      await expect(new SearchPeopleFreeAdapter().search(page as never, profile)).rejects.toMatchObject({
+        code: "ANTIBOT_BLOCKED",
+        transport: "flaresolverr",
+      });
+      const cause = new Error("solver unavailable");
+      flareSolveMock.mockRejectedValueOnce(cause);
+      await expect(new SearchPeopleFreeAdapter().search(page as never, profile)).rejects.toMatchObject({
+        code: "ANTIBOT_BLOCKED",
+        transport: "flaresolverr",
+        cause,
+      });
+    } finally {
+      if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+      else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+    }
   });
 
   it("publishes the verified compliance, search, and opt-out metadata", () => {

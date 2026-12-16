@@ -6,7 +6,7 @@ import {
   type SearchRequestDescription,
 } from "./types.js";
 import type { PiiProfile } from "../pii.js";
-import { getFlareSolverrClientFromEnv } from "../flaresolverr.js";
+import { resolveChallengePageSolver } from "../builtin-solver.js";
 import { hasAntiBotMarkerOnPage } from "./detection.js";
 import * as cheerio from "cheerio";
 import type { SearchCandidate } from "./matching.js";
@@ -162,7 +162,7 @@ export class AdvancedBackgroundChecksAdapter implements BrokerAdapter {
   readonly searchFields = ["firstName", "lastName"] as const;
   readonly searchCapability = "requires_flaresolverr" as const;
   readonly searchCapabilityReason =
-    "Cloudflare passive JS challenge blocks direct search; parser is ready and runs automatically when FLARESOLVERR_URL is set.";
+    "Cloudflare JS challenge blocks direct headless search; solved automatically via the built-in patchright solver (or optional FLARESOLVERR_URL override).";
   readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
     "Advanced Background Checks protects /opt-out with reCAPTCHA and requires clicking an emailed continuation link.";
@@ -175,9 +175,10 @@ export class AdvancedBackgroundChecksAdapter implements BrokerAdapter {
     const valuesSent: Record<string, string> = {};
     if (firstName) valuesSent.firstName = firstName;
     if (lastName) valuesSent.lastName = lastName;
+    const solver = resolveChallengePageSolver();
     return {
       targetUrl,
-      transport: getFlareSolverrClientFromEnv() ? "flaresolverr" : "none",
+      transport: solver ? solver.transport : "none",
       fieldsSent: ["firstName", "lastName"],
       valuesSent,
     };
@@ -191,23 +192,31 @@ export class AdvancedBackgroundChecksAdapter implements BrokerAdapter {
     const term = `${firstName}-${lastName}`.replace(/\s+/g, "-");
     const targetUrl = `${this.searchUrl}find/name/${encodeURIComponent(term)}`;
 
-    const flareSolverr = getFlareSolverrClientFromEnv();
-    if (!flareSolverr) {
+    const solver = resolveChallengePageSolver();
+    if (!solver) {
       throw new SearchBlockedError(
         "FLARESOLVERR_NOT_CONFIGURED",
-        "Requires FlareSolverr (FLARESOLVERR_URL not set) to clear Cloudflare JS check — did not search.",
+        "Requires the built-in Cloudflare solver (enabled by default) or FLARESOLVERR_URL to clear Cloudflare JS check — did not search.",
         { transport: "none", targetUrl },
       );
     }
 
     try {
-      const solution = await flareSolverr.solve(targetUrl);
+      const solution = await solver.solve(targetUrl);
+      if (solution.status === 429) {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          "Advanced Background Checks returned HTTP 429 / Too many requests.",
+          { transport: solver.transport, targetUrl },
+        );
+      }
       return parseAdvancedBackgroundChecksResults(solution.response);
     } catch (err) {
+      if (err instanceof SearchBlockedError) throw err;
       throw new SearchBlockedError(
         "FLARESOLVERR_FAILED",
-        `FlareSolverr search failed or remained challenged: ${err instanceof Error ? err.message : String(err)}`,
-        { transport: "flaresolverr", targetUrl },
+        `Cloudflare challenge solver failed or page remained challenged: ${err instanceof Error ? err.message : String(err)}`,
+        { transport: solver.transport, targetUrl, cause: err },
       );
     }
   }
