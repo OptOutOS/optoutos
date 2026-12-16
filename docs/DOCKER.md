@@ -67,7 +67,20 @@ the box (`OPTOUTOS_BUILTIN_SOLVER=1` default). The container image includes
 `Xvfb` and reuses `/ms-playwright` Chromium — no extra sidecar containers or
 idle RAM are needed for `thatsthem`, `advancedbackgroundchecks`, `beenverified`,
 `searchpeoplefree`, `spokeo`, or `infotracer`. Disable it anytime via
-`OPTOUTOS_BUILTIN_SOLVER=0` or the Web UI **Settings** modal.
+`OPTOUTOS_BUILTIN_SOLVER=0` in `.env` (passed through by `compose.yml`) or the
+Web UI **Settings** modal.
+
+> **Linux kernel requirement (`>= 3.17`):** Headed Chromium under `Xvfb` inside
+> the `mcr.microsoft.com/playwright:v1.66.0-noble` (Ubuntu 24.04 / glibc 2.39)
+> image calls glibc's `arc4random()`, which requires the `getrandom(2)` syscall
+> introduced in **Linux kernel 3.17**. On older NAS kernels (for example,
+> Synology DS916+ running Linux 3.10), headless Playwright search works normally,
+> while headed Chromium aborts at startup (`Fatal glibc error: cannot get entropy
+> for arc4random`). OptOutOS automatically detects Linux `< 3.17` with glibc
+> `>= 2.36`, reports the built-in solver as unavailable (`Kernel <3.17`), and
+> skips it without launching Chromium. On those hosts, use the internal
+> `--profile flaresolverr` sidecar (whose base image uses an older glibc) for
+> Cloudflare JS challenges such as `advancedbackgroundchecks`.
 
 If you prefer an external FlareSolverr / Byparr sidecar override, enable the
 internal-only `flaresolverr` profile (no ports published to the host):

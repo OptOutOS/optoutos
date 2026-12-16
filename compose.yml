@@ -64,6 +64,8 @@ services:
       OPTOUTOS_BWS_SECRET_ID: ${OPTOUTOS_BWS_SECRET_ID:-}
       # Required when accessing over LAN or a reverse proxy (exact origin, e.g. https://<nas-ip>:4173 or https://<fqdn>):
       OPTOUTOS_ALLOWED_ORIGIN: ${OPTOUTOS_ALLOWED_ORIGIN:-}
+      # Built-in on-demand patchright solver (default ON; set to "0" to disable; auto-skipped on Linux < 3.17):
+      OPTOUTOS_BUILTIN_SOLVER: ${OPTOUTOS_BUILTIN_SOLVER:-}
       # Optional self-hosted solver endpoints (FlareSolverr or drop-in Byparr):
       FLARESOLVERR_URL: ${FLARESOLVERR_URL:-}
       FLARESOLVERR_TIMEOUT_MS: ${FLARESOLVERR_TIMEOUT_MS:-90000}
@@ -98,6 +100,7 @@ services:
       BWS_ACCESS_TOKEN: ${BWS_ACCESS_TOKEN:-}
       OPTOUTOS_BWS_SECRET_ID: ${OPTOUTOS_BWS_SECRET_ID:-}
       OPTOUTOS_PASSPHRASE: ${OPTOUTOS_PASSPHRASE:-}
+      OPTOUTOS_BUILTIN_SOLVER: ${OPTOUTOS_BUILTIN_SOLVER:-}
       FLARESOLVERR_URL: ${FLARESOLVERR_URL:-}
       FLARESOLVERR_TIMEOUT_MS: ${FLARESOLVERR_TIMEOUT_MS:-90000}
       TURNSTILE_SOLVER_URL: ${TURNSTILE_SOLVER_URL:-}
