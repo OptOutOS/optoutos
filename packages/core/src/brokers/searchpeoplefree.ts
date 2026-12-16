@@ -19,11 +19,15 @@ import {
 } from "./types.js";
 
 function slugLower(raw: string): string {
-  return raw
+  const replaced = raw
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/[^a-z0-9]+/g, "-");
+  let start = 0;
+  let end = replaced.length;
+  while (start < end && replaced.charCodeAt(start) === 45) start += 1;
+  while (end > start && replaced.charCodeAt(end - 1) === 45) end -= 1;
+  return replaced.slice(start, end);
 }
 
 /**

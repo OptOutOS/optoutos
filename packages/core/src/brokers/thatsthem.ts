@@ -60,7 +60,12 @@ export function detectThatsThemWafState(html: string): ThatsThemWafState {
   ) {
     return "turnstile";
   }
-  if (/checking your browser/i.test(html) || /verification complete.*redirecting/i.test(html)) {
+  if (/checking your browser/i.test(html)) {
+    return "checking";
+  }
+  const lower = html.toLowerCase();
+  const vcIndex = lower.indexOf("verification complete");
+  if (vcIndex !== -1 && lower.indexOf("redirecting", vcIndex) !== -1) {
     return "checking";
   }
   return "ok";

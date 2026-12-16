@@ -518,9 +518,21 @@ function runExclusive<T>(task: () => Promise<T>): Promise<T> {
   });
 }
 
+export function isCloudflareChallengeFrameUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname.toLowerCase() === "challenges.cloudflare.com"
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function clickCloudflareFrames(page: import("patchright").Page): Promise<void> {
   for (const frame of page.frames()) {
-    if (!frame.url().includes("challenges.cloudflare.com")) continue;
+    if (!isCloudflareChallengeFrameUrl(frame.url())) continue;
     try {
       const el = await frame.frameElement();
       const box = await el.boundingBox();

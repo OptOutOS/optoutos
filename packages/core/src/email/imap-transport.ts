@@ -1,5 +1,6 @@
 import * as net from "node:net";
 import * as tls from "node:tls";
+import * as cheerio from "cheerio";
 import { hasControlCharacters, validateMailHost } from "./aliases.js";
 import { MAX_REPLY_CHARS } from "./reply-classifier.js";
 
@@ -83,18 +84,15 @@ function decodeQuotedPrintable(input: string): string {
 }
 
 function stripHtmlToPlainText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+  const $ = cheerio.load(html);
+  $("script, style, noscript").remove();
+  $("br").replaceWith("\n");
+  $("p, div, li, tr, h1, h2, h3, h4, h5, h6").each((_i, el) => {
+    $(el).append("\n");
+  });
+  return $.root()
+    .text()
+    .replace(/\u00a0/g, " ")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

@@ -196,4 +196,18 @@ describe("imap-transport", () => {
       ),
     ).toBe(false);
   });
+
+  it("strips malformed script/style end tags and avoids double-unescaping HTML entities", () => {
+    const html = [
+      "<html><body>",
+      "<script>alert('xss')</script >",
+      "<style>body { color: red; }</style >",
+      "<p>Your record has been removed &amp;lt;confirmed&amp;gt;.</p>",
+      "</body></html>",
+    ].join("");
+    const text = extractPlainTextFromEmailBody(html, { "content-type": "text/html; charset=utf-8" });
+    expect(text).not.toContain("alert");
+    expect(text).not.toContain("color: red");
+    expect(text).toContain("Your record has been removed &lt;confirmed&gt;.");
+  });
 });

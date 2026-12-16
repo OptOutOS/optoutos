@@ -116,6 +116,14 @@ export function detectAmbiguousMatches(
   };
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 /**
  * Canonicalizes a broker profile URL for dismissal matching so query params,
  * fragments, host casing, and trailing slashes do not defeat suppression.
@@ -124,10 +132,10 @@ export function normalizeProfileUrlForDismissal(url: string | undefined): string
   if (!url || !url.trim()) return undefined;
   try {
     const parsed = new URL(url.trim());
-    const pathname = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+    const pathname = stripTrailingSlashes(parsed.pathname).toLowerCase();
     return `${parsed.protocol.toLowerCase()}//${parsed.hostname.toLowerCase()}${pathname}`;
   } catch {
-    return url.trim().replace(/\/+$/, "").toLowerCase();
+    return stripTrailingSlashes(url.trim()).toLowerCase();
   }
 }
 

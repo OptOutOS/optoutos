@@ -33,6 +33,25 @@ export type InfoTracerPageState =
  *   `.cf-turnstile` + `onRmdTurnstileOk`).
  * - `zero_results`: Explicit zero-records message after submission.
  */
+function hasAwsWafScriptOrigin(html: string): boolean {
+  const $ = cheerio.load(html);
+  let found = false;
+  $("script[src], iframe[src], link[href]").each((_i, el) => {
+    if (found) return;
+    const raw = ($(el).attr("src") ?? $(el).attr("href") ?? "").trim();
+    if (!raw) return;
+    try {
+      const host = new URL(raw, "https://infotracer.com").hostname.toLowerCase();
+      if (host === "awswaf.com" || host.endsWith(".awswaf.com")) {
+        found = true;
+      }
+    } catch {
+      // Ignore malformed attribute URLs.
+    }
+  });
+  return found;
+}
+
 export function classifyInfoTracerPage(html: string, status = 200): InfoTracerPageState {
   if (status === 429 || /too many requests/i.test(html)) {
     return "rate_limited";
@@ -45,7 +64,7 @@ export function classifyInfoTracerPage(html: string, status = 200): InfoTracerPa
   }
   if (
     /id=["']are-you["']|extra human verification|are you human\?/i.test(html) ||
-    (/awswaf\.com/i.test(html) && !/id=["']optoutform["']/i.test(html))
+    (hasAwsWafScriptOrigin(html) && !/id=["']optoutform["']/i.test(html))
   ) {
     return "aws_waf";
   }
