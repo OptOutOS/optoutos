@@ -2002,6 +2002,77 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     return c.json(entries);
   });
 
+  app.get("/api/people/:id/logs/export", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const personId = c.req.param("id");
+    const people = await listPeople(ctx.store);
+    if (!people.some((p) => p.id === personId)) {
+      return c.json({ error: "Person not found" }, 404);
+    }
+
+    const format = (c.req.query("format") ?? "json").toLowerCase();
+    if (format !== "json" && format !== "text") {
+      return c.json({ error: "Unsupported format. Use 'json' or 'text'." }, 400);
+    }
+
+    const logger = new JsonlRunLogger(ctx.logPath);
+    const entries = (await logger.readAll())
+      .filter((entry) => entry.personId === personId)
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+
+    const latestByBroker: Record<string, (typeof entries)[number]> = {};
+    for (const entry of entries) {
+      if (!Object.hasOwn(latestByBroker, entry.broker)) {
+        latestByBroker[entry.broker] = entry;
+      }
+    }
+
+    const exportedAt = new Date().toISOString();
+    const safePersonPrefix = personId.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 12) || "person";
+
+    if (format === "text") {
+      const lines = [
+        `OptOutOS PII-Free Audit Summary (personId: ${personId}, exported: ${exportedAt}, entries: ${entries.length})`,
+        "",
+      ];
+      const brokerIds = Object.keys(latestByBroker).sort();
+      if (brokerIds.length === 0) {
+        lines.push("No logged broker runs yet.");
+      } else {
+        for (const brokerId of brokerIds) {
+          const latest = latestByBroker[brokerId];
+          const details: string[] = [];
+          if (latest.error) details.push(`error=${latest.error}`);
+          for (const [k, v] of Object.entries(latest.evidence ?? {})) {
+            details.push(`${k}=${String(v)}`);
+          }
+          const suffix = details.length > 0 ? ` | ${details.join(", ")}` : "";
+          lines.push(`- ${brokerId}: ${latest.status} (${latest.timestamp})${suffix}`);
+        }
+      }
+      return c.text(lines.join("\n"), 200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+    }
+
+    const bundle = {
+      schemaVersion: 1,
+      exportedAt,
+      personId,
+      entryCount: entries.length,
+      latestByBroker,
+      entries,
+    };
+    return c.body(JSON.stringify(bundle, null, 2), 200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Disposition": `attachment; filename="optoutos-audit-${safePersonPrefix}.json"`,
+      "Cache-Control": "no-store",
+    });
+  });
+
   app.get("/api/people/:id/runs", async (c) => {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
