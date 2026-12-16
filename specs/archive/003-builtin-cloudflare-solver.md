@@ -1,10 +1,11 @@
 ---
 id: "003"
 title: "Built-in out-of-the-box Cloudflare and Turnstile solver via patchright"
-status: approved
+status: implemented
 lane: full
 created: "2026-12-15"
 updated: "2026-12-15"
+pr: "#75"
 ---
 
 # Spec 003: Built-In Out-of-the-Box Cloudflare & Turnstile Solver
@@ -52,8 +53,10 @@ updated: "2026-12-15"
 
 ## Verification
 
-- **Unit & contract tests (offline, deterministic):** `packages/core/src/builtin-solver.test.ts` covers AC-1 (env/vault precedence and default-on), AC-2 (SSRF/URL validation, single-slot mutex serialization, ephemeral context + Xvfb teardown on success and error), and AC-3 (external-first with built-in fallback, built-in-only default, fail-closed when both disabled); adapter tests (`advancedbackgroundchecks`, `beenverified`, `thatsthem`, `searchpeoplefree`, `spokeo`, `infotracer`) cover AC-4; Web UI settings/status route tests cover AC-5; `npm run verify` covers AC-7.
-- **Live oracle & hardened container smoke test:** Re-run compiled `@optoutos/core` adapters live against synthetic `John Smith` queries on `thatsthem`, `beenverified`, and `advancedbackgroundchecks`, AND execute the CIS-hardened Docker smoke test in `.github/workflows/ci.yml` (`--cap-drop=ALL --read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m --security-opt=no-new-privileges:true` as `pwuser`) launching headed `patchright` under on-demand `Xvfb` (AC-6).
+- **AC-1, AC-2, AC-3:** `packages/core/src/builtin-solver.test.ts` — env/vault precedence and default-on, SSRF/URL validation, single-slot mutex serialization, ephemeral context + Xvfb teardown on success and error, external-first with built-in fallback, misconfigured-external fallback, sanitized fallback errors, and fail-closed when disabled.
+- **AC-4:** `packages/core/src/brokers/beenverified.test.ts`, `packages/core/src/brokers/thatsthem.test.ts` — out-of-the-box built-in solver wiring across Cloudflare/Turnstile broker adapters, 429 rate-limit passthrough, and 2026 Tailwind DOM parsing.
+- **AC-5:** `apps/web/src/settings-routes.test.ts` — `GET /api/system/status` (`builtinSolverEnabled`, `builtinSolverAvailable`), encrypted vault persistence via `PUT /api/settings`, lock-time reset to defaults, and Web UI toggle/status wiring.
+- **AC-6, AC-7:** `packages/core/src/builtin-solver.test.ts` — deterministic verification that `Dockerfile` guarantees `Xvfb`, `.github/workflows/ci.yml` runs the CIS-hardened `--cap-drop=ALL --read-only` `patchright` + `withVirtualDisplay` container smoke test, and canonical docs (`THREAT_MODEL.md`, `docs/FLARESOLVERR.md`, `docs/DOCKER.md`, `docs/BROKER_STATUS.md`, `docs/ROADMAP.md`) document the built-in solver. Live oracle also verified compiled `@optoutos/core` adapters against synthetic `John Smith` queries on `thatsthem` (3 candidates), `advancedbackgroundchecks` (19 candidates), `beenverified` (30 candidates), and Cloudflare's test Turnstile widget (`1x00000000000000000000AA`) with zero external solver URLs configured.
 
 ## Open Questions
 

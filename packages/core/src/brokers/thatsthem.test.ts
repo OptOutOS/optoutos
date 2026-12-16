@@ -236,7 +236,7 @@ describe("ThatsThemAdapter.search", () => {
     }
   });
 
-  it("uses built-in solver out of the box to clear Sentinel Turnstile and parse results directly", async () => {
+  it("uses built-in solver out of the box to clear Sentinel Turnstile and parse results directly (AC-4)", async () => {
     const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
     const prevTs = process.env.TURNSTILE_SOLVER_URL;
     delete process.env.OPTOUTOS_BUILTIN_SOLVER;

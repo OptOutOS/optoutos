@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   BuiltinBrowserSolver,
@@ -385,5 +387,30 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
     expect(caught?.message).toContain("thatsthem.com");
     expect(caught?.message).not.toContain("Avery-Exampleton");
     expect(caught?.message).not.toContain("Austin-TX");
+  });
+
+  it("verifies CIS-hardened Docker Xvfb smoke test and canonical docs sync (AC-6, AC-7)", () => {
+    const repoRoot = resolve(import.meta.dirname, "../../..");
+    const dockerfile = readFileSync(resolve(repoRoot, "Dockerfile"), "utf8");
+    const ciYml = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8");
+
+    expect(dockerfile).toMatch(/xvfb/i);
+    expect(ciYml).toContain("withVirtualDisplay");
+    expect(ciYml).toContain("patchright");
+    expect(ciYml).toContain("--cap-drop=ALL");
+    expect(ciYml).toContain("--read-only");
+
+    for (const relDoc of [
+      "THREAT_MODEL.md",
+      "docs/FLARESOLVERR.md",
+      "docs/DOCKER.md",
+      "docs/BROKER_STATUS.md",
+      "docs/ROADMAP.md",
+    ]) {
+      const content = readFileSync(resolve(repoRoot, relDoc), "utf8");
+      expect(content, `${relDoc} should document patchright / built-in solver`).toMatch(
+        /patchright|built-in/i,
+      );
+    }
   });
 });

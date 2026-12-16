@@ -215,7 +215,7 @@ describe("BeenVerifiedAdapter.search", () => {
     expect(results).toEqual([]);
   });
 
-  it("uses built-in patchright solver out of the box when /people/ hits Cloudflare 403 and FLARESOLVERR_URL is unset", async () => {
+  it("uses built-in patchright solver out of the box when /people/ hits Cloudflare 403 and FLARESOLVERR_URL is unset (AC-4)", async () => {
     delete process.env.OPTOUTOS_BUILTIN_SOLVER;
     delete process.env.FLARESOLVERR_URL;
     const fixture = loadFixture();
