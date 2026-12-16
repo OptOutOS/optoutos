@@ -763,7 +763,7 @@ describe("architecture and AI SDLC harness", () => {
 
   it("AC-1: enforces strict workspace layering across the live repository", () => {
     const workspaces = discoverWorkspaces(REPO_ROOT);
-    expect(workspaces.map((ws) => ws.dir)).toEqual(["packages/core", "apps/cli", "apps/web"]);
+    expect(workspaces.map((ws) => ws.dir)).toEqual(["packages/core", "apps/web"]);
 
     const sources = listTrackedWorkspaceSources(REPO_ROOT);
     expect(sources.length).toBeGreaterThan(20);

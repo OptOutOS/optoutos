@@ -9,15 +9,13 @@ decision is made (see "Keeping this current" at the bottom).
 
 ```
 packages/core     — broker registry, removal engine, PII-source abstraction,
-                     multi-person household store, Playwright/FlareSolverr
-                     adapters (shared by every surface)
-apps/cli          — local-first CLI client (built, working)
-apps/web          — local-only web GUI (Hono; built, working — BWS and
-                     passphrase unlock, household and relationship CRUD,
-                     broker-status dashboard, issue #15 run control with
-                     search-only default, and non-PII audit log)
-apps/desktop      — (planned) native wrapper, deferred in favor of the
-                     web GUI (see "Web GUI" decision below)
+                     multi-person household store, built-in patchright +
+                     FlareSolverr/Turnstile adapters, email deletion engine
+apps/web          — local-only / LAN HTTPS web GUI (Hono; built, working —
+                     BWS and passphrase unlock, household and relationship
+                     CRUD, broker-status dashboard, search-only default run
+                     control, Review & Request Transparency, automated SMTP /
+                     IMAPS email deletion, and PII-free audit log export)
 apps/cloud        — (scaffolded, de-scoped) Terraform + Lambda for
                      self-hosted scheduled runs — see "Local-first pivot" below
 ```

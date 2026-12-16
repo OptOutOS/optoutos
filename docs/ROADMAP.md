@@ -102,11 +102,6 @@ end-to-end verified removals on most brokers still remain ahead.
   `logging/run-logger.ts` with recursive evidence-value scrubbing and
   torn-line recovery), and **CI repo-hygiene leak-check guardrail**
   (`repo-hygiene.test.ts`).
-- `apps/cli`: `list-brokers`, `run` (profile-file or household-backed,
-  dry-run by default, PII-redacted stdout by default with `--show-pii`
-  opt-in, honoring vault settings, dismissals, and run logging), `person
-  add/edit/list/link`, `schedule-run` (`--store`, `--broker`, `--execute`,
-  honoring vault settings, dismissals, and reload-merge saves).
 - `apps/web`: Hono 5 local/LAN Web UI (`127.0.0.1:4173`, `npm run web`)
   with default HTTPS, `HttpOnly; SameSite=Strict; Secure` session cookies,
   configurable inactivity auto-lock (which also cancels in-flight browser
@@ -115,19 +110,20 @@ end-to-end verified removals on most brokers still remain ahead.
   unlock guard (`OPTOUTOS_WEB_UNLOCK_SECRET`), authenticated
   `/api/system/status` probes, encrypted **Settings** modal, household and
   relationship CRUD, per-person broker dashboard, search-only-by-default
-  run control, Review & Request Transparency modal, and non-PII audit log
-  viewer.
+  run control, Review & Request Transparency modal, automated SMTP/IMAPS
+  email deletion, and non-PII audit log viewer + Copy Summary / Export JSON.
+  *(The standalone `apps/cli` wrapper was retired so OptOutOS ships one
+  cohesive Web UI surface backed by `@optoutos/core`.)*
 - **Tooling**: linting on **Rslint** (`@rslint/core`) with TypeScript 7.0
   native `.ts` config loading on Node 22.
 - CI/security: GitHub Actions CI (`Security` [npm audit, Gitleaks, Semgrep],
   `lint`, `typecheck`, `build`, `node --check public/app.js`, and `test`
-  across `packages/core`, `apps/cli`, and `apps/web`, plus CIS-hardened
+  across `packages/core` and `apps/web`, plus CIS-hardened
   Docker image build with Trivy CVE scans, `--cap-drop=ALL --read-only`
-  Playwright, default-HTTPS, and DISA STIG header smoke test), Dependabot
+  Playwright/patchright, default-HTTPS, and DISA STIG header smoke test), Dependabot
   alerts and version updates, deterministic Vitest hygiene/architecture/spec
   harness sensors (`repo-hygiene.test.ts`, `architecture-harness.test.ts`, and
-  `spec-harness.test.ts`), and **637 tests passing across 68 test files**
-  (507 core + 41 CLI + 89 web). The repository follows GitHub Flow with a
+  `spec-harness.test.ts`). The repository follows GitHub Flow with a
   client-side `.githooks/pre-push` guard and is currently private on GitHub
   Free, so CodeQL is gated on `repository.private == false` (advanced setup
   excluding `__fixtures__/**`, ready if made public) and GitHub branch

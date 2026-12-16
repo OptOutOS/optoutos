@@ -10,7 +10,7 @@ OptOutOS targets practical compliance with applicable controls from the **CIS Do
 | **4.6** | Add `HEALTHCHECK` instructions to container images | **Implemented** | `Dockerfile` defines `HEALTHCHECK` calling `node /app/apps/web/dist/healthcheck.js` (supports TLS + HTTP). |
 | **4.7** | Do not use update instructions alone in `Dockerfile` | **Implemented** | Base image is pinned (`mcr.microsoft.com/playwright:v1.66.0-noble`); no floating `apt-get update` layers. |
 | **4.9** | Use `COPY` instead of `ADD` in `Dockerfile` | **Implemented** | Only `COPY` is used; `bws` binary is downloaded with pinned SHA-256 verification (`sha256sum -c`). |
-| **5.3** | Restrict Linux kernel capabilities within containers | **Implemented** | `compose.yml` sets `cap_drop: [ALL]` on `optoutos`, `optoutos-cli`, `flaresolverr`, and `byparr` (CI-verified with Playwright). |
+| **5.3** | Restrict Linux kernel capabilities within containers | **Implemented** | `compose.yml` sets `cap_drop: [ALL]` on `optoutos`, `flaresolverr`, and `byparr` (CI-verified with Playwright). |
 | **5.7** | Do not map privileged ports (< 1024) inside containers | **Implemented** | Container listens on unprivileged port `4173`. |
 | **5.10** | Restrict memory usage for container | **Implemented** | `compose.yml` sets `mem_limit: "2g"` (`1g` for solver sidecars) and `shm_size: "1gb"` for Chromium. |
 | **5.12** | Mount the container's root filesystem as read-only | **Implemented** | `compose.yml` sets `read_only: true` with `tmpfs: [/tmp:rw,noexec,nosuid,size=256m]`; mutable state lives only on `/data` (CI-verified with Playwright Chromium). |

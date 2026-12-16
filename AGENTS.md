@@ -6,7 +6,7 @@
 > the stale doc — never overwrite working code to match stale prose.
 
 OptOutOS is a FOSS (AGPL-3.0), local-first, privacy-first TypeScript monorepo
-(`packages/core`, `apps/cli`, `apps/web`) that removes personal data from online
+(`packages/core`, `apps/web`) that removes personal data from online
 data brokers without any central service holding user PII.
 
 ## Where to Look (Progressive Disclosure)
@@ -36,9 +36,9 @@ Always obey these rules; never weaken or bypass them:
    Never pass decrypted household JSON via CLI argv. Enforced by
    `packages/core/src/repo-hygiene.test.ts` and Gitleaks.
 3. **Maintain strict workspace layering.**
-   `apps/cli` and `apps/web` SHALL depend only on `packages/core`, never on each
-   other; `packages/core` SHALL never depend on `apps/*`. Move shared logic into
-   `packages/core`. Enforced by `packages/core/src/architecture-harness.test.ts`.
+   `apps/web` SHALL depend only on `packages/core`; `packages/core` SHALL never
+   depend on `apps/*`. Move shared logic into `packages/core`. Enforced by
+   `packages/core/src/architecture-harness.test.ts`.
 4. **Enforce the anti-bot vs. paywall-bypass split (`THREAT_MODEL.md`).**
    Self-hosted, real-browser solvers (FlareSolverr / Turnstile solver) are
    allowed; paid third-party CAPTCHA APIs (even free tiers) are permanently

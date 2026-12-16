@@ -89,24 +89,12 @@ internal-only `flaresolverr` profile (no ports published to the host):
 FLARESOLVERR_URL=http://flaresolverr:8191 docker compose --profile flaresolverr up -d --build
 ```
 
-## One-shot CLI & recurring `schedule-run`
+## Recurring scheduled checks
 
-Use the `cli` profile for one-shot commands or scheduled re-checks (driven by
-host cron, Windows Task Scheduler, or Synology Task Scheduler):
-
-```bash
-# List registered brokers
-docker compose --profile cli run --rm optoutos-cli list-brokers
-
-# Dry-run scheduled re-check (local encrypted store)
-docker compose --profile cli run --rm optoutos-cli \
-  schedule-run --store /data/household.enc.json
-
-# Dry-run scheduled re-check (BWS mode)
-BWS_ACCESS_TOKEN=... OPTOUTOS_BWS_SECRET_ID=... \
-  docker compose --profile cli run --rm optoutos-cli \
-  schedule-run --bws-secret-id "$OPTOUTOS_BWS_SECRET_ID"
-```
+`@optoutos/core` retains the tested `runScheduledChecks()` scheduling engine
+and `.runs.jsonl` non-PII audit logger (`docs/SCHEDULING.md`) for future
+in-app Web UI scheduling and MCP integration. The standalone `optoutos-cli`
+service was removed so OptOutOS ships a single hardened Web UI container.
 
 ## Encryption in transit, NAS / LAN access, and Let's Encrypt
 

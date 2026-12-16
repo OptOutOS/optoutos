@@ -1,7 +1,7 @@
 import { globalIgnores, js, ts } from "@rslint/core";
 
 // Shared Rslint building blocks for the OptOutOS monorepo. Import this
-// from each package's own rslint.config.ts (packages/core, apps/cli,
+// from each package's own rslint.config.ts (packages/core,
 // apps/web) - don't reference a single root rslint.config.ts via --config
 // from a sub-package. Verified 2026-09-10: a config file needs to live inside
 // (or above, via normal ancestor discovery) the linted package's own

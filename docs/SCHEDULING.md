@@ -68,39 +68,14 @@ PII and you may want to grep/tail it without decrypting your household
 store. If you want it excluded from backups/sync for any reason, treat it
 like any other application log.
 
-## Setting up a recurring job
+## Running scheduled checks
 
-`schedule-run` is a normal one-shot CLI invocation — this project does not
-run its own daemon or scheduler. Wire it up with your OS's own scheduler.
-
-### Linux/macOS (cron)
-
-```cron
-# Every day at 3am, dry-run only (review the log before ever adding --execute)
-0 3 * * * OPTOUTOS_PASSPHRASE="$(cat /path/to/passphrase-file)" \
-  /usr/bin/node /path/to/optoutos/apps/cli/dist/cli.js schedule-run \
-  --store /path/to/household.enc.json >> /path/to/schedule-run.log 2>&1
-```
-
-Never put the passphrase directly in the crontab line — it would be
-readable via `crontab -l` and process listings. Read it from a
-permission-restricted file (`chmod 600`) or your OS keychain instead.
-
-### Windows (Task Scheduler)
-
-Create a Basic Task, daily trigger, action = "Start a program":
-- Program: `node.exe` (or its full path)
-- Arguments: `C:\path\to\optoutos\apps\cli\dist\cli.js schedule-run --store C:\path\to\household.enc.json`
-- Set the `OPTOUTOS_PASSPHRASE` environment variable on the **user account**
-  running the task (System Properties → Environment Variables), not in the
-  task's own Arguments field, for the same reason as above (visible in
-  `Get-Process`/Task Scheduler history otherwise).
-
-### BWS-backed stores
-
-Same idea, but use `--store-bws <secretId>` instead of `--store <path>`,
-and ensure `BWS_ACCESS_TOKEN` is set the same way (environment variable on
-the scheduled task's account, never inline in the command).
+`runScheduledChecks()` and the non-PII `.runs.jsonl` logger live in
+`@optoutos/core` (`packages/core/src/scheduling/` and
+`packages/core/src/logging/run-logger.ts`). The standalone `apps/cli`
+wrapper was dropped in favor of the single Web UI surface (`apps/web`);
+the core scheduling engine remains tested and ready for an in-app Web UI
+scheduler and future MCP integration.
 
 ## `--execute` is still required for real submissions
 

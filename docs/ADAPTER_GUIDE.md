@@ -226,16 +226,15 @@ surfaces `requires_manual_verification` for that case.
 ## Registering the adapter
 
 1. Add the class to `packages/core/src/index.ts`'s export list.
-2. Add it to `apps/cli/src/registry.ts`'s `buildRegistry()`.
+2. Register it in `packages/core/src/brokers/registry.ts`'s `buildRegistry()`.
 3. Add a row to `docs/BROKER_STATUS.md`'s summary table with the real
    observed status and evidence — not "should work."
 4. Write tests FIRST (TDD) — parser tests against a real saved fixture,
    adapter tests for the fail-closed paths (missing fields, anti-bot
    detected, structure changed).
-5. Run the full clean-install gate before considering it done:
+5. Run the full verification gate before considering it done:
    ```sh
-   rm -rf node_modules package-lock.json && npm install
-   npm run lint && npm run typecheck && npm run build && npm test   # in both packages/core and apps/cli
+   npm run verify
    ```
 
 ## Verification discipline (repeating this because it matters most)
