@@ -157,6 +157,71 @@ export function parseSpokeoResults(html: string): SearchCandidate[] {
  * If FLARESOLVERR_URL is not configured, or the fetch still reports a
  * challenge/error, search() fails closed to [] — it never guesses.
  */
+/**
+ * Validates and canonicalizes a Spokeo candidate listing URL strictly to an
+ * HTTPS `spokeo.com` / `www.spokeo.com` origin. Rejects off-origin URLs,
+ * non-HTTPS schemes, and empty paths so opt-out never submits untrusted links.
+ */
+export function resolveSpokeoListingUrl(candidate?: SearchCandidate): string | undefined {
+  if (!candidate) return undefined;
+  const raw = (candidate.profileUrl ?? candidate.candidateId ?? "").trim();
+  if (!raw) return undefined;
+  try {
+    const parsed = raw.startsWith("/")
+      ? new URL(raw, "https://www.spokeo.com")
+      : new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol !== "https:" ||
+      (host !== "www.spokeo.com" && host !== "spokeo.com") ||
+      parsed.pathname === "/" ||
+      parsed.pathname.length < 2
+    ) {
+      return undefined;
+    }
+    return `https://www.spokeo.com${parsed.pathname}${parsed.search}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Detects whether a rendered Spokeo `/optout` page requires Google reCAPTCHA v2.
+ * Live forensic inspection (2026-12-16) confirmed Spokeo lazy-hydrates its
+ * interactive reCAPTCHA v2 checkbox (`size: "normal"`, `type: "image"`) via
+ * chunk `84862` on first user interaction using `"recaptchaKey"` from SSR
+ * `__PRELOADED_STATE__`, and `POST /opt_out` strictly validates that token.
+ */
+export function detectSpokeoOptOutRecaptcha(html: string): boolean {
+  if (!html) return false;
+  if (/"recaptchaKey"\s*:\s*"[^"]+"/.test(html)) {
+    return true;
+  }
+  const $ = cheerio.load(html);
+  if ($(".g-recaptcha, #g-recaptcha, textarea[name='g-recaptcha-response']").length > 0) {
+    return true;
+  }
+  let hasRecaptchaFrame = false;
+  $("iframe[src], script[src]").each((_i, el) => {
+    if (hasRecaptchaFrame) return;
+    const raw = ($(el).attr("src") ?? "").trim();
+    if (!raw) return;
+    try {
+      const parsed = new URL(raw, "https://www.spokeo.com");
+      const host = parsed.hostname.toLowerCase();
+      if (
+        (host === "www.google.com" || host === "www.recaptcha.net") &&
+        parsed.pathname.toLowerCase().startsWith("/recaptcha/")
+      ) {
+        hasRecaptchaFrame = true;
+      }
+    } catch {
+      // Ignore malformed attribute URLs.
+    }
+  });
+  return hasRecaptchaFrame;
+}
+
 export class SpokeoAdapter implements BrokerAdapter {
   readonly brokerId = "spokeo";
   readonly brokerName = "Spokeo";
@@ -165,14 +230,14 @@ export class SpokeoAdapter implements BrokerAdapter {
   readonly complianceSource = "spokeo.com/privacy-policy (revised 2026-10-20), verified 2026-12-14";
   readonly method = "form" as const;
   readonly searchUrl = "https://www.spokeo.com";
-  readonly optOutUrl = "https://spokeo.com/optout";
+  readonly optOutUrl = "https://www.spokeo.com/optout";
   readonly requiredFields = ["emails"] as const;
   readonly searchFields = ["firstName", "lastName", "addresses"] as const;
   readonly searchCapability = "working" as const;
   readonly searchCapabilityReason = "Live Playwright name + city/state search (with FlareSolverr fallback if challenged).";
-  readonly optOutCapability = "manual_email" as const;
+  readonly optOutCapability = "manual_captcha" as const;
   readonly optOutCapabilityReason =
-    "Spokeo requires pasting the verified listing URL and your email at spokeo.com/optout, then clicking the emailed confirmation link.";
+    "Spokeo's /optout form (POST /opt_out) requires an interactive Google reCAPTCHA v2 checkbox plus clicking an emailed confirmation link. Use the verified listing URL at spokeo.com/optout or send a match-gated compliance email to privacy@spokeo.com.";
 
   describeSearchRequest(minimalProfile: Partial<PiiProfile>): SearchRequestDescription {
     const addr = minimalProfile.addresses?.[0];
@@ -302,34 +367,103 @@ export class SpokeoAdapter implements BrokerAdapter {
     }
   }
 
-  async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
+  async optOut(
+    page: Page,
+    profile: Partial<PiiProfile>,
+    candidate?: SearchCandidate,
+  ): Promise<RemovalResult> {
     const timestamp = new Date().toISOString();
-    const email = profile.emails?.[0];
+    const email = profile.emails?.[0]?.trim();
     if (!email) return this.fail(timestamp, "Missing required email");
 
-    await page.goto(this.optOutUrl, { waitUntil: "domcontentloaded" });
-
-    if (await hasAntiBotMarkerOnPage(page)) {
+    const listingUrl = resolveSpokeoListingUrl(candidate);
+    if (!listingUrl) {
       return {
         broker: this.brokerId,
         status: "requires_manual_verification",
         timestamp,
         evidence: {
-          reason: "Anti-bot challenge detected; automation intentionally does not bypass it",
+          optOutUrl: this.optOutUrl,
+          hasVerifiedListingUrl: false,
+          complianceEmail: this.complianceEmail,
+          reason:
+            "Spokeo requires a verified spokeo.com listing URL from search() before submitting /optout; none was supplied.",
         },
       };
     }
 
-    // The live page requires a listing URL, but PiiProfile has no listing URL
-    // field. Fail closed rather than inventing a selector or submitting a
-    // guessed record. The email is deliberately not entered without that URL.
+    const res = await page.goto(this.optOutUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
+    const status = res?.status() ?? 0;
+    const html = await page.content();
+
+    if (status === 429 || /too many requests/i.test(html)) {
+      return {
+        broker: this.brokerId,
+        status: "requires_manual_verification",
+        timestamp,
+        evidence: {
+          optOutUrl: this.optOutUrl,
+          httpStatus: status,
+          blocker: "rate_limited",
+          hasVerifiedListingUrl: true,
+          complianceEmail: this.complianceEmail,
+          reason: "Spokeo /optout rate-limited this request; retry later or use privacy@spokeo.com.",
+        },
+      };
+    }
+
+    // Live inspection (2026-12-16) verified that spokeo.com/optout lazy-hydrates
+    // Google reCAPTCHA v2 (size=normal, image challenge) on interaction and
+    // POST /opt_out requires { authenticity_token, email, recaptcha, url } plus
+    // clicking an emailed confirmation link. Check this BEFORE generic anti-bot
+    // scanning so a normal HTTP 200 opt-out form classifies accurately as
+    // interactive_recaptcha_v2 rather than a generic antibot_block.
+    if (status === 200 && detectSpokeoOptOutRecaptcha(html)) {
+      return {
+        broker: this.brokerId,
+        status: "requires_manual_verification",
+        timestamp,
+        evidence: {
+          optOutUrl: this.optOutUrl,
+          httpStatus: status,
+          blocker: "interactive_recaptcha_v2",
+          emailConfirmationRequired: true,
+          hasVerifiedListingUrl: true,
+          complianceEmail: this.complianceEmail,
+          note: "Spokeo /optout requires interactive Google reCAPTCHA v2 plus clicking an emailed confirmation link. Complete manually in browser or send a match-gated deletion email to privacy@spokeo.com.",
+        },
+      };
+    }
+
+    if (status === 403 || (await hasAntiBotMarkerOnPage(page))) {
+      return {
+        broker: this.brokerId,
+        status: "requires_manual_verification",
+        timestamp,
+        evidence: {
+          optOutUrl: this.optOutUrl,
+          httpStatus: status,
+          blocker: "antibot_block",
+          hasVerifiedListingUrl: true,
+          complianceEmail: this.complianceEmail,
+          reason: "Anti-bot challenge detected on spokeo.com/optout; automation intentionally does not bypass it.",
+        },
+      };
+    }
+
+    // Even if reCAPTCHA markup changed or wasn't detected in SSR, Spokeo still
+    // requires an interactive confirmation link and we never fabricate success.
     return {
       broker: this.brokerId,
       status: "requires_manual_verification",
       timestamp,
       evidence: {
-        dryRun: true,
-        note: "Spokeo requires a verified listing URL and confirmation email; no listing URL is available in PiiProfile",
+        optOutUrl: this.optOutUrl,
+        httpStatus: status,
+        emailConfirmationRequired: true,
+        hasVerifiedListingUrl: true,
+        complianceEmail: this.complianceEmail,
+        note: "Spokeo /optout requires manual confirmation; submit the verified listing URL at spokeo.com/optout or use privacy@spokeo.com.",
       },
     };
   }
