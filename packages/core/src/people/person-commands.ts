@@ -341,7 +341,10 @@ export function personToPiiProfile(person: PersonRecord, household?: Household):
     }
     relatives = household.people
       .filter((p) => linkedIds.has(p.id))
-      .map((p) => `${p.firstName} ${p.lastName}`);
+      .map((p) => {
+        const mid = p.middleName?.trim();
+        return mid ? `${p.firstName} ${mid} ${p.lastName}` : `${p.firstName} ${p.lastName}`;
+      });
   }
 
   return {
