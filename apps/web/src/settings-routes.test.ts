@@ -247,6 +247,10 @@ describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-s
     const initialStatus = await (await app.request("/api/system/status")).json();
     expect(initialStatus.builtinSolverEnabled).toBe(true);
     expect(typeof initialStatus.builtinSolverAvailable).toBe("boolean");
+    expect(
+      initialStatus.builtinSolverUnavailableReason === null ||
+        typeof initialStatus.builtinSolverUnavailableReason === "string",
+    ).toBe(true);
 
     const unlock = await app.request("/api/unlock", {
       method: "POST",

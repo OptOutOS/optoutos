@@ -350,11 +350,25 @@ async function api(path, options) {
 }
 
 // ==================== SYSTEM STATUS ====================
-function setStatusRow(row, dotClass, valText) {
+function setStatusRow(row, dotClass, valText, title = "") {
+  if (!row) return;
   const dot = row.querySelector(".status-dot");
   const val = row.querySelector(".status-val");
   if (dot) dot.className = `status-dot ${dotClass}`;
   if (val) val.textContent = valText;
+  if (title) {
+    row.title = title;
+  } else {
+    row.removeAttribute("title");
+  }
+}
+
+function builtinUnavailableLabel(reason) {
+  if (!reason) return "Unavailable";
+  if (/kernel/i.test(reason)) return "Kernel <3.17";
+  if (/xvfb/i.test(reason)) return "No Xvfb";
+  if (/chromium/i.test(reason)) return "No Chromium";
+  return "Unavailable";
 }
 
 function hasBuiltinSolverReady(status = systemStatus) {
@@ -375,12 +389,19 @@ async function refreshSystemStatus(opts = {}) {
     const s = await api(probe ? "/api/system/status?probe=1" : "/api/system/status");
     systemStatus = s;
     const builtinReady = hasBuiltinSolverReady(s);
+    const unavailableReason =
+      typeof s.builtinSolverUnavailableReason === "string" ? s.builtinSolverUnavailableReason : "";
 
     if (!s.flaresolverrConfigured) {
       if (builtinReady) {
         setStatusRow(statusFlaresolverr, "dot-emerald", "Built-in");
       } else if (s.builtinSolverEnabled === true && s.builtinSolverAvailable === false) {
-        setStatusRow(statusFlaresolverr, "dot-amber", "No Chromium");
+        setStatusRow(
+          statusFlaresolverr,
+          "dot-amber",
+          builtinUnavailableLabel(unavailableReason),
+          unavailableReason,
+        );
       } else {
         setStatusRow(statusFlaresolverr, "dot-muted", "Off");
       }
@@ -400,7 +421,12 @@ async function refreshSystemStatus(opts = {}) {
       if (builtinReady) {
         setStatusRow(statusTurnstile, "dot-emerald", "Built-in");
       } else if (s.builtinSolverEnabled === true && s.builtinSolverAvailable === false) {
-        setStatusRow(statusTurnstile, "dot-amber", "No Chromium");
+        setStatusRow(
+          statusTurnstile,
+          "dot-amber",
+          builtinUnavailableLabel(unavailableReason),
+          unavailableReason,
+        );
       } else {
         setStatusRow(statusTurnstile, "dot-muted", "Off");
       }

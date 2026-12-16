@@ -11,6 +11,11 @@
 > `TURNSTILE_SOLVER_URL` sidecars remain fully supported as optional overrides
 > under **Settings → Anti-Bot Solvers** (external-first with built-in fallback;
 > disable built-in solving via `OPTOUTOS_BUILTIN_SOLVER=0` or the Web UI toggle).
+> **Docker host kernel note:** headed Chromium under `Xvfb` on the Ubuntu 24.04
+> Noble (`glibc 2.39`) container image requires **Linux kernel ≥ 3.17**
+> (`getrandom(2)` for `arc4random()`). Older NAS kernels (e.g., Synology DS916+
+> on Linux 3.10) are auto-detected as unavailable and should keep the external
+> FlareSolverr sidecar (`--profile flaresolverr`).
 
 [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) is a self-hosted
 proxy that drives a real (undetected) Chrome instance to solve Cloudflare's

@@ -19,7 +19,7 @@
 import { spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, release as osRelease } from "node:os";
 import { join } from "node:path";
 import type { Page } from "patchright";
 import {
@@ -274,21 +274,116 @@ export function findPlaywrightChromiumExecutable(
   return undefined;
 }
 
+export interface BuiltinSolverEnvProbe {
+  platform?: NodeJS.Platform;
+  kernelRelease?: string;
+  glibcVersion?: string | undefined;
+  chromiumExecutable?: string | undefined;
+  xvfbInstalled?: boolean;
+}
+
+/**
+ * Parses leading `<major>.<minor>` numeric components from a kernel release
+ * (e.g. `"3.10.108"`, `"5.15.0-112-generic"`) or glibc version (`"2.39"`).
+ */
+export function parseMajorMinorVersion(raw: string): { major: number; minor: number } | undefined {
+  const match = /^(\d+)\.(\d+)/.exec(raw.trim());
+  if (!match) return undefined;
+  return { major: Number(match[1]), minor: Number(match[2]) };
+}
+
+let cachedGlibcVersion: string | null | undefined;
+
+function getLinuxGlibcVersion(): string | undefined {
+  if (process.platform !== "linux") return undefined;
+  if (cachedGlibcVersion !== undefined) return cachedGlibcVersion ?? undefined;
+  try {
+    const report = process.report?.getReport() as
+      | { header?: { glibcVersionRuntime?: unknown } }
+      | undefined;
+    const ver = report?.header?.glibcVersionRuntime;
+    cachedGlibcVersion = typeof ver === "string" && ver.trim() ? ver.trim() : null;
+  } catch {
+    cachedGlibcVersion = null;
+  }
+  return cachedGlibcVersion ?? undefined;
+}
+
+/**
+ * Checks whether the current Linux kernel supports `getrandom(2)` (>= 3.17),
+ * which glibc >= 2.36 (e.g. Ubuntu 24.04 Noble's glibc 2.39) requires for
+ * `arc4random()` inside headed Chromium under Xvfb. On older kernels such as
+ * Synology DS916+ (Linux 3.10), headed Chromium aborts at startup with
+ * `Fatal glibc error: cannot get entropy for arc4random` (SIGABRT).
+ */
+function getLinuxKernelCompatibilityError(probe?: BuiltinSolverEnvProbe): string | undefined {
+  const platform = probe?.platform ?? process.platform;
+  if (platform !== "linux") return undefined;
+
+  const release = probe?.kernelRelease ?? osRelease();
+  const kernel = parseMajorMinorVersion(release);
+  if (!kernel) return undefined;
+  if (kernel.major > 3 || (kernel.major === 3 && kernel.minor >= 17)) {
+    return undefined;
+  }
+
+  const glibcRaw =
+    probe && "glibcVersion" in probe ? probe.glibcVersion : getLinuxGlibcVersion();
+  const glibc = glibcRaw ? parseMajorMinorVersion(glibcRaw) : undefined;
+  // Pre-2.36 glibc (e.g. Ubuntu 22.04 Jammy glibc 2.35 / Debian Bullseye 2.31)
+  // predates glibc's getrandom(2)-only arc4random() implementation.
+  if (glibc && (glibc.major < 2 || (glibc.major === 2 && glibc.minor < 36))) {
+    return undefined;
+  }
+
+  const glibcLabel = glibcRaw ? `glibc ${glibcRaw}` : "glibc >= 2.36";
+  return `Linux kernel ${kernel.major}.${kernel.minor} lacks getrandom(2) (requires >= 3.17 for headed Chromium on ${glibcLabel}).`;
+}
+
+/**
+ * Returns a human-readable diagnostic reason when the local host/container
+ * cannot run the built-in solver, or `undefined` when it is ready.
+ */
+export function getBuiltinSolverUnavailableReason(
+  env: NodeJS.ProcessEnv = process.env,
+  probe?: BuiltinSolverEnvProbe,
+): string | undefined {
+  const kernelError = getLinuxKernelCompatibilityError(probe);
+  if (kernelError) return kernelError;
+
+  const hasChromium =
+    probe && "chromiumExecutable" in probe
+      ? Boolean(probe.chromiumExecutable)
+      : Boolean(findPlaywrightChromiumExecutable(env));
+  if (!hasChromium) {
+    return "Playwright Chromium binary not found.";
+  }
+
+  const platform = probe?.platform ?? process.platform;
+  if (platform === "linux" && !env.DISPLAY?.trim()) {
+    const hasXvfb =
+      probe && "xvfbInstalled" in probe
+        ? Boolean(probe.xvfbInstalled)
+        : existsSync("/usr/bin/Xvfb") ||
+          existsSync("/usr/local/bin/Xvfb") ||
+          existsSync("/bin/Xvfb");
+    if (!hasXvfb) {
+      return "Xvfb virtual display not installed.";
+    }
+  }
+  return undefined;
+}
+
 /**
  * Checks whether the local host/container appears ready to run the built-in
- * solver (Chromium binary detectable; on headless Linux, DISPLAY or Xvfb present).
+ * solver (compatible Linux kernel >= 3.17 on glibc >= 2.36, Chromium binary
+ * detectable, and on headless Linux either DISPLAY or Xvfb present).
  */
-export function isBuiltinSolverAvailable(env: NodeJS.ProcessEnv = process.env): boolean {
-  const hasChromium = Boolean(findPlaywrightChromiumExecutable(env));
-  if (!hasChromium) return false;
-  if (process.platform === "linux" && !env.DISPLAY?.trim()) {
-    return (
-      existsSync("/usr/bin/Xvfb") ||
-      existsSync("/usr/local/bin/Xvfb") ||
-      existsSync("/bin/Xvfb")
-    );
-  }
-  return true;
+export function isBuiltinSolverAvailable(
+  env: NodeJS.ProcessEnv = process.env,
+  probe?: BuiltinSolverEnvProbe,
+): boolean {
+  return getBuiltinSolverUnavailableReason(env, probe) === undefined;
 }
 
 /**
@@ -440,6 +535,10 @@ async function clickCloudflareFrames(page: import("patchright").Page): Promise<v
 
 const defaultPatchrightExecutor: BuiltinSolverExecutor = {
   async solvePage(url: string, maxTimeoutMs: number): Promise<FlareSolverrSolution> {
+    const kernelError = getLinuxKernelCompatibilityError();
+    if (kernelError) {
+      throw new BuiltinSolverError(`Built-in solver unavailable: ${kernelError}`);
+    }
     const executablePath = findPlaywrightChromiumExecutable();
     await assertPublicDnsResolution(url);
     const { chromium } = await import("patchright");
@@ -541,6 +640,10 @@ const defaultPatchrightExecutor: BuiltinSolverExecutor = {
     siteurl: string,
     timeoutSeconds: number,
   ): Promise<TurnstileSolveResult> {
+    const kernelError = getLinuxKernelCompatibilityError();
+    if (kernelError) {
+      throw new BuiltinSolverError(`Built-in Turnstile solver unavailable: ${kernelError}`);
+    }
     const executablePath = findPlaywrightChromiumExecutable();
     await assertPublicDnsResolution(siteurl);
     const { chromium } = await import("patchright");
@@ -683,8 +786,10 @@ export class BuiltinBrowserSolver {
  */
 export function resolveChallengePageSolver(
   env: NodeJS.ProcessEnv = process.env,
+  probe?: BuiltinSolverEnvProbe,
 ): ChallengePageSolver | undefined {
-  const builtinEnabled = isBuiltinSolverEnabled(env);
+  const builtinEnabled =
+    isBuiltinSolverEnabled(env) && !getLinuxKernelCompatibilityError(probe);
   let external: ReturnType<typeof getFlareSolverrClientFromEnv>;
   if (env === process.env) {
     try {
@@ -753,8 +858,10 @@ export function resolveChallengePageSolver(
  */
 export function resolveTurnstileSolver(
   env: NodeJS.ProcessEnv = process.env,
+  probe?: BuiltinSolverEnvProbe,
 ): TurnstileChallengeSolver | undefined {
-  const builtinEnabled = isBuiltinSolverEnabled(env);
+  const builtinEnabled =
+    isBuiltinSolverEnabled(env) && !getLinuxKernelCompatibilityError(probe);
   let external: ReturnType<typeof getTurnstileSolverClientFromEnv>;
   if (env === process.env) {
     try {

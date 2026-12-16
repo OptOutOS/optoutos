@@ -4,12 +4,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   BuiltinBrowserSolver,
   BuiltinSolverError,
+  getBuiltinSolverUnavailableReason,
+  isBuiltinSolverAvailable,
   isBuiltinSolverEnabled,
-  setRuntimeBuiltinSolverConfig,
-  setBuiltinSolverExecutorForTesting,
-  validateSolverTargetUrl,
+  parseMajorMinorVersion,
   resolveChallengePageSolver,
   resolveTurnstileSolver,
+  setBuiltinSolverExecutorForTesting,
+  setRuntimeBuiltinSolverConfig,
+  validateSolverTargetUrl,
 } from "./builtin-solver.js";
 import { setRuntimeFlareSolverrConfig } from "./flaresolverr.js";
 import { setRuntimeTurnstileSolverConfig } from "./turnstile-solver.js";
@@ -412,5 +415,131 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
         /patchright|built-in/i,
       );
     }
+  });
+
+  it("reports built-in solver unavailable on Linux kernels older than 3.17 with glibc >= 2.36 (arc4random getrandom(2))", () => {
+    expect(parseMajorMinorVersion("3.10.108")).toEqual({ major: 3, minor: 10 });
+    expect(parseMajorMinorVersion("5.15.0-112-generic")).toEqual({ major: 5, minor: 15 });
+    expect(parseMajorMinorVersion("2.39")).toEqual({ major: 2, minor: 39 });
+    expect(parseMajorMinorVersion("not-a-version")).toBeUndefined();
+
+    // Synology DS916+ (Linux 3.10.108) inside Ubuntu 24.04 Noble container (glibc 2.39)
+    const ds916Reason = getBuiltinSolverUnavailableReason(
+      { DISPLAY: ":99" },
+      {
+        platform: "linux",
+        kernelRelease: "3.10.108",
+        glibcVersion: "2.39",
+        chromiumExecutable: "/ms-playwright/chromium-1200/chrome-linux/chrome",
+      },
+    );
+    expect(ds916Reason).toMatch(/3\.10/);
+    expect(ds916Reason).toMatch(/3\.17/);
+    expect(ds916Reason).toMatch(/getrandom/i);
+    expect(
+      isBuiltinSolverAvailable(
+        { DISPLAY: ":99" },
+        {
+          platform: "linux",
+          kernelRelease: "3.10.108",
+          glibcVersion: "2.39",
+          chromiumExecutable: "/ms-playwright/chromium-1200/chrome-linux/chrome",
+        },
+      ),
+    ).toBe(false);
+
+    // Unknown glibc on Linux < 3.17 fails closed as unavailable
+    expect(
+      isBuiltinSolverAvailable(
+        { DISPLAY: ":99" },
+        {
+          platform: "linux",
+          kernelRelease: "3.16.85",
+          glibcVersion: undefined,
+          chromiumExecutable: "/ms-playwright/chromium-1200/chrome-linux/chrome",
+        },
+      ),
+    ).toBe(false);
+
+    // Linux 3.10 with glibc 2.35 (pre-arc4random) or modern Linux >= 3.17 with glibc 2.39 are allowed
+    expect(
+      isBuiltinSolverAvailable(
+        { DISPLAY: ":99" },
+        {
+          platform: "linux",
+          kernelRelease: "3.10.108",
+          glibcVersion: "2.35",
+          chromiumExecutable: "/ms-playwright/chromium-1200/chrome-linux/chrome",
+        },
+      ),
+    ).toBe(true);
+    expect(
+      isBuiltinSolverAvailable(
+        { DISPLAY: ":99" },
+        {
+          platform: "linux",
+          kernelRelease: "3.17.0",
+          glibcVersion: "2.39",
+          chromiumExecutable: "/ms-playwright/chromium-1200/chrome-linux/chrome",
+        },
+      ),
+    ).toBe(true);
+    expect(
+      isBuiltinSolverAvailable(
+        { DISPLAY: ":99" },
+        {
+          platform: "linux",
+          kernelRelease: "6.8.0-45-generic",
+          glibcVersion: "2.39",
+          chromiumExecutable: "/ms-playwright/chromium-1200/chrome-linux/chrome",
+        },
+      ),
+    ).toBe(true);
+
+    // Non-Linux hosts are unaffected by Linux kernel checks
+    expect(
+      isBuiltinSolverAvailable(
+        {},
+        {
+          platform: "win32",
+          kernelRelease: "10.0.26100",
+          chromiumExecutable: "C:/ms-playwright/chromium-1200/chrome-win64/chrome.exe",
+        },
+      ),
+    ).toBe(true);
+  });
+
+  it("auto-skips built-in solver in resolver on Linux < 3.17 + glibc >= 2.36 without needing OPTOUTOS_BUILTIN_SOLVER=0", () => {
+    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    delete process.env.FLARESOLVERR_URL;
+    delete process.env.TURNSTILE_SOLVER_URL;
+
+    const legacyNasProbe = {
+      platform: "linux" as const,
+      kernelRelease: "3.10.108",
+      glibcVersion: "2.39",
+    };
+
+    // Without external solvers, both resolvers fail closed (undefined) instead of crashing Chromium
+    expect(resolveChallengePageSolver(process.env, legacyNasProbe)).toBeUndefined();
+    expect(resolveTurnstileSolver(process.env, legacyNasProbe)).toBeUndefined();
+
+    // With FlareSolverr configured, uses external FlareSolverr only (no crashing built-in fallback)
+    process.env.FLARESOLVERR_URL = "http://127.0.0.1:8191";
+    const solver = resolveChallengePageSolver(process.env, legacyNasProbe);
+    expect(solver?.kind).toBe("flaresolverr");
+  });
+
+  it("passes OPTOUTOS_BUILTIN_SOLVER through compose.yml and documents Linux kernel >= 3.17 in docs/DOCKER.md", () => {
+    const repoRoot = resolve(import.meta.dirname, "../../..");
+    const compose = readFileSync(resolve(repoRoot, "compose.yml"), "utf8");
+    const envExample = readFileSync(resolve(repoRoot, ".env.example"), "utf8");
+    const dockerDoc = readFileSync(resolve(repoRoot, "docs/DOCKER.md"), "utf8");
+
+    const composeMatches = compose.match(/OPTOUTOS_BUILTIN_SOLVER:\s*\$\{OPTOUTOS_BUILTIN_SOLVER:-\}/g) ?? [];
+    expect(composeMatches.length).toBeGreaterThanOrEqual(2);
+    expect(envExample).toContain("OPTOUTOS_BUILTIN_SOLVER");
+    expect(dockerDoc).toMatch(/3\.17/);
+    expect(dockerDoc).toMatch(/getrandom|arc4random/i);
   });
 });

@@ -61,7 +61,7 @@ import {
   type ImapReplyQuery,
   type FetchedImapReply,
   setRuntimeBuiltinSolverConfig,
-  isBuiltinSolverAvailable,
+  getBuiltinSolverUnavailableReason,
   setRuntimeFlareSolverrConfig,
   setRuntimeTurnstileSolverConfig,
   probeTurnstileSolver,
@@ -539,11 +539,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         : null;
 
     const builtinSolverEnabled = effective.builtinSolverEnabled;
-    const builtinSolverAvailable = isBuiltinSolverAvailable();
+    const builtinSolverUnavailableReason = getBuiltinSolverUnavailableReason() ?? null;
+    const builtinSolverAvailable = builtinSolverUnavailableReason === null;
 
     return c.json({
       builtinSolverEnabled,
       builtinSolverAvailable,
+      builtinSolverUnavailableReason,
       flaresolverrConfigured: Boolean(effective.flaresolverrUrl),
       flaresolverrReachable,
       flaresolverrTimeoutMs: effective.flaresolverrTimeoutMs,
