@@ -16,6 +16,10 @@ import { UsPhonebookAdapter } from "./usphonebook.js";
 import { AdvancedBackgroundChecksAdapter } from "./advancedbackgroundchecks.js";
 import { InteliusAdapter } from "./intelius.js";
 import { InfoTracerAdapter } from "./infotracer.js";
+import { PeopleFindersAdapter } from "./peoplefinders.js";
+import { SearchPeopleFreeAdapter } from "./searchpeoplefree.js";
+import { TruthFinderAdapter } from "./truthfinder.js";
+import { InstantCheckmateAdapter } from "./instantcheckmate.js";
 import { runRemoval } from "./engine.js";
 import { runScheduledChecks } from "../scheduling/run-scheduled.js";
 import type { PersonRecord } from "../people/types.js";
@@ -56,6 +60,31 @@ describe("resolveThrottleFamilyKey & orderAdaptersForSpacing", () => {
     expect(resolveThrottleFamilyKey(new InteliusAdapter())).not.toBe(
       resolveThrottleFamilyKey(new InfoTracerAdapter()),
     );
+  });
+
+  it("groups PeopleConnect brands together while isolating independent new brokers (AC-6)", () => {
+    const inteliusKey = resolveThrottleFamilyKey(new InteliusAdapter());
+    const truthfinderKey = resolveThrottleFamilyKey(new TruthFinderAdapter());
+    const instantCheckmateKey = resolveThrottleFamilyKey(new InstantCheckmateAdapter());
+    const peoplefindersKey = resolveThrottleFamilyKey(new PeopleFindersAdapter());
+    const searchPeopleFreeKey = resolveThrottleFamilyKey(new SearchPeopleFreeAdapter());
+
+    expect(inteliusKey).toBe("family:peopleconnect");
+    expect(truthfinderKey).toBe("family:peopleconnect");
+    expect(instantCheckmateKey).toBe("family:peopleconnect");
+    expect(peoplefindersKey).not.toBe("family:peopleconnect");
+    expect(searchPeopleFreeKey).not.toBe("family:peopleconnect");
+    expect(peoplefindersKey).not.toBe(searchPeopleFreeKey);
+
+    const ordered = orderAdaptersForSpacing([
+      new InteliusAdapter(),
+      new TruthFinderAdapter(),
+      new InstantCheckmateAdapter(),
+      new PeopleFindersAdapter(),
+      new SearchPeopleFreeAdapter(),
+    ]).map((a) => a.brokerId);
+    expect(ordered.slice(0, 3)).toEqual(["intelius", "peoplefinders", "searchpeoplefree"]);
+    expect(ordered.slice(3)).toEqual(["truthfinder", "instantcheckmate"]);
   });
 
   it("isolates custom adapters without shared families by brokerId", () => {

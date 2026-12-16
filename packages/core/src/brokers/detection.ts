@@ -79,6 +79,67 @@ export function detectAntiBotInHtml(html: string): boolean {
  * This is the function most adapters should call from search()/optOut()
  * after page.goto() — see docs/ADAPTER_GUIDE.md for the full pattern.
  */
+const BLOCKING_INTERSTITIAL_PATTERN =
+  /just a moment|attention required!\s*\|\s*cloudflare|sorry, you have been blocked|access denied|verify you are human|confirm you(?:'|\u2019)re human|checking your browser|performing security verification|are you human\?|cf-turnstile|cf-chl-widget|challenges\.cloudflare\.com|<title>\s*security check\s*<\/title>|h-captcha|captcha-delivery/i;
+
+const EXPLICIT_RATE_LIMIT_PATTERN =
+  /\btoo many requests\b|\brate[- ]?limit(?:ed|ing| exceeded)?\b/i;
+
+/**
+ * Detects an active blocking interstitial or challenge page (distinct from a
+ * passive `<script>` tag loaded in an otherwise normal app shell).
+ */
+export function isBlockingInterstitialHtml(html: string): boolean {
+  if (!html) return false;
+  return BLOCKING_INTERSTITIAL_PATTERN.test(html);
+}
+
+/**
+ * Detects HTTP 429 or explicit rate-limit text so the throttler circuit
+ * breaker cools down the broker family instead of retrying.
+ */
+export function isExplicitRateLimitResponse(status: number, html: string): boolean {
+  return status === 429 || EXPLICIT_RATE_LIMIT_PATTERN.test(html || "");
+}
+
+/**
+ * Resolves and validates a broker listing URL parsed from scraped HTML.
+ * Accepts only HTTPS URLs on the expected broker host (exact or `www.`
+ * sibling), rejects embedded credentials and unsafe schemes, and optionally
+ * constrains the pathname to verified route prefixes. Returns `undefined`
+ * on malformed or untrusted links rather than throwing or returning an
+ * external URL.
+ */
+export function resolveSafeBrokerListingUrl(
+  rawHref: string | undefined,
+  expectedOrigin: string,
+  allowedPathPrefixes?: readonly string[],
+): string | undefined {
+  const trimmed = rawHref?.trim();
+  if (!trimmed) return undefined;
+  let expected: URL;
+  let resolved: URL;
+  try {
+    expected = new URL(expectedOrigin);
+    resolved = new URL(trimmed, expected);
+  } catch {
+    return undefined;
+  }
+  if (resolved.protocol !== "https:") return undefined;
+  if (resolved.username || resolved.password) return undefined;
+  const expectedBase = expected.hostname.toLowerCase().replace(/^www\./, "");
+  const resolvedBase = resolved.hostname.toLowerCase().replace(/^www\./, "");
+  if (resolvedBase !== expectedBase) return undefined;
+  if (
+    allowedPathPrefixes &&
+    allowedPathPrefixes.length > 0 &&
+    !allowedPathPrefixes.some((prefix) => resolved.pathname.startsWith(prefix))
+  ) {
+    return undefined;
+  }
+  return resolved.toString();
+}
+
 export async function hasAntiBotMarkerOnPage(page: Page): Promise<boolean> {
   const locatorCount = await page.locator(ANTI_BOT_CSS_SELECTOR).count();
   if (locatorCount > 0) return true;

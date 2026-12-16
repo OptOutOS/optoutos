@@ -2,13 +2,17 @@ import { describe, it, expect } from "vitest";
 import { getBrokerAdapter, listBrokerIds } from "./registry.js";
 
 describe("broker registry", () => {
-  it("lists all known broker ids", () => {
+  it("lists all known broker ids (AC-6)", () => {
     const ids = listBrokerIds();
 
     expect(ids).toContain("thatsthem");
     expect(ids).toContain("advancedbackgroundchecks");
     expect(ids).toContain("clustrmaps");
-    expect(ids.length).toBeGreaterThanOrEqual(12);
+    expect(ids).toContain("peoplefinders");
+    expect(ids).toContain("searchpeoplefree");
+    expect(ids).toContain("truthfinder");
+    expect(ids).toContain("instantcheckmate");
+    expect(ids.length).toBeGreaterThanOrEqual(16);
   });
 
   it("returns a broker adapter instance for a known broker id", () => {
@@ -18,7 +22,7 @@ describe("broker registry", () => {
     expect(adapter?.brokerId).toBe("thatsthem");
   });
 
-  it("provides verified compliance contacts for registered brokers", () => {
+  it("provides verified compliance contacts for registered brokers (AC-6)", () => {
     const brokerIds = [
       "spokeo",
       "intelius",
@@ -29,6 +33,10 @@ describe("broker registry", () => {
       "infotracer",
       "thatsthem",
       "whitepages",
+      "peoplefinders",
+      "searchpeoplefree",
+      "truthfinder",
+      "instantcheckmate",
     ];
 
     for (const brokerId of brokerIds) {
