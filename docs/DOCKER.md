@@ -194,3 +194,8 @@ Then open `https://127.0.0.1:4173` on your workstation.
   FLARESOLVERR_URL=http://byparr:8191 docker compose --profile byparr up -d
   ```
   You can also raise `FLARESOLVERR_TIMEOUT_MS` (default `90000`) on slower NAS CPUs.
+- **Opt-in MCP Streamable HTTP endpoint (`POST /mcp`):** OFF by default (`404`).
+  To expose the Tier 1 PII-free MCP server to a LAN AI assistant (such as Hermes
+  Agent), set `OPTOUTOS_MCP_ENABLED=1` and a `>= 32`-character random
+  `OPTOUTOS_MCP_TOKEN` in `.env` (never expose port `4173` to the public internet).
+  See [docs/MCP.md](./MCP.md) for full client configuration and security controls.

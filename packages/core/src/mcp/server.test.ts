@@ -1,0 +1,300 @@
+import { describe, it, expect, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Page } from "playwright";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { LocalEncryptedFileStore } from "../people/local-file-store.js";
+import { JsonlRunLogger } from "../logging/run-logger.js";
+import type { BrokerAdapter } from "../brokers/types.js";
+import type { Household } from "../people/types.js";
+import {
+  OPTOUTOS_MCP_TIER1_TOOLS,
+  createOptOutOsMcpServer,
+  type OptOutOsMcpDeps,
+} from "./server.js";
+
+function createSyntheticHousehold(): Household {
+  return {
+    people: [
+      {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        firstName: "Aurelia",
+        lastName: "Kowalski",
+        dateOfBirth: "1984-07-19",
+        emails: ["aurelia.kowalski@example.com"],
+        phones: ["512-555-0194"],
+        addresses: [
+          {
+            street: "742 Evergreen Terrace",
+            city: "Springfield",
+            state: "IL",
+            zip: "62704",
+            country: "US",
+          },
+        ],
+        brokerRunHistory: {
+          spokeo: {
+            lastRunAt: "2026-01-01T00:00:00.000Z",
+            lastStatus: "submitted",
+            emailRequest: {
+              ref: "req-1234abcd",
+              state: "sent",
+              sentAt: "2026-11-01T00:00:00.000Z",
+              dueAt: "2026-12-01T00:00:00.000Z",
+              refusalCount: 0,
+              lastUpdatedAt: "2026-11-01T00:00:00.000Z",
+              transport: "smtp",
+              replyAlias: "optout-spokeo@example.com",
+            },
+          },
+        },
+        dismissedCandidates: [],
+      },
+    ],
+    relationships: [],
+    settings: {
+      builtinSolverEnabled: true,
+      emailTransport: {
+        imapHost: "imap.example.com",
+        imapPort: 993,
+        username: "vault-user@example.com",
+        fromAddress: "vault-user@example.com",
+        password: ["fixture", "vault", "cred"].join("-"),
+      },
+    },
+  };
+}
+
+const FORBIDDEN_PII_SUBSTRINGS = [
+  "Aurelia",
+  "Kowalski",
+  "aurelia.kowalski@example.com",
+  "512-555-0194",
+  "5125550194",
+  "742 Evergreen Terrace",
+  "Springfield",
+  "1984-07-19",
+  "optout-spokeo@example.com",
+  "vault-user@example.com",
+  ["fixture", "vault", "cred"].join("-"),
+  "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+];
+
+function assertZeroSyntheticPii(rawText: string): void {
+  const lower = rawText.toLowerCase();
+  for (const needle of FORBIDDEN_PII_SUBSTRINGS) {
+    expect(lower, `MCP output leaked forbidden PII substring: ${needle}`).not.toContain(
+      needle.toLowerCase(),
+    );
+  }
+}
+
+async function connectInMemory(deps: OptOutOsMcpDeps): Promise<{
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const server = createOptOutOsMcpServer(deps);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "optoutos-test-client", version: "0.0.1" });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return {
+    client,
+    close: async () => {
+      await client.close();
+      await server.close();
+    },
+  };
+}
+
+describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
+  it("exposes strictly the six Tier 1 tools and zero PII/submission tools (AC-1)", async () => {
+    const { client, close } = await connectInMemory({
+      getUnlockedContext: () => null,
+    });
+    try {
+      const { tools } = await client.listTools();
+      const names = tools.map((t) => t.name).sort();
+      expect(names).toEqual([...OPTOUTOS_MCP_TIER1_TOOLS].sort());
+    } finally {
+      await close();
+    }
+  });
+
+  it("allows list_brokers and get_system_status while locked, and fails closed on vault tools (AC-4)", async () => {
+    const { client, close } = await connectInMemory({
+      getUnlockedContext: () => null,
+    });
+    try {
+      const brokersRes = await client.callTool({ name: "optoutos_list_brokers", arguments: {} });
+      expect(brokersRes.isError).not.toBe(true);
+      const brokersText = (brokersRes.content as Array<{ text: string }>)[0].text;
+      const brokersPayload = JSON.parse(brokersText) as { count: number; brokers: Array<{ brokerId: string }> };
+      expect(brokersPayload.count).toBeGreaterThanOrEqual(16);
+      expect(brokersPayload.brokers.some((b) => b.brokerId === "spokeo")).toBe(true);
+
+      const statusRes = await client.callTool({ name: "optoutos_get_system_status", arguments: {} });
+      expect(statusRes.isError).not.toBe(true);
+      const statusPayload = JSON.parse((statusRes.content as Array<{ text: string }>)[0].text) as {
+        vaultUnlocked: boolean;
+        tier: string;
+      };
+      expect(statusPayload.vaultUnlocked).toBe(false);
+      expect(statusPayload.tier).toBe("tier1_pii_free");
+
+      for (const lockedTool of [
+        "optoutos_get_dashboard_summary",
+        "optoutos_run_due_checks",
+        "optoutos_sync_email_replies",
+      ]) {
+        const res = await client.callTool({ name: lockedTool, arguments: {} });
+        expect(res.isError).toBe(true);
+        const text = (res.content as Array<{ text: string }>)[0].text;
+        expect(text).toContain("vault_locked");
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("returns zero-PII dashboard, audit log, dry-run checks, and reply sync against an encrypted vault (AC-2, AC-3)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "optoutos-mcp-core-"));
+    try {
+      const storePath = join(dir, "household.enc.json");
+      const logPath = `${storePath}.runs.jsonl`;
+      const store = new LocalEncryptedFileStore(storePath, "test-passphrase-strong-123");
+      await store.save(createSyntheticHousehold());
+
+      const logger = new JsonlRunLogger(logPath);
+      await logger.record({
+        personId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        result: {
+          broker: "spokeo",
+          status: "submitted",
+          timestamp: "2026-12-10T12:00:00.000Z",
+          evidence: { dryRun: true, method: "search_only" },
+        },
+      });
+
+      const optOutSpy = vi.fn();
+      const fakeAdapter: BrokerAdapter = {
+        brokerId: "spokeo",
+        brokerName: "Spokeo",
+        complianceEmail: "privacy@spokeo.com",
+        method: "form",
+        searchUrl: "https://www.spokeo.com",
+        optOutUrl: "https://www.spokeo.com/optout",
+        requiredFields: ["emails"],
+        searchFields: ["firstName", "lastName", "addresses"],
+        describeSearchRequest: () => ({
+          url: "https://www.spokeo.com/Aurelia-Kowalski/Illinois/Springfield",
+          method: "GET" as const,
+          fieldsSent: ["firstName", "lastName", "addresses"],
+        }),
+        search: vi.fn().mockResolvedValue([
+          {
+            candidateId: "/Aurelia-Kowalski/IL/Springfield/p1",
+            profileUrl: "https://www.spokeo.com/Aurelia-Kowalski/IL/Springfield/p1",
+            observedName: "Aurelia Kowalski",
+            observedCity: "Springfield",
+            observedState: "IL",
+            observedAgeRange: "42",
+          },
+        ]),
+        optOut: optOutSpy,
+      };
+
+      const fetchImapRepliesFn = vi.fn().mockResolvedValue([
+        {
+          seq: 101,
+          messageId: "<broker-confirm-1@example.com>",
+          from: "privacy@spokeo.com",
+          to: "optout-spokeo@example.com",
+          subject: "Re: Data Deletion Request [Ref: req-1234abcd]",
+          date: "2026-12-15T10:00:00.000Z",
+          text:
+            "Hello Aurelia Kowalski, your record has been removed from Spokeo as requested.",
+        },
+      ]);
+
+      const { client, close } = await connectInMemory({
+        getUnlockedContext: () => ({ store, logPath }),
+        getAdapter: (id) => (id === "spokeo" ? fakeAdapter : undefined),
+        withBrowserPage: async <T>(fn: (page: Page) => Promise<T>) => fn({} as Page),
+        fetchImapRepliesFn,
+        now: () => new Date("2026-12-16T00:00:00.000Z"),
+      });
+
+      try {
+        // 1. Dashboard summary
+        const dashRes = await client.callTool({ name: "optoutos_get_dashboard_summary", arguments: {} });
+        expect(dashRes.isError).not.toBe(true);
+        const dashText = (dashRes.content as Array<{ text: string }>)[0].text;
+        assertZeroSyntheticPii(dashText);
+        const dash = JSON.parse(dashText) as {
+          peopleCount: number;
+          overdueEmailRequests: number;
+          people: Array<{ personKey: string; dueBrokersCount: number }>;
+        };
+        expect(dash.peopleCount).toBe(1);
+        expect(dash.overdueEmailRequests).toBe(1);
+        expect(dash.people[0].personKey).toBe("person_1");
+
+        // 2. Audit log
+        const auditRes = await client.callTool({
+          name: "optoutos_get_audit_log",
+          arguments: { limit: 10 },
+        });
+        expect(auditRes.isError).not.toBe(true);
+        const auditText = (auditRes.content as Array<{ text: string }>)[0].text;
+        assertZeroSyntheticPii(auditText);
+        const audit = JSON.parse(auditText) as { entries: Array<{ personKey: string; broker: string }> };
+        expect(audit.entries.length).toBe(1);
+        expect(audit.entries[0].personKey).toBe("person_1");
+
+        // 3. Dry-run due checks (MUST NEVER call optOut!)
+        const checkRes = await client.callTool({
+          name: "optoutos_run_due_checks",
+          arguments: { personKey: "person_1", brokerIds: ["spokeo"] },
+        });
+        expect(checkRes.isError).not.toBe(true);
+        expect(optOutSpy).not.toHaveBeenCalled();
+        const checkText = (checkRes.content as Array<{ text: string }>)[0].text;
+        assertZeroSyntheticPii(checkText);
+        const check = JSON.parse(checkText) as {
+          dryRun: boolean;
+          results: Array<{ brokerId: string; candidatesFound: number; bestScoreBand: string }>;
+        };
+        expect(check.dryRun).toBe(true);
+        expect(check.results[0].brokerId).toBe("spokeo");
+        expect(check.results[0].candidatesFound).toBe(1);
+        expect(["high", "medium"]).toContain(check.results[0].bestScoreBand);
+
+        // 4. IMAPS reply sync (strips email body, personal name, and replyAlias!)
+        const syncRes = await client.callTool({
+          name: "optoutos_sync_email_replies",
+          arguments: { personKey: "person_1" },
+        });
+        expect(syncRes.isError).not.toBe(true);
+        const syncText = (syncRes.content as Array<{ text: string }>)[0].text;
+        assertZeroSyntheticPii(syncText);
+        const sync = JSON.parse(syncText) as {
+          checkedRequests: number;
+          updatedCount: number;
+          updates: Array<{ brokerId: string; ref: string; newState: string }>;
+        };
+        expect(sync.checkedRequests).toBe(1);
+        expect(sync.updatedCount).toBe(1);
+        expect(sync.updates[0]).toMatchObject({
+          brokerId: "spokeo",
+          ref: "req-1234abcd",
+          newState: "done_claimed",
+        });
+      } finally {
+        await close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -147,6 +147,35 @@ mechanism. Adapters must never implement `paywallSearch()` by simulating a
 purchase or exploiting an access-control flaw; only a genuinely free,
 independently verified data path qualifies.
 
+## Model Context Protocol (MCP) Server Trust Boundary (Spec 004)
+(2026-12-16)
+
+Connecting an AI assistant to OptOutOS via MCP introduces a distinct exfiltration
+and confused-deputy surface: an external LLM provider or prompt-injected tool
+output must never receive household PII or gain permission to submit opt-outs or
+send emails on the user's behalf.
+
+- **Tier 1 strictly PII-free surface:** OptOutOS exposes only six read-only /
+  dry-run / reply-triage MCP tools (`optoutos_list_brokers`,
+  `optoutos_get_system_status`, `optoutos_get_dashboard_summary`,
+  `optoutos_get_audit_log`, `optoutos_run_due_checks`, and
+  `optoutos_sync_email_replies`). Household members are mapped strictly to opaque
+  keys (`person_1`, `person_2`, ...), email metadata (`replyAlias`, `messageId`,
+  `brokerTicketId`) is stripped, `optoutos_run_due_checks` hardcodes
+  `dryRun: true`, and `assertNoPiiInMcpOutput()` fails closed if any household
+  PII token, vault credential, or non-broker email address appears in a
+  serialized response.
+- **No Tier 2 actions over MCP:** Match review, opt-out submission, removal email
+  dispatch, and household/credential mutations remain Web UI only.
+- **Transport hardening:** Local `stdio` (`optoutos-mcp`) opens zero network
+  ports and rejects secret CLI flags. Optional HTTPS Streamable HTTP (`POST /mcp`)
+  is **off by default** (`404`), requires a `>= 32`-character
+  `OPTOUTOS_MCP_TOKEN` verified via constant-time SHA-256 digest comparison (never
+  Web UI cookies), enforces a `64 KiB` body cap (`413`), uses
+  `@modelcontextprotocol/server >= 2.5.0` with `maxToolInputElements: 1000`, and
+  instantiates a fresh stateless `McpServer` + transport per request. See
+  [docs/MCP.md](./docs/MCP.md).
+
 ## Trust boundaries by deployment mode
 
 - **Local-first (default):** trust boundary is the user's own machine. No PII crosses

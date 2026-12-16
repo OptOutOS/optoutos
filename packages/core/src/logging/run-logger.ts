@@ -90,7 +90,7 @@ function sanitizeEvidence(
   return clean;
 }
 
-function sanitizeErrorText(error: string): string {
+export function sanitizeErrorText(error: string): string {
   return error
     .replace(/\b(?:https?|mailto):[^\s"'<>]+/gi, "[redacted-url]")
     .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[redacted-email]")

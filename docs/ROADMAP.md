@@ -1,10 +1,11 @@
 # Roadmap
 
-Where OptOutOS actually stands, and what's next. Updated 2026-12-15
-(PRs #62–#69 — SAST/Gitleaks/Trivy CI hardening, automated TLS SMTP/IMAPS
-email transport, solver-backed BeenVerified/InfoTracer search, per-broker
-request throttling and cooldowns, Web UI fixes, and repo-native AI SDLC /
-Spec-First SDD harness).
+Where OptOutOS actually stands, and what's next. Updated 2026-12-16
+(PRs #62–#89 — SAST/Gitleaks/Trivy/CodeQL `security-extended` hardening,
+automated TLS SMTP/IMAPS email transport, built-in `patchright` Cloudflare &
+Turnstile solver, per-broker request throttling and cooldowns, Tier 1
+PII-free MCP server (`stdio` + opt-in TLS Streamable HTTP, Spec `004`),
+and repo-native AI SDLC / Spec-First SDD harness).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for what still separates pre-alpha from a v0.1 release.
 
