@@ -1,43 +1,41 @@
 # Roadmap
 
-Where OptOutOS actually stands, and what's next. Updated 2026-12-14 (Round
-19 — full-repo security & concurrency hardening: fail-closed BWS store,
-atomic vault writes, reload-merge concurrency safety, CLI/Web parity,
-scrubbed evidence/error URLs, fail-closed LAN BWS unlock guard, unlock
-brute-force backoff, plus Round 18's BeenVerified 38-state and That'sThem
-live search adapters and ClustrMaps offline stub).
+Where OptOutOS actually stands, and what's next. Updated 2026-12-15
+(PRs #62–#69 — SAST/Gitleaks/Trivy CI hardening, automated TLS SMTP/IMAPS
+email transport, solver-backed BeenVerified/InfoTracer search, per-broker
+request throttling and cooldowns, Web UI fixes, and repo-native AI SDLC /
+Spec-First SDD harness).
 This is an honesty document, not a marketing one — see "MVP definition"
-below for why this project is **not yet an MVP**, despite substantial
-working infrastructure.
+below for what still separates pre-alpha from a v0.1 release.
 
 ## MVP definition (what "done" looks like for v0.1)
 
-An MVP for a data-broker removal tool means: a non-technical-ish user can
-install it, add themselves, and have it **actually search AND remove** their
-data from a meaningful fraction of the 12 target brokers, unattended,
-repeatably. Concretely:
+For v0.1, **reliable live search + local match scoring (≥ 60%) + match-gated
+email deletion letter generation (and optional automated TLS SMTP/IMAPS
+transport)** is the releasable core loop. Automated web-form opt-out
+submission is a bonus, not a v0.1 release blocker. Concretely:
 
-- [x] Real working `search()` for **at least half** (6+/12) of the target
-      brokers — ✅ **6/12 reached in Round 18**: **5 direct** (`beenverified`
-      38-state `/people/` directory, `intelius`, `spokeo`, `thatsthem` with
-      local Turnstile solver fallback, and `usphonebook`) plus
-      `advancedbackgroundchecks` with local FlareSolverr.
+- [x] Real working `search()` for **at least half** (6+/12) of the original
+      target brokers — ✅ **6/12 reached in Round 18**: **5 direct**
+      (`beenverified` 38-state `/people/` directory, `intelius`, `spokeo`,
+      `thatsthem` with local Turnstile solver fallback, and `usphonebook`)
+      plus `advancedbackgroundchecks` with local FlareSolverr.
 - [ ] At least one **successful, verified, real removal submission** end to
-      end (currently: **zero** — automated web paths either require a live
-      confirmed match or fail closed on active CAPTCHA/account gates, and
-      the new email deletion workflow has been live-tested through drafting,
-      reply triage, and escalation on synthetic data rather than a real
-      confirmed removal).
+      end (Issue `#8`; currently **zero** — the email deletion workflow has
+      been verified through drafting, SMTP/IMAPS transport, reply triage, and
+      escalation on synthetic data, and needs a live-searchable broker still
+      holding a real household record to verify end to end).
 - [x] Email-based removal path built — ✅ done (2026-12-14, Round 15 +
-      automated SMTP/IMAP transport, issue #9). Verified compliance emails on
-      9/11 registered adapters, 25 privacy-law jurisdictions + California DROP,
-      ≥60% match-gated deletion and follow-up letter drafting (manual `mailto:`
-      / Copy with zero credentials required, plus optional zero-dependency
-      TLS-enforced SMTP sending, per-broker alias routing, daily send caps,
-      and read-only IMAPS reply polling with vault-only App Password storage),
+      PR `#63` automated SMTP/IMAPS transport; Issue `#9` closed). Verified
+      compliance emails on 9/12 registered adapters, 25 privacy-law
+      jurisdictions + California DROP, ≥60% match-gated deletion and
+      follow-up letter drafting (manual `mailto:` / Copy with zero
+      credentials required, plus optional zero-dependency TLS-enforced SMTP
+      sending, per-broker alias routing, daily send caps, and read-only
+      IMAPS reply polling with vault-only App Password storage),
       deterministic local reply triage (with negation and shared-domain
-      redirect guards), encrypted `BrokerEmailRequest` lifecycle tracking, and
-      Section 4 of the Web UI Review modal.
+      redirect guards), encrypted `BrokerEmailRequest` lifecycle tracking,
+      and Section 4 of the Web UI Review modal.
 - [x] Scheduled/recurring runs — ✅ done (2026-09-09). `schedule-run` CLI
       command, per-broker cadence (default 100 days, cited from
       privacyguides.org), non-PII JSONL audit log. See docs/SCHEDULING.md.
@@ -129,102 +127,55 @@ end-to-end verified removals on most brokers still remain ahead.
   verification rounds), FLARESOLVERR, PEOPLE_STORE, SCHEDULING, and
   ADAPTER_GUIDE.
 
-## Immediate next steps (in priority order, revised 2026-09-09, Round 8)
+## Immediate next steps (in priority order, revised 2026-12-15)
 
-1. **Extend the Turnstile solver to more brokers** — it's proven working
-   (live-verified against a real EzSolver instance) and wired into
-   That'sThem, but That'sThem's live site currently returns a flat
-   CloudFront 403 before reaching the Turnstile challenge, so a full live
-   proof against a *real* broker page is still pending. A live re-survey
-   (BROKER_STATUS.md Round 5) found the other blocked brokers are actually
-   IP-banned (Whitepages, CheckPeople) or now account-gated (BeenVerified) —
-   neither is a problem the solver can fix. **Re-check That'sThem's
-   CloudFront block periodically**, or find a broker with a clean,
-   currently-live interactive-Turnstile-only gate as the next real proof
-   target.
-2. **USPhonebook search parsing** — ✅ done (2026-09-09, Round 7). Real
-   search now works for all 3 brokers previously known to be
-   FlareSolverr/browser-reachable.
-3. **Thread a matched `candidateId` from `search()` into `optOut()`** — a
-   real, not-yet-designed change to the `runRemoval()`/engine interface.
-   Needed for Spokeo (which requires a broker-issued per-listing URL for
-   opt-out) and would generalize to any broker with the same shape.
-   Spokeo's `/optout` page itself is currently a flat 403 (Round 8, not a
-   solver-fixable challenge) — **hold this work until the page is
-   verifiably reachable again**, per an explicit decision not to guess
-   selectors against an inaccessible page.
-4. **A first real, verified removal submission** — needed to prove the full
-   loop works, not just the search+scoring half. Requires either the
-   solver to clear an opt-out-page challenge, or the candidateId-threading
-   work above for a broker whose opt-out doesn't have an anti-bot gate at
-   all.
-5. **Scheduling** — ✅ done (2026-09-09). `schedule-run` CLI command,
-   per-broker cadence tracked via a compact rollup on PersonRecord, a
-   separate non-PII JSONL audit log, and docs/SCHEDULING.md covering
-   cron/Task Scheduler setup.
-6. **Email-based removal path** — ✅ done (2026-12-14, Round 15 + optional
-   SMTP/IMAP transport, issue #9). Shipped with both a zero-credential
-   manual `mailto:` / Copy workflow and optional zero-dependency TLS-enforced
-   SMTP sending + read-only IMAPS reply polling (Purelymail, Migadu, Fastmail,
-   and Custom presets; per-broker alias strategies; daily send caps; vault-only
-   App Password storage) across 9 brokers with verified compliance emails, 25
-   privacy-law jurisdictions + California DROP, ≥60% match-gated removal
-   and follow-up letters (`refuse_id`, `overdue_reminder`, `final_notice`),
-   deterministic local reply classification (with negation and shared-domain
-   redirect guards), encrypted `BrokerEmailRequest` lifecycle tracking, and
-   Section 4 of the Web UI Review modal. Note: email remains a *mechanism*,
-   not a scope decision — see the scope policy below.
-7. **BeenVerified (account-gated)** — deprioritized by level of effort, not
-   out of scope (policy decided 2026-09-10, GitHub issue #11 closed): every
-   broker stays on the roadmap regardless of shape, but account-gated
-   brokers queue behind lower-effort/higher-yield ones. When this comes up
-   in priority order, the open design question is *how* — e.g. whether
-   OptOutOS ever accepts a user-supplied already-authenticated
-   session/cookie, versus staying permanently manual-only for this specific
-   broker while remaining "in scope."
-8. **Adapter-authoring kit** — ✅ done (2026-09-10). The stated future-scaling
-   lever for going from ~12 to ~200 brokers. Delivered as: (a)
-   `packages/core/src/brokers/detection.ts` — a single tested shared
-   anti-bot-marker detector, replacing six independently hand-rolled
-   versions that had real observed drift between them (found while
-   building this); all 7 real adapters migrated to use it, 0 test
-   regressions (150 core tests green after the refactor); (b)
-   `docs/ADAPTER_GUIDE.md` — the guide `types.ts` referenced by name since
-   the project's early days but never actually existed until now, covering
-   the 3 proven adapter patterns (direct-Playwright, FlareSolverr-raw-HTML,
-   Turnstile-solver) with real code drawn from this codebase, plus the
-   fail-closed/verification-discipline rules every adapter must follow.
-   Written from 7+ real adapters, not speculatively in advance of having
-   any.
-9. **Web GUI** — ✅ functional local/LAN HTTPS Web UI shipped (2026-12-11,
-   hardened Docker + default HTTPS added 2026-12-14). `apps/web` (Hono 5
-   server defaulting to `127.0.0.1:4173` over HTTPS, launched via
-   `npm run web` or `docker compose up`) now delivers: BWS and passphrase-prompt unlock, full
-   household and relationship CRUD (issue #13 — done), per-person broker
-   dashboard with honest search/opt-out capability badges, due status, and
-   manual opt-out links (issue #14 — done), **run control with a mandatory
-   search-only default, targeted `candidateId` takedown, and explicit live
-   confirmation gate** (issue #15 — done), a **Review & Request
-   Transparency modal** (all returned candidate records, per-field match
-   signals, listing links, exact sent vs. withheld fields, and opt-out
-   preview — kept in local RAM only and stripped from audit logs), live job
-   progress polling, system/solver readiness pills, and a non-PII JSONL
-   audit log viewer. Direct headless-Chromium live search works on Spokeo,
-   Intelius, and US Phone Book (plus Advanced Background Checks with local
-   FlareSolverr). Shared household commands (`person-commands.ts`), broker
-   run orchestration (`run-for-person.ts`), run-log path resolution
-   (`runLogPathFor`), broker registry (`registry.ts`), and request throttling
-   + rate-limit circuit breaker (`throttler.ts`) all live in `packages/core`,
-   shared by both CLI and Web UI.
-10. **Broker request throttling and rate-limit cooldowns** — ✅ done
-   (2026-12-15). Per-broker and shared-owner-family (`Spokeo` + `That'sThem`;
-   `USPhonebook` + `Advanced Background Checks`) jittered pacing (default
-   10–18 s), greedy inter-family spacing in `runBrokersForPerson()` and
-   `runScheduledChecks()`, 2–4 s jittered pause before state-only fallback
-   navigations, automatic exponential circuit-breaker cooldown (`30m → 60m →
-   120m` cap) on `WAF_RATE_LIMITED` / HTTP `429` failing closed with
-   `RATE_LIMIT_COOLDOWN` (`transport: "none"`, 0 PII sent), encrypted vault +
-   env-var configuration, and Settings modal controls + manual cooldown reset.
+1. **Expand live-searchable broker coverage beyond the initial 12** — five of
+   the original 12 shortlist entries are dead, transferred, flat-403, or
+   account-gated, and users who have already opted out of the 6 working
+   search brokers need broader live search coverage to find remaining
+   exposures. Run a read-only Lane 0 probe against high-yield US
+   people-search aggregators (for example, TruePeopleSearch,
+   FastPeopleSearch, CyberBackgroundChecks, FamilyTreeNow, Nuwber,
+   PeopleFinders, VoterRecords, and SearchPeopleFree), then build `search()`
+   and verified compliance-email metadata for the live-searchable winners
+   via Lane 2 Spec-First SDD (`specs/`).
+2. **First real, verified end-to-end removal submission (Issue `#8`)** —
+   once search finds a live listing for a real profile, verify the full
+   search → ≥ 60% match → email deletion draft/SMTP send → IMAPS reply
+   triage loop end to end.
+3. **Live solver-backed DOM capture for InfoTracer and BeenVerified's
+   13-state portal** — PR `#64` wired the Turnstile solver fallback into both
+   adapters, and both intentionally fail closed (`UNVERIFIED_RESULT_DOM`)
+   until real post-submit search HTML is captured and tested. Verify first
+   whether Mullvad VPN IP blocks or Turnstile widgets are the active gate.
+4. **Spokeo `/optout` live reachability (Issue `#7`)** — `candidateId` /
+   `listingUrl` threading is already shipped across core and Web UI; only
+   live reachability and DOM verification of Spokeo's `/optout` form remain.
+5. **Self-hosted reCAPTCHA v2 solver evaluation (Issue `#12`)** — lower
+   priority now that verified compliance-email deletion covers Advanced
+   Background Checks and US Phone Book without solving reCAPTCHA v2.
+
+## Shipped milestone archive (Rounds 7–20)
+
+- **USPhonebook & Spokeo & BeenVerified & That'sThem live search** — ✅ done
+  (Rounds 6–18); 6/12 original brokers live-searchable (5 direct +
+  Advanced Background Checks via FlareSolverr).
+- **Turnstile solver & FlareSolverr integrations** — ✅ done (Rounds 3, 4,
+  and PR `#64`).
+- **Per-candidate `candidateId` / `listingUrl` threading** — ✅ done across
+  `packages/core` and `apps/web`.
+- **Scheduled re-runs & scrubbed JSONL audit log** — ✅ done (`schedule-run`,
+  `docs/SCHEDULING.md`).
+- **Email-based removal path + TLS SMTP/IMAPS transport** — ✅ done
+  (Round 15 + PR `#63`; Issue `#9` closed).
+- **Shared anti-bot detector & `docs/ADAPTER_GUIDE.md`** — ✅ done
+  (`packages/core/src/brokers/detection.ts`).
+- **Hardened local/LAN HTTPS Web GUI & Docker Compose packaging** — ✅ done
+  (`apps/web`, `Dockerfile`, `compose.yml`, `docs/DOCKER.md`).
+- **Broker request throttling & exponential rate-limit cooldowns** — ✅ done
+  (PR `#65`, `packages/core/src/throttler.ts`).
+- **Repo-native AI SDLC, Spec-First SDD, & deterministic Vitest harnesses**
+  — ✅ done (PR `#69`, `docs/AI_SDLC.md`, `specs/`, `npm run verify`).
 
 ## Scope policy: no broker is dropped for its shape (2026-09-10)
 
@@ -256,15 +207,14 @@ see https://github.com/OptOutOS/optoutos/issues?q=is%3Aopen+label%3Abacklog
 for the current live list. Snapshot (updated 2026-12-15):
 
 - [#7](https://github.com/OptOutOS/optoutos/issues/7) Recheck Spokeo
-  `/optout` reachability; unhold candidateId threading.
+  `/optout` reachability (`candidateId` threading already shipped).
 - [#8](https://github.com/OptOutOS/optoutos/issues/8) First real, verified
   end-to-end broker removal submission.
 - ~~[#9](https://github.com/OptOutOS/optoutos/issues/9) Email-based removal
-  path~~ — ✅ shipped (2026-12-14).
-- [#10](https://github.com/OptOutOS/optoutos/issues/10) Autonomous/
-  background work has no delivery guarantee to `main` — found 2026-09-10
-  when 20 orphaned git worktrees (2 with real unmerged work) turned up
-  never pushed or reported.
+  path~~ — ✅ closed (shipped Round 15 + PR `#63`).
+- [#12](https://github.com/OptOutOS/optoutos/issues/12) Evaluate
+  self-hosted reCAPTCHA v2 solver for Advanced Background Checks /
+  US Phone Book opt-out.
 
 Other standing risks, not yet worth their own issue:
 
