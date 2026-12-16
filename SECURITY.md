@@ -33,4 +33,16 @@ Every pull request and push to `main` is gated by:
 - **Dependency vulnerability scanning:** `npm audit --omit=dev --audit-level=high` plus automated Dependabot version and security updates.
 - **Secret history scanning:** Pinned Gitleaks (`v8.30.1`, SHA-256 verified) across full git history.
 - **Static analysis (SAST):** Semgrep OSS (`p/typescript`, `p/nodejs`, `p/security-audit`) and GitHub CodeQL (`javascript-typescript` + `actions`, active on public repositories).
-- **Container image security:** Pinned Trivy (`v0.77.0`) library CVE gate before CI pass and before GHCR image publishing, plus CIS-hardened runtime smoke tests (`USER pwuser`, `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges:true`, verified default HTTPS).
+- **Container image security:** Pinned Trivy (`v0.77.0`) library CVE gate before CI pass and before GHCR image publishing, CIS-hardened runtime smoke tests (`USER pwuser`, `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges:true`, verified default HTTPS), and cryptographic supply-chain verification on every published GHCR digest via **SLSA build provenance attestations** (`actions/attest-build-provenance`) and **keyless Sigstore Cosign signatures** (`cosign sign` via GitHub OIDC + Rekor).
+
+### Verifying Published GHCR Images
+
+```bash
+# Option 1: Verify GitHub SLSA build provenance attestation
+gh attestation verify oci://ghcr.io/optoutos/optoutos:latest --owner OptOutOS
+
+# Option 2: Verify keyless Sigstore Cosign signature (OIDC + Rekor)
+cosign verify ghcr.io/optoutos/optoutos:latest \
+  --certificate-identity-regexp='^https://github\.com/OptOutOS/optoutos/\.github/workflows/publish-ghcr\.yml@refs/(heads/main|tags/v.*)$' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
+```
