@@ -71,6 +71,15 @@ const ICON_PATHS = {
     ["line", { x1: "18.36", y1: "5.64", x2: "19.78", y2: "4.22" }],
   ],
   moon: [["path", { d: "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" }]],
+  copy: [
+    ["rect", { x: "9", y: "9", width: "13", height: "13", rx: "2", ry: "2" }],
+    ["path", { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" }],
+  ],
+  download: [
+    ["path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }],
+    ["polyline", { points: "7 10 12 15 17 10" }],
+    ["line", { x1: "12", y1: "15", x2: "12", y2: "3" }],
+  ],
 };
 
 function createSvgIcon(name) {
@@ -243,6 +252,8 @@ const relationshipsList = el("relationships-list");
 
 const logsScreen = el("logs-screen");
 const logsPersonSelect = el("logs-person-select");
+const copyLogsSummaryButton = el("copy-logs-summary-button");
+const exportLogsJsonButton = el("export-logs-json-button");
 const refreshLogsButton = el("refresh-logs-button");
 const logsEmpty = el("logs-empty");
 const logsList = el("logs-list");
@@ -3240,6 +3251,9 @@ function renderLogs(entries) {
   navCountLogs.textContent = String(entries.length);
   logsList.replaceChildren();
   logsEmpty.hidden = entries.length > 0;
+  const hasEntries = entries.length > 0 && Boolean(currentPersonId);
+  if (copyLogsSummaryButton) copyLogsSummaryButton.disabled = !hasEntries;
+  if (exportLogsJsonButton) exportLogsJsonButton.disabled = !hasEntries;
 
   for (const entry of entries.slice(0, 60)) {
     const item = document.createElement("div");
@@ -3308,6 +3322,54 @@ refreshLogsButton.addEventListener("click", async () => {
   await refreshLogs();
   showToast("Audit log refreshed.", "info");
 });
+if (copyLogsSummaryButton) {
+  copyLogsSummaryButton.addEventListener("click", async () => {
+    if (!currentPersonId) return;
+    try {
+      const res = await fetch(`/api/people/${encodeURIComponent(currentPersonId)}/logs/export?format=text`, {
+        credentials: "same-origin",
+      });
+      if (res.status === 423) {
+        await refreshUnlockStatus();
+        return;
+      }
+      if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
+      const summary = await res.text();
+      copyTextWithToast(summary, "PII-free audit summary copied.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not copy audit summary.", "error");
+    }
+  });
+}
+if (exportLogsJsonButton) {
+  exportLogsJsonButton.addEventListener("click", async () => {
+    if (!currentPersonId) return;
+    try {
+      const res = await fetch(`/api/people/${encodeURIComponent(currentPersonId)}/logs/export?format=json`, {
+        credentials: "same-origin",
+      });
+      if (res.status === 423) {
+        await refreshUnlockStatus();
+        return;
+      }
+      if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
+      const rawJson = await res.text();
+      const blob = new Blob([rawJson], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const safePrefix = String(currentPersonId).replace(/[^a-zA-Z0-9-]/g, "").slice(0, 12) || "person";
+      a.href = url;
+      a.download = `optoutos-audit-${safePrefix}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("PII-free audit JSON exported.", "success");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not export audit JSON.", "error");
+    }
+  });
+}
 
 // ==================== RUN EXECUTION & LIVE POLLING ====================
 async function startRun({ brokerIds, dueOnly }) {
