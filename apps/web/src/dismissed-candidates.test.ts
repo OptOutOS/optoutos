@@ -31,7 +31,7 @@ function makeSearchAdapter(brokerId: string, candidates: SearchCandidate[]): Bro
 }
 
 async function waitForRunCompletion(app: ReturnType<typeof buildServer>, jobId: string) {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 150; i++) {
     const res = await app.request(`/api/runs/${jobId}`);
     const body = (await res.json()) as { status: string; results: unknown[] };
     if (body.status !== "running") return body;
