@@ -7,7 +7,10 @@ import {
   type SearchRequestDescription,
 } from "./types.js";
 import type { SearchCandidate } from "./matching.js";
-import { hasAntiBotMarkerOnPage } from "./detection.js";
+import {
+  isBlockingInterstitialHtml,
+  isExplicitRateLimitResponse,
+} from "./detection.js";
 import { toUsStateCode } from "./us-states.js";
 import * as cheerio from "cheerio";
 
@@ -171,24 +174,57 @@ export class InteliusAdapter implements BrokerAdapter {
       await page.waitForTimeout(1200);
       const status = res?.status() ?? 0;
       const html = await page.content();
-      const parsed = parseInteliusResults(html);
-      if (parsed.length > 0) {
-        return parsed;
+
+      if (isExplicitRateLimitResponse(status, html)) {
+        throw new SearchBlockedError(
+          "WAF_RATE_LIMITED",
+          `Intelius rate-limited the search request (HTTP ${status || "limit"}).`,
+          { transport: "playwright", targetUrl },
+        );
       }
-      if (status === 403 || status === 429 || (await hasAntiBotMarkerOnPage(page))) {
+
+      if (status === 403 || isBlockingInterstitialHtml(html)) {
         throw new SearchBlockedError(
           "ANTIBOT_BLOCKED",
           `Intelius returned HTTP ${status || "challenge"} / anti-bot check on search.`,
           { transport: "playwright", targetUrl },
         );
       }
-      return parsed;
+
+      // Intelius returns a clean HTTP 404 page ("Something went wrong. That page is not found.")
+      // when no people-search directory entries exist for the requested name/state.
+      if (status === 404) {
+        return [];
+      }
+
+      if (status < 200 || status >= 400) {
+        throw new SearchBlockedError(
+          "SEARCH_FAILED",
+          `Intelius returned unexpected HTTP ${status || "unknown"} on search.`,
+          { transport: "playwright", targetUrl },
+        );
+      }
+
+      const parsed = parseInteliusResults(html);
+      if (parsed.length > 0) {
+        return parsed;
+      }
+
+      if (/no results|not found|0 results|couldn't find/i.test(html)) {
+        return [];
+      }
+
+      throw new SearchBlockedError(
+        "UNVERIFIED_RESULT_DOM",
+        "Intelius returned HTTP 200 without recognizable result cards or an empty-search marker.",
+        { transport: "playwright", targetUrl },
+      );
     } catch (err) {
       if (err instanceof SearchBlockedError) throw err;
       throw new SearchBlockedError(
         "SEARCH_FAILED",
-        `Intelius search navigation failed: ${err instanceof Error ? err.message : String(err)}`,
-        { transport: "playwright", targetUrl },
+        "Intelius search navigation failed.",
+        { transport: "playwright", targetUrl, cause: err },
       );
     }
   }
