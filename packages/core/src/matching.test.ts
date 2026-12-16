@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { scoreCandidate, MATCH_CONFIDENCE_THRESHOLD, pickPiiFields, DEFAULT_SEARCH_FIELDS } from "./index.js";
+import {
+  scoreCandidate,
+  relativeNamesMatch,
+  MATCH_CONFIDENCE_THRESHOLD,
+  pickPiiFields,
+  DEFAULT_SEARCH_FIELDS,
+  personToPiiProfile,
+} from "./index.js";
 import type { PiiProfile } from "./pii.js";
 import type { SearchCandidate } from "./brokers/matching.js";
 
@@ -270,6 +277,124 @@ describe("scoreCandidate", () => {
     expect(summary.ambiguous).toBe(true);
     expect(summary.tiedCount).toBe(2);
     expect(summary.tiedCandidateIds).toEqual(["a", "b"]);
+  });
+
+  it("matches relative names across middle initials, middle names, suffixes, and trailing ages while rejecting conflicting middle initials", () => {
+    expect(relativeNamesMatch("Jane Smith", "Jane M Smith")).toBe(true);
+    expect(relativeNamesMatch("Jane Smith", "Jane Marie Smith")).toBe(true);
+    expect(relativeNamesMatch("Jane Marie Smith", "Jane M Smith")).toBe(true);
+    expect(relativeNamesMatch("John Smith", "John Smith Jr.")).toBe(true);
+    expect(relativeNamesMatch("Jane Smith", "Jane Smith (45)")).toBe(true);
+    expect(relativeNamesMatch("Jane Ann Smith", "Jane Z Smith")).toBe(false);
+    expect(relativeNamesMatch("Jane Smith", "Jane Jones")).toBe(false);
+    expect(relativeNamesMatch("Jane Smith", "Smith")).toBe(false);
+  });
+
+  it("clears the 60% gate when age is wrong on the broker listing but linked household relatives match (including with middle initials)", () => {
+    const nowYear = new Date().getUTCFullYear();
+    const profileWithRelatives: PiiProfile = {
+      ...fullProfile,
+      dateOfBirth: `${nowYear - 40}-05-10`,
+      relatives: ["Jane Marie Smith", "Alex Smith"],
+    };
+
+    // Wrong age + old/unlisted city, but state matches and 1 linked relative matches with middle initial
+    const oneRelativeWithState = scoreCandidate(
+      {
+        candidateId: "rel-1-state",
+        observedName: "John Smith",
+        observedAgeRange: "52", // wrong age on broker
+        observedCity: "Tacoma", // old/mismatched city
+        observedState: "WA",
+        observedRelatives: ["Jane M Smith", "Unknown Relative"],
+      },
+      profileWithRelatives,
+    );
+    expect(oneRelativeWithState.matchedFields).toContain("relatives");
+    expect(oneRelativeWithState.score).toBeGreaterThanOrEqual(MATCH_CONFIDENCE_THRESHOLD);
+
+    // Wrong age + wrong city + wrong state, but 2 distinct linked household relatives match
+    const twoRelativesWrongLocation = scoreCandidate(
+      {
+        candidateId: "rel-2-wrong-loc",
+        observedName: "John Smith",
+        observedAgeRange: "52",
+        observedCity: "Portland",
+        observedState: "OR",
+        observedRelatives: ["Jane M Smith", "Alex Smith (19)"],
+      },
+      profileWithRelatives,
+    );
+    expect(twoRelativesWrongLocation.matchedFields).toContain("relatives");
+    expect(twoRelativesWrongLocation.score).toBeGreaterThanOrEqual(MATCH_CONFIDENCE_THRESHOLD);
+
+    // Duplicate listing of the SAME relative twice in broker HTML must only count as 1 distinct relative
+    const duplicateSingleRelative = scoreCandidate(
+      {
+        candidateId: "rel-dup",
+        observedName: "John Smith",
+        observedAgeRange: "52",
+        observedCity: "Portland",
+        observedState: "OR",
+        observedRelatives: ["Jane Smith", "Jane M Smith"],
+      },
+      profileWithRelatives,
+    );
+    expect(duplicateSingleRelative.score).toBeLessThan(twoRelativesWrongLocation.score);
+    expect(duplicateSingleRelative.score).toBeLessThan(MATCH_CONFIDENCE_THRESHOLD);
+  });
+
+  it("NEVER lets another household member's own listing clear 60% even when address, phone, and relatives all match", () => {
+    const profileWithRelatives: PiiProfile = {
+      ...fullProfile,
+      relatives: ["Jane Smith", "Alex Smith"],
+    };
+
+    // Spouse's own card at the same address listing John & Alex as relatives
+    const spouseCard = scoreCandidate(
+      {
+        candidateId: "spouse-own-card",
+        observedName: "Jane Smith",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedZip: "98101",
+        observedPhone: "(206) 555-1234",
+        observedRelatives: ["John Smith", "Alex Smith"],
+      },
+      profileWithRelatives,
+    );
+
+    expect(spouseCard.matchedFields).not.toContain("name");
+    expect(spouseCard.score).toBeLessThan(MATCH_CONFIDENCE_THRESHOLD);
+  });
+
+  it("projects linked relative middle names in personToPiiProfile so middle-initial disambiguation works", () => {
+    const johnRecord = {
+      id: "11111111-1111-4111-8111-111111111111",
+      firstName: "John",
+      lastName: "Smith",
+      emails: [],
+      phones: [],
+      addresses: [],
+      brokerRunHistory: {},
+      dismissedCandidates: [],
+    };
+    const janeRecord = {
+      id: "22222222-2222-4222-8222-222222222222",
+      firstName: "Jane",
+      middleName: "Marie",
+      lastName: "Smith",
+      emails: [],
+      phones: [],
+      addresses: [],
+      brokerRunHistory: {},
+      dismissedCandidates: [],
+    };
+    const profile = personToPiiProfile(johnRecord, {
+      people: [johnRecord, janeRecord],
+      relationships: [{ personA: johnRecord.id, personB: janeRecord.id, type: "spouse" }],
+    });
+    expect(profile.relatives).toEqual(["Jane Marie Smith"]);
   });
 });
 

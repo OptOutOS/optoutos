@@ -85,4 +85,16 @@ describe("scoreCandidateWithHousehold", () => {
 
     expect(result.score).toBeGreaterThan(0);
   });
+
+  it("matches linked household relatives even when the broker displays a middle initial or suffix", () => {
+    const candidate: SearchCandidate = {
+      candidateId: "c-mid",
+      observedName: "John Smith",
+      observedCity: "Portland",
+      observedRelatives: ["Jane M Smith"],
+    };
+
+    const result = scoreCandidateWithHousehold(candidate, john, household);
+    expect(result.matchedFields).toContain("household-relative");
+  });
 });

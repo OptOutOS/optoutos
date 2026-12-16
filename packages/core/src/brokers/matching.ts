@@ -151,6 +151,70 @@ function middleTokensMatch(a: string | undefined, b: string | undefined): boolea
   return false;
 }
 
+interface ParsedPersonName {
+  first: string;
+  middle?: string;
+  last: string;
+}
+
+function parsePersonNameTokens(raw: string | undefined): ParsedPersonName | undefined {
+  if (!raw) return undefined;
+  // Strip trailing age annotations like "(45)", ", 45", or "age 45"
+  const stripped = raw
+    .replace(/\(\s*\d{1,3}\s*\)/g, " ")
+    .replace(/\bage\s*\d{1,3}\b/gi, " ")
+    .replace(/,\s*\d{1,3}\b/g, " ");
+  const tokens = stripped
+    .replace(/[^a-zA-Z\s]/g, " ")
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length > 0 && !NAME_SUFFIXES.has(t));
+  if (tokens.length < 2) return undefined;
+  const first = tokens[0]!;
+  const last = tokens[tokens.length - 1]!;
+  const middle = tokens.length >= 3 ? tokens[1] : undefined;
+  return { first, ...(middle ? { middle } : {}), last };
+}
+
+/**
+ * Compares two relative full names tolerating broker formatting differences
+ * (middle initials, full middle names, suffixes like Jr/III, trailing ages,
+ * and 3-char first-name nicknames) while rejecting conflicting middle names.
+ */
+export function relativeNamesMatch(a: string | undefined, b: string | undefined): boolean {
+  const pa = parsePersonNameTokens(a);
+  const pb = parsePersonNameTokens(b);
+  if (!pa || !pb) return false;
+  if (pa.last !== pb.last) return false;
+  const firstMatches =
+    pa.first === pb.first ||
+    (pa.first.length >= 3 && pb.first.length >= 3 && (pa.first.startsWith(pb.first.slice(0, 3)) && pb.first.startsWith(pa.first.slice(0, 3))));
+  if (!firstMatches) return false;
+  if (pa.middle && pb.middle && !middleTokensMatch(pa.middle, pb.middle)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Counts how many DISTINCT profile relatives match at least one candidate relative.
+ * Deduplicating by profile relative ensures repeated relative names in broker HTML
+ * never inflate the match count.
+ */
+export function countDistinctMatchedRelatives(
+  profileRelatives: readonly string[],
+  candidateRelatives: readonly string[],
+): number {
+  let count = 0;
+  for (const profileRel of profileRelatives) {
+    if (candidateRelatives.some((candRel) => relativeNamesMatch(profileRel, candRel))) {
+      count++;
+    }
+  }
+  return count;
+}
+
 function extractSingleAge(observedAgeRange: string | undefined): number | undefined {
   if (!observedAgeRange) return undefined;
   const trimmed = observedAgeRange.trim();
@@ -199,9 +263,6 @@ export function findDismissedDoppelganger(
 
   const profileAge = computeAgeFromDob(fullProfile.dateOfBirth);
   const profileMid = normalize(fullProfile.middleName);
-  const profileRelatives = new Set(
-    (fullProfile.relatives ?? []).map((r) => normalize(r)).filter((r) => r.length >= 5),
-  );
   const profileCityStates = new Set(
     (fullProfile.addresses ?? [])
       .map((a) => {
@@ -218,9 +279,6 @@ export function findDismissedDoppelganger(
     normalize(candidate.observedCity) && normalize(candidate.observedState)
       ? `${normalize(candidate.observedCity)}|${normalize(candidate.observedState)}`
       : "";
-  const candRels = new Set(
-    (candidate.observedRelatives ?? []).map((r) => normalize(r)).filter((r) => r.length >= 5),
-  );
 
   // Skip facts that actually match the real user's profile.
   const candMidIsNonUser = Boolean(candMid && profileMid && !middleTokensMatch(candMid, profileMid));
@@ -268,10 +326,12 @@ export function findDismissedDoppelganger(
       }
     }
 
-    if (candRels.size > 0 && (dismissed.observedRelatives ?? []).length > 0) {
+    const candRawRels = candidate.observedRelatives ?? [];
+    if (candRawRels.length > 0 && (dismissed.observedRelatives ?? []).length > 0) {
       for (const rel of dismissed.observedRelatives ?? []) {
-        const normRel = normalize(rel);
-        if (normRel.length >= 5 && candRels.has(normRel) && !profileRelatives.has(normRel)) {
+        const matchesCand = candRawRels.some((cr) => relativeNamesMatch(rel, cr));
+        const matchesUserRel = (fullProfile.relatives ?? []).some((pr) => relativeNamesMatch(rel, pr));
+        if (matchesCand && !matchesUserRel) {
           hasSharedNonUserRelative = true;
           reasons.push("shared non-user relative");
           break;
@@ -487,14 +547,38 @@ export function scoreCandidate(
   }
 
   if (candidate.observedRelatives?.length && (fullProfile.relatives ?? []).length > 0) {
-    const relativeMatch = candidate.observedRelatives.some((r) =>
-      (fullProfile.relatives ?? []).some((fr) => normalize(fr) === normalize(r)),
+    const profileRels = fullProfile.relatives ?? [];
+    const matchedCount = countDistinctMatchedRelatives(profileRels, candidate.observedRelatives);
+    const relativeMatch = matchedCount > 0;
+    // Linked household relatives are strong identity corroboration (even when
+    // brokers display stale/wrong ages), while zero overlap stays a mild 0.10
+    // weight because brokers routinely truncate long relative lists.
+    const relativeWeight =
+      matchedCount >= 3 ? 0.55 : matchedCount === 2 ? 0.45 : matchedCount === 1 ? 0.3 : 0.1;
+    weight(
+      "relatives",
+      true,
+      relativeWeight,
+      relativeMatch,
+      candidate.observedRelatives.slice(0, 3).join(", "),
     );
-    weight("relatives", true, 0.1, relativeMatch, candidate.observedRelatives.slice(0, 3).join(", "));
   }
 
   const denominator = Math.max(totalWeight, MIN_EVIDENCE_WEIGHT);
   let normalizedScore = totalWeight > 0 ? score / denominator : 0;
+
+  // Fail-closed primary-name guard: if the broker lists a primary name that does
+  // NOT match the searched person (e.g., a spouse's or parent's own card at the
+  // same address listing the user as a relative), never let it clear the gate.
+  if (candidate.observedName && !nameMatch && normalizedScore > 0.45) {
+    normalizedScore = 0.45;
+    signals.push({
+      field: "corroboration",
+      weight: 0,
+      matched: false,
+      observed: "primary name mismatch — capped below match threshold",
+    });
+  }
 
   // Fail-closed corroboration guard: name (even with middle name or broad state
   // alone) is never enough to claim high confidence or pass the 60% takedown gate.

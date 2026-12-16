@@ -1,12 +1,12 @@
-import { scoreCandidate, type SearchCandidate, type MatchScoreResult } from "../brokers/matching.js";
+import {
+  scoreCandidate,
+  relativeNamesMatch,
+  countDistinctMatchedRelatives,
+  type SearchCandidate,
+  type MatchScoreResult,
+} from "../brokers/matching.js";
 import type { PiiProfile } from "../pii.js";
 import type { Household, PersonRecord } from "./types.js";
-
-const HOUSEHOLD_RELATIVE_WEIGHT = 0.15;
-
-function normalize(s: string | undefined): string {
-  return (s ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-}
 
 /** Names of every person directly linked to `person` in the household graph. */
 function linkedRelativeNames(person: PersonRecord, household: Household): string[] {
@@ -18,7 +18,10 @@ function linkedRelativeNames(person: PersonRecord, household: Household): string
 
   return household.people
     .filter((p) => linkedIds.has(p.id))
-    .map((p) => `${p.firstName} ${p.lastName}`);
+    .map((p) => {
+      const mid = p.middleName?.trim();
+      return mid ? `${p.firstName} ${mid} ${p.lastName}` : `${p.firstName} ${p.lastName}`;
+    });
 }
 
 function toPiiProfile(person: PersonRecord): PiiProfile {
@@ -68,24 +71,23 @@ export function scoreCandidateWithHousehold(
     return base;
   }
 
-  const normalizedRelativeNames = relativeNames.map(normalize);
-  const householdRelativeMatch = candidate.observedRelatives.some((observed) =>
-    normalizedRelativeNames.includes(normalize(observed)),
-  );
+  const matchedCount = countDistinctMatchedRelatives(relativeNames, candidate.observedRelatives);
+  const householdRelativeMatch =
+    matchedCount > 0 ||
+    candidate.observedRelatives.some((observed) =>
+      relativeNames.some((rel) => relativeNamesMatch(rel, observed)),
+    );
 
   if (!householdRelativeMatch) {
     return base;
   }
 
-  // Re-derive using the same total-weight normalization approach as
-  // scoreCandidate, adding the household-relative signal as one more
-  // weighted vote. We reconstruct totalWeight from the base result: since
-  // base.score = matchedWeight / totalWeight, matchedWeight = base.score *
-  // totalWeight, but totalWeight itself isn't exposed — so instead treat the
-  // base as one score and blend the extra signal in proportionally.
-  const boostedWeight = HOUSEHOLD_RELATIVE_WEIGHT;
-  // Assume base's implicit totalWeight was 1.0-normalized already; blend as
-  // a weighted average against the new signal (which is always "matched").
+  // Re-derive using tiered corroboration consistent with scoreCandidate(),
+  // while never boosting a listing whose primary name does not match.
+  if (candidate.observedName && !base.matchedFields.includes("name")) {
+    return base;
+  }
+  const boostedWeight = matchedCount >= 3 ? 0.55 : matchedCount === 2 ? 0.45 : 0.3;
   const combinedScore = base.score + boostedWeight * (1 - base.score);
 
   return {
