@@ -187,7 +187,7 @@ specific CAPTCHA copy), that's fine — combine it with the shared helper
 If the blocker you're hitting is a genuine payment gate (the broker's own
 paid product, e.g. CheckPeople's report checkout) rather than anti-bot —
 see `docs/DESIGN.md` decision 11 and `THREAT_MODEL.md`. This is opt-in
-only via `BrokerAdapter.paywallSearch()` + `OPTOUTOS_ALLOW_PAYWALL_BYPASS`,
+only via `BrokerAdapter.paywallSearch()` + `ABROGARE_ALLOW_PAYWALL_BYPASS`,
 never attempted by default, and never implemented by simulating a purchase
 or exploiting an access-control flaw.
 

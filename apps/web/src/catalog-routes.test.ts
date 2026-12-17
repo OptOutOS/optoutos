@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LocalEncryptedFileStore, type Household } from "@optoutos/core";
+import { LocalEncryptedFileStore, type Household } from "@abrogare/core";
 import { buildServer } from "./server.js";
 
 const SYNTHETIC_PASS = ["fixture", "web", "catalog", "pass", "005"].join("-");
@@ -64,9 +64,9 @@ async function unlockApp(app: ReturnType<typeof buildServer>): Promise<string> {
   });
   expect(res.status).toBe(200);
   const setCookie = res.headers.get("set-cookie") ?? "";
-  const match = setCookie.match(/optoutos_session=([^;]+)/);
+  const match = setCookie.match(/abrogare_session=([^;]+)/);
   expect(match).toBeTruthy();
-  return `optoutos_session=${match![1]}`;
+  return `abrogare_session=${match![1]}`;
 }
 
 describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", () => {
@@ -76,22 +76,22 @@ describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", ()
   let prevBwsEnv: string | undefined;
 
   beforeEach(async () => {
-    tempDir = mkdtempSync(join(tmpdir(), "optoutos-web-catalog-"));
+    tempDir = mkdtempSync(join(tmpdir(), "abrogare-web-catalog-"));
     storePath = join(tempDir, "household.enc.json");
-    prevStoreEnv = process.env.OPTOUTOS_WEB_STORE_PATH;
-    prevBwsEnv = process.env.OPTOUTOS_BWS_SECRET_ID;
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    prevStoreEnv = process.env.ABROGARE_WEB_STORE_PATH;
+    prevBwsEnv = process.env.ABROGARE_BWS_SECRET_ID;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
 
     const store = new LocalEncryptedFileStore(storePath, SYNTHETIC_PASS);
     await store.save(baseHousehold());
   });
 
   afterEach(() => {
-    if (prevStoreEnv === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = prevStoreEnv;
-    if (prevBwsEnv === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = prevBwsEnv;
+    if (prevStoreEnv === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = prevStoreEnv;
+    if (prevBwsEnv === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = prevBwsEnv;
     rmSync(tempDir, { recursive: true, force: true });
   });
 

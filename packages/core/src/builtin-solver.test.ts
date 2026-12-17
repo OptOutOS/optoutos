@@ -19,17 +19,17 @@ import { setRuntimeFlareSolverrConfig } from "./flaresolverr.js";
 import { setRuntimeTurnstileSolverConfig } from "./turnstile-solver.js";
 
 describe("isBuiltinSolverEnabled (AC-1)", () => {
-  const originalEnv = process.env.OPTOUTOS_BUILTIN_SOLVER;
+  const originalEnv = process.env.ABROGARE_BUILTIN_SOLVER;
 
   beforeEach(() => {
-    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    delete process.env.ABROGARE_BUILTIN_SOLVER;
     setRuntimeBuiltinSolverConfig(null);
   });
 
   afterEach(() => {
     setRuntimeBuiltinSolverConfig(null);
-    if (originalEnv === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
-    else process.env.OPTOUTOS_BUILTIN_SOLVER = originalEnv;
+    if (originalEnv === undefined) delete process.env.ABROGARE_BUILTIN_SOLVER;
+    else process.env.ABROGARE_BUILTIN_SOLVER = originalEnv;
   });
 
   it("defaults to true out of the box when unset", () => {
@@ -37,20 +37,20 @@ describe("isBuiltinSolverEnabled (AC-1)", () => {
     expect(isBuiltinSolverEnabled()).toBe(true);
   });
 
-  it("honors explicit OPTOUTOS_BUILTIN_SOLVER env flags", () => {
-    expect(isBuiltinSolverEnabled({ OPTOUTOS_BUILTIN_SOLVER: "0" })).toBe(false);
-    expect(isBuiltinSolverEnabled({ OPTOUTOS_BUILTIN_SOLVER: "false" })).toBe(false);
-    expect(isBuiltinSolverEnabled({ OPTOUTOS_BUILTIN_SOLVER: "OFF" })).toBe(false);
-    expect(isBuiltinSolverEnabled({ OPTOUTOS_BUILTIN_SOLVER: "1" })).toBe(true);
-    expect(isBuiltinSolverEnabled({ OPTOUTOS_BUILTIN_SOLVER: "true" })).toBe(true);
+  it("honors explicit ABROGARE_BUILTIN_SOLVER env flags", () => {
+    expect(isBuiltinSolverEnabled({ ABROGARE_BUILTIN_SOLVER: "0" })).toBe(false);
+    expect(isBuiltinSolverEnabled({ ABROGARE_BUILTIN_SOLVER: "false" })).toBe(false);
+    expect(isBuiltinSolverEnabled({ ABROGARE_BUILTIN_SOLVER: "OFF" })).toBe(false);
+    expect(isBuiltinSolverEnabled({ ABROGARE_BUILTIN_SOLVER: "1" })).toBe(true);
+    expect(isBuiltinSolverEnabled({ ABROGARE_BUILTIN_SOLVER: "true" })).toBe(true);
   });
 
   it("gives runtime vault override precedence over process.env and clears on null", () => {
-    process.env.OPTOUTOS_BUILTIN_SOLVER = "1";
+    process.env.ABROGARE_BUILTIN_SOLVER = "1";
     setRuntimeBuiltinSolverConfig({ enabled: false });
     expect(isBuiltinSolverEnabled()).toBe(false);
 
-    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    process.env.ABROGARE_BUILTIN_SOLVER = "0";
     setRuntimeBuiltinSolverConfig({ enabled: true });
     expect(isBuiltinSolverEnabled()).toBe(true);
 
@@ -226,12 +226,12 @@ describe("BuiltinBrowserSolver (AC-2 mutex, fail-closed, 429 preservation)", () 
 });
 
 describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
-  const originalBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
+  const originalBuiltin = process.env.ABROGARE_BUILTIN_SOLVER;
   const originalFs = process.env.FLARESOLVERR_URL;
   const originalTs = process.env.TURNSTILE_SOLVER_URL;
 
   beforeEach(() => {
-    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    delete process.env.ABROGARE_BUILTIN_SOLVER;
     delete process.env.FLARESOLVERR_URL;
     delete process.env.TURNSTILE_SOLVER_URL;
     setRuntimeBuiltinSolverConfig(null);
@@ -246,8 +246,8 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
     setRuntimeFlareSolverrConfig(null);
     setRuntimeTurnstileSolverConfig(null);
     setBuiltinSolverExecutorForTesting(null);
-    if (originalBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
-    else process.env.OPTOUTOS_BUILTIN_SOLVER = originalBuiltin;
+    if (originalBuiltin === undefined) delete process.env.ABROGARE_BUILTIN_SOLVER;
+    else process.env.ABROGARE_BUILTIN_SOLVER = originalBuiltin;
     if (originalFs === undefined) delete process.env.FLARESOLVERR_URL;
     else process.env.FLARESOLVERR_URL = originalFs;
     if (originalTs === undefined) delete process.env.TURNSTILE_SOLVER_URL;
@@ -255,7 +255,7 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
   });
 
   it("returns undefined when both external URL and built-in solver are disabled", () => {
-    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    process.env.ABROGARE_BUILTIN_SOLVER = "0";
     expect(resolveChallengePageSolver()).toBeUndefined();
     expect(resolveTurnstileSolver()).toBeUndefined();
   });
@@ -329,7 +329,7 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
 
   it("uses external FlareSolverr only and does not fall back when built-in is disabled", async () => {
     process.env.FLARESOLVERR_URL = "http://127.0.0.1:8191";
-    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    process.env.ABROGARE_BUILTIN_SOLVER = "0";
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
@@ -510,8 +510,8 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
     ).toBe(true);
   });
 
-  it("auto-skips built-in solver in resolver on Linux < 3.17 + glibc >= 2.36 without needing OPTOUTOS_BUILTIN_SOLVER=0", () => {
-    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+  it("auto-skips built-in solver in resolver on Linux < 3.17 + glibc >= 2.36 without needing ABROGARE_BUILTIN_SOLVER=0", () => {
+    delete process.env.ABROGARE_BUILTIN_SOLVER;
     delete process.env.FLARESOLVERR_URL;
     delete process.env.TURNSTILE_SOLVER_URL;
 
@@ -531,15 +531,18 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
     expect(solver?.kind).toBe("flaresolverr");
   });
 
-  it("passes OPTOUTOS_BUILTIN_SOLVER through compose.yml and documents Linux kernel >= 3.17 in docs/DOCKER.md", () => {
+  it("passes ABROGARE_BUILTIN_SOLVER through compose.yml and documents Linux kernel >= 3.17 in docs/DOCKER.md", () => {
     const repoRoot = resolve(import.meta.dirname, "../../..");
     const compose = readFileSync(resolve(repoRoot, "compose.yml"), "utf8");
     const envExample = readFileSync(resolve(repoRoot, ".env.example"), "utf8");
     const dockerDoc = readFileSync(resolve(repoRoot, "docs/DOCKER.md"), "utf8");
 
-    const composeMatches = compose.match(/OPTOUTOS_BUILTIN_SOLVER:\s*\$\{OPTOUTOS_BUILTIN_SOLVER:-\}/g) ?? [];
+    const composeMatches =
+      compose.match(
+        /ABROGARE_BUILTIN_SOLVER:\s*\$\{ABROGARE_BUILTIN_SOLVER:-(?:\$\{OPTOUTOS_BUILTIN_SOLVER:-\})?\}/g,
+      ) ?? [];
     expect(composeMatches.length).toBeGreaterThanOrEqual(1);
-    expect(envExample).toContain("OPTOUTOS_BUILTIN_SOLVER");
+    expect(envExample).toContain("ABROGARE_BUILTIN_SOLVER");
     expect(dockerDoc).toMatch(/3\.17/);
     expect(dockerDoc).toMatch(/getrandom|arc4random/i);
   });

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { BrokerAdapter } from "@optoutos/core";
+import type { BrokerAdapter } from "@abrogare/core";
 import { buildServer as rawBuildServer } from "./server.js";
 import { withCookieJar } from "./test-cookie-jar.js";
 
@@ -47,25 +47,25 @@ function buildMockBroker(): BrokerAdapter {
 describe("Web API automated SMTP / IMAP email transport routes", () => {
   let tmpDir: string;
   let storePath: string;
-  const origStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+  const origStorePath = process.env.ABROGARE_WEB_STORE_PATH;
   const origToken = process.env.BWS_ACCESS_TOKEN;
-  const origSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
+  const origSecret = process.env.ABROGARE_BWS_SECRET_ID;
 
   beforeEach(() => {
-    tmpDir = mkdtempSync(join(tmpdir(), "optoutos-email-web-"));
+    tmpDir = mkdtempSync(join(tmpdir(), "abrogare-email-web-"));
     storePath = join(tmpDir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
   });
 
   afterEach(() => {
-    if (origStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = origStorePath;
+    if (origStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = origStorePath;
     if (origToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
     else process.env.BWS_ACCESS_TOKEN = origToken;
-    if (origSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = origSecret;
+    if (origSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = origSecret;
     rmSync(tmpDir, { recursive: true, force: true });
   });
 

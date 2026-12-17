@@ -3,13 +3,13 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Hono } from "hono";
-import type { BrokerAdapter, RemovalResult } from "@optoutos/core";
+import type { BrokerAdapter, RemovalResult } from "@abrogare/core";
 import type { Page } from "playwright";
 import {
   BrokerThrottler,
   LocalEncryptedFileStore,
   listJurisdictions,
-} from "@optoutos/core";
+} from "@abrogare/core";
 import { buildServer } from "./server.js";
 import { withCookieJar } from "./test-cookie-jar.js";
 
@@ -23,9 +23,9 @@ describe("email draft, status, and jurisdiction routes", () => {
   let app: Hono;
   let personId: string;
   let adapter: BrokerAdapter;
-  const originalStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+  const originalStorePath = process.env.ABROGARE_WEB_STORE_PATH;
   const originalToken = process.env.BWS_ACCESS_TOKEN;
-  const originalSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
+  const originalSecret = process.env.ABROGARE_BWS_SECRET_ID;
   const brokerId = "usphonebook";
 
   const makeAdapter = (overrides: Partial<BrokerAdapter> = {}): BrokerAdapter => ({
@@ -58,10 +58,10 @@ describe("email draft, status, and jurisdiction routes", () => {
 
   beforeEach(async () => {
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    storeDir = await mkdtemp(join(tmpdir(), "optoutos-web-email-test-"));
+    delete process.env.ABROGARE_BWS_SECRET_ID;
+    storeDir = await mkdtemp(join(tmpdir(), "abrogare-web-email-test-"));
     storePath = join(storeDir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
     adapter = makeAdapter();
     app = withCookieJar(buildServer({
       getAdapter: (id) => id === brokerId ? adapter : undefined,
@@ -86,12 +86,12 @@ describe("email draft, status, and jurisdiction routes", () => {
 
   afterEach(async () => {
     await rm(storeDir, { recursive: true, force: true });
-    if (originalStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = originalStorePath;
+    if (originalStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = originalStorePath;
     if (originalToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
     else process.env.BWS_ACCESS_TOKEN = originalToken;
-    if (originalSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = originalSecret;
+    if (originalSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = originalSecret;
   });
 
   async function unlock() {
@@ -180,7 +180,7 @@ describe("email draft, status, and jurisdiction routes", () => {
     expect((await response.json()).error).toMatch(/compliance email/i);
 
     adapter = makeAdapter();
-    const { LocalEncryptedFileStore } = await import("@optoutos/core");
+    const { LocalEncryptedFileStore } = await import("@abrogare/core");
     const store = new LocalEncryptedFileStore(storePath, PASS);
     const household = await store.load();
     household.people[0]!.emails = [];

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildServer } from "./server.js";
 import { withCookieJar } from "./test-cookie-jar.js";
-import { listBrokerIds } from "@optoutos/core";
+import { listBrokerIds } from "@abrogare/core";
 import type { Hono } from "hono";
 
 /**
@@ -23,15 +23,15 @@ describe("GET /api/people/:id/dashboard", () => {
   let storeDir: string;
   let storePath: string;
   const originalToken = process.env.BWS_ACCESS_TOKEN;
-  const originalSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
-  const originalStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+  const originalSecret = process.env.ABROGARE_BWS_SECRET_ID;
+  const originalStorePath = process.env.ABROGARE_WEB_STORE_PATH;
 
   beforeEach(async () => {
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    storeDir = await mkdtemp(join(tmpdir(), "optoutos-web-dash-test-"));
+    delete process.env.ABROGARE_BWS_SECRET_ID;
+    storeDir = await mkdtemp(join(tmpdir(), "abrogare-web-dash-test-"));
     storePath = join(storeDir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
     app = withCookieJar(buildServer());
   });
 
@@ -39,10 +39,10 @@ describe("GET /api/people/:id/dashboard", () => {
     await rm(storeDir, { recursive: true, force: true });
     if (originalToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
     else process.env.BWS_ACCESS_TOKEN = originalToken;
-    if (originalSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = originalSecret;
-    if (originalStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = originalStorePath;
+    if (originalSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = originalSecret;
+    if (originalStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = originalStorePath;
   });
 
   async function unlockAndCreatePerson() {
@@ -99,7 +99,7 @@ describe("GET /api/people/:id/dashboard", () => {
     // the existing PATCH route's underlying store -- but brokerRunHistory
     // isn't a PersonFieldsInput field, so we go through the real store
     // API the same way run-scheduled.ts does, using the same store path.
-    const { LocalEncryptedFileStore } = await import("@optoutos/core");
+    const { LocalEncryptedFileStore } = await import("@abrogare/core");
     const store = new LocalEncryptedFileStore(storePath, "test-pass-123");
     const household = await store.load();
     const person = household.people.find((p) => p.id === id)!;

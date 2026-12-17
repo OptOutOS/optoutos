@@ -233,9 +233,9 @@ export function generateSelfSignedCertificate(sans: string[]): { cert: string; k
   // ecdsa-with-SHA256 (1.2.840.10045.4.3.2) — no NULL parameters per RFC 5758
   const sigAlg = derSequence(derOid("1.2.840.10045.4.3.2"));
 
-  // CN=OptOutOS Local Web UI
+  // CN=Abrogare Local Web UI
   const name = derSequence(
-    derSet(derSequence(derOid("2.5.4.3"), derUtf8String("OptOutOS Local Web UI"))),
+    derSet(derSequence(derOid("2.5.4.3"), derUtf8String("Abrogare Local Web UI"))),
   );
 
   const now = Date.now();
@@ -291,7 +291,7 @@ function certCoversAllSans(x509: X509Certificate, sans: string[]): boolean {
 /**
  * Resolves TLS certificate and private key material according to `tlsMode`:
  * - `off`: disables TLS (plaintext HTTP, for upstream TLS reverse proxies on loopback).
- * - `auto`: loads custom PEMs if OPTOUTOS_TLS_CERT + OPTOUTOS_TLS_KEY are provided;
+ * - `auto`: loads custom PEMs if ABROGARE_TLS_CERT + ABROGARE_TLS_KEY are provided;
  *   otherwise loads or auto-generates a persistent self-signed ECDSA P-256 certificate
  *   in `tlsDir`, automatically regenerating if expiring within 30 days or if new SANs
  *   were configured.
@@ -306,8 +306,8 @@ export function resolveTlsMaterial(options: ResolveTlsOptions): TlsMaterial {
   if (hasCert !== hasKey) {
     throw new Error(
       hasCert
-        ? "OPTOUTOS_TLS_CERT is set without OPTOUTOS_TLS_KEY. Provide both paths or neither."
-        : "OPTOUTOS_TLS_KEY is set without OPTOUTOS_TLS_CERT. Provide both paths or neither.",
+        ? "ABROGARE_TLS_CERT is set without ABROGARE_TLS_KEY. Provide both paths or neither."
+        : "ABROGARE_TLS_KEY is set without ABROGARE_TLS_CERT. Provide both paths or neither.",
     );
   }
 

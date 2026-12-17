@@ -31,7 +31,7 @@ export class LocalFilePiiSource implements PiiSource {
  * Bitwarden Secrets Manager source — recommended for production use.
  * Reads BWS_ACCESS_TOKEN from the environment (never persisted to disk) and
  * fetches a JSON-encoded PiiProfile secret at runtime via the `bws` CLI or
- * SDK. PII never touches the OptOutOS filesystem beyond process memory.
+ * SDK. PII never touches the Abrogare filesystem beyond process memory.
  */
 export class BitwardenSecretsPiiSource implements PiiSource {
   readonly name = "bitwarden-secrets-manager";

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Page } from "playwright";
-import { BrokerThrottler, type BrokerAdapter } from "@optoutos/core";
+import { BrokerThrottler, type BrokerAdapter } from "@abrogare/core";
 import { buildServer } from "./server.js";
 
 const SYNTHETIC_PASS = ["web", "sched", "passphrase", "006"].join("-");
@@ -18,21 +18,21 @@ function extractCookie(res: Response): string {
 describe("Web Built-in Scheduler API & UI (Spec 006 AC-6, AC-8)", () => {
   let tempDir: string;
   let storePath: string;
-  const origStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
-  const origBwsId = process.env.OPTOUTOS_BWS_SECRET_ID;
+  const origStorePath = process.env.ABROGARE_WEB_STORE_PATH;
+  const origBwsId = process.env.ABROGARE_BWS_SECRET_ID;
 
   beforeEach(() => {
-    tempDir = mkdtempSync(join(tmpdir(), "optoutos-web-sched-"));
+    tempDir = mkdtempSync(join(tmpdir(), "abrogare-web-sched-"));
     storePath = join(tempDir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
   });
 
   afterEach(() => {
-    if (origStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = origStorePath;
-    if (origBwsId === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = origBwsId;
+    if (origStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = origStorePath;
+    if (origBwsId === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = origBwsId;
     rmSync(tempDir, { recursive: true, force: true });
   });
 

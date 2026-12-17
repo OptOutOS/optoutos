@@ -6,8 +6,8 @@ import { buildServer } from "./server.js";
 
 function extractSessionCookie(res: Response): string {
   const raw = res.headers.get("set-cookie") ?? "";
-  const match = raw.match(/(optoutos_session=[^;]+)/);
-  if (!match) throw new Error(`Expected optoutos_session cookie, got: ${raw}`);
+  const match = raw.match(/(abrogare_session=[^;]+)/);
+  if (!match) throw new Error(`Expected abrogare_session cookie, got: ${raw}`);
   return match[1];
 }
 
@@ -18,22 +18,22 @@ describe("Web security hardening (DISA ASD STIG V6R5 + CIS controls)", () => {
   let origBwsSecret: string | undefined;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "optoutos-web-sec-"));
-    origStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+    dir = await mkdtemp(join(tmpdir(), "abrogare-web-sec-"));
+    origStorePath = process.env.ABROGARE_WEB_STORE_PATH;
     origBwsToken = process.env.BWS_ACCESS_TOKEN;
-    origBwsSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
-    process.env.OPTOUTOS_WEB_STORE_PATH = join(dir, "household.enc.json");
+    origBwsSecret = process.env.ABROGARE_BWS_SECRET_ID;
+    process.env.ABROGARE_WEB_STORE_PATH = join(dir, "household.enc.json");
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
   });
 
   afterEach(async () => {
-    if (origStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = origStorePath;
+    if (origStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = origStorePath;
     if (origBwsToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
     else process.env.BWS_ACCESS_TOKEN = origBwsToken;
-    if (origBwsSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = origBwsSecret;
+    if (origBwsSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = origBwsSecret;
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -77,7 +77,7 @@ describe("Web security hardening (DISA ASD STIG V6R5 + CIS controls)", () => {
     expect(noCookiePeople.status).toBe(401);
 
     const bogusCookiePeople = await app.request("/api/people", {
-      headers: { Cookie: "optoutos_session=wrong-token" },
+      headers: { Cookie: "abrogare_session=wrong-token" },
     });
     expect(bogusCookiePeople.status).toBe(401);
 
@@ -102,7 +102,7 @@ describe("Web security hardening (DISA ASD STIG V6R5 + CIS controls)", () => {
     expect(afterLock.status).toBe(423);
   });
 
-  it("blocks Sec-Fetch-Site: cross-site and blocks missing Origin header when OPTOUTOS_ALLOWED_ORIGIN is configured", async () => {
+  it("blocks Sec-Fetch-Site: cross-site and blocks missing Origin header when ABROGARE_ALLOWED_ORIGIN is configured", async () => {
     const app = buildServer({ allowedOrigin: "https://203.0.113.10:4173" });
 
     // Missing Origin on LAN/NAS deployment must be rejected (closes @homelab's finding)
@@ -174,13 +174,13 @@ describe("Web security hardening (DISA ASD STIG V6R5 + CIS controls)", () => {
     expect(afterExpiry.status).toBe(423);
   });
 
-  it("refuses unauthenticated BWS unlock on non-loopback LAN origins unless OPTOUTOS_WEB_UNLOCK_SECRET is verified", async () => {
+  it("refuses unauthenticated BWS unlock on non-loopback LAN origins unless ABROGARE_WEB_UNLOCK_SECRET is verified", async () => {
     process.env.BWS_ACCESS_TOKEN = "token-value";
-    process.env.OPTOUTOS_BWS_SECRET_ID = "secret-123";
-    const origSecret = process.env.OPTOUTOS_WEB_UNLOCK_SECRET;
-    const origAllow = process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN;
-    delete process.env.OPTOUTOS_WEB_UNLOCK_SECRET;
-    delete process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN;
+    process.env.ABROGARE_BWS_SECRET_ID = "secret-123";
+    const origSecret = process.env.ABROGARE_WEB_UNLOCK_SECRET;
+    const origAllow = process.env.ABROGARE_ALLOW_UNAUTHENTICATED_BWS_LAN;
+    delete process.env.ABROGARE_WEB_UNLOCK_SECRET;
+    delete process.env.ABROGARE_ALLOW_UNAUTHENTICATED_BWS_LAN;
 
     try {
       const mockBws = () => ({
@@ -203,7 +203,7 @@ describe("Web security hardening (DISA ASD STIG V6R5 + CIS controls)", () => {
       });
       expect(blocked.status).toBe(403);
 
-      process.env.OPTOUTOS_WEB_UNLOCK_SECRET = "lan-secret-phrase-42";
+      process.env.ABROGARE_WEB_UNLOCK_SECRET = "lan-secret-phrase-42";
       const guardedLan = buildServer({
         allowedOrigin: "https://203.0.113.10:4173",
         createBwsStore: mockBws,
@@ -228,10 +228,10 @@ describe("Web security hardening (DISA ASD STIG V6R5 + CIS controls)", () => {
       });
       expect(okSecret.status).toBe(200);
     } finally {
-      if (origSecret === undefined) delete process.env.OPTOUTOS_WEB_UNLOCK_SECRET;
-      else process.env.OPTOUTOS_WEB_UNLOCK_SECRET = origSecret;
-      if (origAllow === undefined) delete process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN;
-      else process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN = origAllow;
+      if (origSecret === undefined) delete process.env.ABROGARE_WEB_UNLOCK_SECRET;
+      else process.env.ABROGARE_WEB_UNLOCK_SECRET = origSecret;
+      if (origAllow === undefined) delete process.env.ABROGARE_ALLOW_UNAUTHENTICATED_BWS_LAN;
+      else process.env.ABROGARE_ALLOW_UNAUTHENTICATED_BWS_LAN = origAllow;
     }
   });
 

@@ -341,7 +341,7 @@ describe("runScheduledChecks", () => {
     const { LocalEncryptedFileStore } = await import("../people/local-file-store.js");
     const { JsonlRunLogger } = await import("../logging/run-logger.js");
 
-    const dir = mkdtempSync(join(tmpdir(), "optoutos-run-sched-ac3-"));
+    const dir = mkdtempSync(join(tmpdir(), "abrogare-run-sched-ac3-"));
     try {
       const storePath = join(dir, "household.enc.json");
       const logPath = `${storePath}.runs.jsonl`;

@@ -804,11 +804,11 @@ Ran a read-only Lane 0 live survey across 27 additional US people-search brokers
 
 ## Round 22 — Built-In Out-of-the-Box Cloudflare & Turnstile Solver + That'sThem 2026 DOM Fix (2026-12-15, Spec 003)
 
-Shipped a unified, locally-run built-in solver (`packages/core/src/builtin-solver.ts`) enabled by default (`OPTOUTOS_BUILTIN_SOLVER` unset → ON) so non-technical users no longer need separate FlareSolverr/Byparr or EzSolver sidecar containers:
+Shipped a unified, locally-run built-in solver (`packages/core/src/builtin-solver.ts`) enabled by default (`ABROGARE_BUILTIN_SOLVER` unset → ON) so non-technical users no longer need separate FlareSolverr/Byparr or EzSolver sidecar containers:
 
 - **Architecture:** Reuses the pre-installed Playwright Chromium binary via `patchright` (zero extra browser downloads, zero Python, zero idle RAM), runs headed under an on-demand Linux `Xvfb` display inside CIS-hardened containers (`--cap-drop=ALL --read-only --tmpfs /tmp`), enforces HTTPS/non-private-IP SSRF validation, serializes solves through a single-slot mutex (`maxConcurrent = 1`), uses an ephemeral zero-cookie browser context, and tears down both Chromium and `Xvfb` in `finally`.
-- **Resolution order:** External `FLARESOLVERR_URL` / `TURNSTILE_SOLVER_URL` overrides remain supported (external-first with built-in fallback), and built-in solving can be toggled in the Web UI **Settings** modal (persisted in the encrypted vault) or via `OPTOUTOS_BUILTIN_SOLVER=0`.
-- **Live oracle verification (2026-12-15, compiled `@optoutos/core` adapters, ZERO `FLARESOLVERR_URL` / `TURNSTILE_SOLVER_URL`, synthetic `John Smith` queries):**
+- **Resolution order:** External `FLARESOLVERR_URL` / `TURNSTILE_SOLVER_URL` overrides remain supported (external-first with built-in fallback), and built-in solving can be toggled in the Web UI **Settings** modal (persisted in the encrypted vault) or via `ABROGARE_BUILTIN_SOLVER=0`.
+- **Live oracle verification (2026-12-15, compiled `@abrogare/core` adapters, ZERO `FLARESOLVERR_URL` / `TURNSTILE_SOLVER_URL`, synthetic `John Smith` queries):**
   - Cloudflare Turnstile widget test (`1x00000000000000000000AA`): cleared in `3.07s` (valid token).
   - **That'sThem (`thatsthem`):** cleared Sentinel Turnstile in `7.6s` → **3 real parsed candidates** (also caught and fixed That'sThem's 2026 Tailwind `.record` card redesign with base64 `x-href` spans, `Lives in`, `Born ... (NN years old)`, and `Current Address:` sections).
   - **AdvancedBackgroundChecks (`advancedbackgroundchecks`):** cleared Cloudflare 403 interstitial in `8.8s` → **19 real parsed candidates** (succeeding where legacy FlareSolverr failed).

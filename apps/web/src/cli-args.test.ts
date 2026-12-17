@@ -2,37 +2,61 @@ import { describe, it, expect } from "vitest";
 import { isNonLocalhostPlaintextOrigin, parseAllowedOrigin, parseWebCliArgs } from "./cli-args.js";
 
 describe("parseWebCliArgs", () => {
-  it("defaults to host 127.0.0.1, port 4173, tlsMode auto, and ~/.optoutos/household.enc.json when no env or flags are given", () => {
+  it("defaults to host 127.0.0.1, port 4173, tlsMode auto, and ~/.abrogare/household.enc.json (or legacy ~/.optoutos) when no env or flags are given", () => {
     const parsed = parseWebCliArgs([], {});
     expect(parsed.host).toBe("127.0.0.1");
     expect(parsed.port).toBe(4173);
     expect(parsed.tlsMode).toBe("auto");
-    expect(parsed.storePath).toMatch(/\.optoutos[\\/]household\.enc\.json$/);
-    expect(parsed.tlsDir).toMatch(/\.optoutos[\\/]tls$/);
+    expect(parsed.storePath).toMatch(/\.(abrogare|optoutos)[\\/]household\.enc\.json$/);
+    expect(parsed.tlsDir).toMatch(/\.(abrogare|optoutos)[\\/]tls$/);
     expect(parsed.help).toBe(false);
   });
 
-  it("supports --tls / OPTOUTOS_TLS (auto|off) and OPTOUTOS_TLS_DIR, rejecting unknown TLS modes", () => {
+  it("AC-2: supports legacy OPTOUTOS_* env vars as fallback and prefers ABROGARE_* when both are set", () => {
+    const fromLegacy = parseWebCliArgs([], {
+      OPTOUTOS_WEB_HOST: "0.0.0.0",
+      OPTOUTOS_WEB_PORT: "5151",
+      OPTOUTOS_WEB_STORE_PATH: "/legacy/household.enc.json",
+      OPTOUTOS_TLS: "off",
+      OPTOUTOS_SESSION_IDLE_MINUTES: "30",
+    });
+    expect(fromLegacy.host).toBe("0.0.0.0");
+    expect(fromLegacy.port).toBe(5151);
+    expect(fromLegacy.storePath).toBe("/legacy/household.enc.json");
+    expect(fromLegacy.tlsMode).toBe("off");
+    expect(fromLegacy.sessionIdleMinutes).toBe(30);
+
+    const mixed = parseWebCliArgs([], {
+      ABROGARE_WEB_PORT: "6262",
+      OPTOUTOS_WEB_PORT: "5151",
+      ABROGARE_TLS: "auto",
+      OPTOUTOS_TLS: "off",
+    });
+    expect(mixed.port).toBe(6262);
+    expect(mixed.tlsMode).toBe("auto");
+  });
+
+  it("supports --tls / ABROGARE_TLS (auto|off) and ABROGARE_TLS_DIR, rejecting unknown TLS modes", () => {
     expect(parseWebCliArgs(["--tls", "off"], {}).tlsMode).toBe("off");
     expect(parseWebCliArgs(["--tls=off"], {}).tlsMode).toBe("off");
-    expect(parseWebCliArgs([], { OPTOUTOS_TLS: "off" }).tlsMode).toBe("off");
-    expect(parseWebCliArgs(["--tls=auto"], { OPTOUTOS_TLS: "off" }).tlsMode).toBe("auto");
+    expect(parseWebCliArgs([], { ABROGARE_TLS: "off" }).tlsMode).toBe("off");
+    expect(parseWebCliArgs(["--tls=auto"], { ABROGARE_TLS: "off" }).tlsMode).toBe("auto");
     expect(
       parseWebCliArgs([], {
-        OPTOUTOS_WEB_STORE_PATH: "/data/household.enc.json",
+        ABROGARE_WEB_STORE_PATH: "/data/household.enc.json",
       }).tlsDir,
     ).toMatch(/[\\/]data[\\/]tls$/);
     expect(
-      parseWebCliArgs([], { OPTOUTOS_TLS_DIR: "/custom/tls" }).tlsDir,
+      parseWebCliArgs([], { ABROGARE_TLS_DIR: "/custom/tls" }).tlsDir,
     ).toBe("/custom/tls");
     expect(() => parseWebCliArgs(["--tls=bogus"], {})).toThrow(/tls/i);
   });
 
   it("reads host, port, and store path from env vars and lets CLI flags override them", () => {
     const fromEnv = parseWebCliArgs([], {
-      OPTOUTOS_WEB_HOST: "0.0.0.0",
-      OPTOUTOS_WEB_PORT: "5050",
-      OPTOUTOS_WEB_STORE_PATH: "/env/store.enc.json",
+      ABROGARE_WEB_HOST: "0.0.0.0",
+      ABROGARE_WEB_PORT: "5050",
+      ABROGARE_WEB_STORE_PATH: "/env/store.enc.json",
     });
     expect(fromEnv.host).toBe("0.0.0.0");
     expect(fromEnv.port).toBe(5050);
@@ -41,9 +65,9 @@ describe("parseWebCliArgs", () => {
     const fromFlags = parseWebCliArgs(
       ["--host", "127.0.0.1", "--port", "6060", "--store", "/flag/store.enc.json"],
       {
-        OPTOUTOS_WEB_HOST: "0.0.0.0",
-        OPTOUTOS_WEB_PORT: "5050",
-        OPTOUTOS_WEB_STORE_PATH: "/env/store.enc.json",
+        ABROGARE_WEB_HOST: "0.0.0.0",
+        ABROGARE_WEB_PORT: "5050",
+        ABROGARE_WEB_STORE_PATH: "/env/store.enc.json",
       },
     );
     expect(fromFlags.host).toBe("127.0.0.1");
@@ -54,13 +78,13 @@ describe("parseWebCliArgs", () => {
   it("supports --host= syntax and rejects unrecognized bind hosts", () => {
     expect(parseWebCliArgs(["--host=::1"], {}).host).toBe("::1");
     expect(() => parseWebCliArgs(["--host", "example.com"], {})).toThrow(/host/i);
-    expect(() => parseWebCliArgs([], { OPTOUTOS_WEB_HOST: "198.51.100.10" })).toThrow(/host/i);
+    expect(() => parseWebCliArgs([], { ABROGARE_WEB_HOST: "198.51.100.10" })).toThrow(/host/i);
   });
 
   it("leaves storePath undefined when BWS mode is configured and no --store flag is passed", () => {
     const res = parseWebCliArgs([], {
       BWS_ACCESS_TOKEN: "tok",
-      OPTOUTOS_BWS_SECRET_ID: "sec",
+      ABROGARE_BWS_SECRET_ID: "sec",
     });
     expect(res.storePath).toBeUndefined();
   });

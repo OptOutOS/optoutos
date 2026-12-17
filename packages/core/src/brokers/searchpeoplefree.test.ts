@@ -107,9 +107,9 @@ describe("SearchPeopleFREE AC-2: minimal search URL, disclosure, parsing, and so
   });
 
   it("fails closed without FlareSolverr or built-in solver when Playwright sees HTTP 403 or a Cloudflare challenge", async () => {
-    const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
+    const prevBuiltin = process.env.ABROGARE_BUILTIN_SOLVER;
     delete process.env.FLARESOLVERR_URL;
-    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    process.env.ABROGARE_BUILTIN_SOLVER = "0";
     try {
       for (const page of [
         fakePage({ status: 403 }),
@@ -123,15 +123,15 @@ describe("SearchPeopleFREE AC-2: minimal search URL, disclosure, parsing, and so
       }
       expect(flareSolveMock).not.toHaveBeenCalled();
     } finally {
-      if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
-      else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+      if (prevBuiltin === undefined) delete process.env.ABROGARE_BUILTIN_SOLVER;
+      else process.env.ABROGARE_BUILTIN_SOLVER = prevBuiltin;
     }
   });
 
   it("fails closed if the FlareSolverr response remains challenged or solve throws", async () => {
-    const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
+    const prevBuiltin = process.env.ABROGARE_BUILTIN_SOLVER;
     process.env.FLARESOLVERR_URL = "http://solver.example";
-    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    process.env.ABROGARE_BUILTIN_SOLVER = "0";
     try {
       const page = fakePage({ status: 403, html: "<html>cf-turnstile</html>" });
       flareSolveMock.mockResolvedValueOnce({ status: 200, response: '<html><title>Just a moment...</title>cf-turnstile</html>' });
@@ -147,8 +147,8 @@ describe("SearchPeopleFREE AC-2: minimal search URL, disclosure, parsing, and so
         cause,
       });
     } finally {
-      if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
-      else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+      if (prevBuiltin === undefined) delete process.env.ABROGARE_BUILTIN_SOLVER;
+      else process.env.ABROGARE_BUILTIN_SOLVER = prevBuiltin;
     }
   });
 

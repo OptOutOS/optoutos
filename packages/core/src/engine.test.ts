@@ -204,7 +204,7 @@ describe("runRemoval", () => {
 
   describe("allowPaywallBypass", () => {
     /**
-     * Policy (user decision, 2026-09-10): OptOutOS never bypasses a genuine
+     * Policy (user decision, 2026-09-10): Abrogare never bypasses a genuine
      * payment paywall (as opposed to anti-bot/CAPTCHA, which IS fair game)
      * unless the user has explicitly opted in globally. Default is off.
      * See docs/DESIGN.md decision on paywall-bypass policy.
@@ -535,16 +535,16 @@ describe("readAllowPaywallBypassFromEnv", () => {
   });
 
   it("returns false for any value other than '1' or 'true'", () => {
-    expect(readAllowPaywallBypassFromEnv({ OPTOUTOS_ALLOW_PAYWALL_BYPASS: "0" })).toBe(false);
-    expect(readAllowPaywallBypassFromEnv({ OPTOUTOS_ALLOW_PAYWALL_BYPASS: "false" })).toBe(false);
-    expect(readAllowPaywallBypassFromEnv({ OPTOUTOS_ALLOW_PAYWALL_BYPASS: "yes" })).toBe(false);
-    expect(readAllowPaywallBypassFromEnv({ OPTOUTOS_ALLOW_PAYWALL_BYPASS: "" })).toBe(false);
+    expect(readAllowPaywallBypassFromEnv({ ABROGARE_ALLOW_PAYWALL_BYPASS: "0" })).toBe(false);
+    expect(readAllowPaywallBypassFromEnv({ ABROGARE_ALLOW_PAYWALL_BYPASS: "false" })).toBe(false);
+    expect(readAllowPaywallBypassFromEnv({ ABROGARE_ALLOW_PAYWALL_BYPASS: "yes" })).toBe(false);
+    expect(readAllowPaywallBypassFromEnv({ ABROGARE_ALLOW_PAYWALL_BYPASS: "" })).toBe(false);
   });
 
   it("returns true for '1' or 'true' (case-insensitive, trimmed)", () => {
-    expect(readAllowPaywallBypassFromEnv({ OPTOUTOS_ALLOW_PAYWALL_BYPASS: "1" })).toBe(true);
-    expect(readAllowPaywallBypassFromEnv({ OPTOUTOS_ALLOW_PAYWALL_BYPASS: "true" })).toBe(true);
-    expect(readAllowPaywallBypassFromEnv({ OPTOUTOS_ALLOW_PAYWALL_BYPASS: "TRUE" })).toBe(true);
-    expect(readAllowPaywallBypassFromEnv({ OPTOUTOS_ALLOW_PAYWALL_BYPASS: "  true  " })).toBe(true);
+    expect(readAllowPaywallBypassFromEnv({ ABROGARE_ALLOW_PAYWALL_BYPASS: "1" })).toBe(true);
+    expect(readAllowPaywallBypassFromEnv({ ABROGARE_ALLOW_PAYWALL_BYPASS: "true" })).toBe(true);
+    expect(readAllowPaywallBypassFromEnv({ ABROGARE_ALLOW_PAYWALL_BYPASS: "TRUE" })).toBe(true);
+    expect(readAllowPaywallBypassFromEnv({ ABROGARE_ALLOW_PAYWALL_BYPASS: "  true  " })).toBe(true);
   });
 });

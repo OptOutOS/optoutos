@@ -229,7 +229,7 @@ export function generateAuthorizedAgentPermissionLetter(
   const lines = [
     "# Written Permission for Authorized Agent Privacy Requests",
     "",
-    `> Prepared on ${generatedOn} using OptOutOS. Keep the signed copy offline inside your household records. Do **not** sign any broker form "under penalty of perjury" on another adult's behalf unless you hold legal power of attorney.`,
+    `> Prepared on ${generatedOn} using Abrogare. Keep the signed copy offline inside your household records. Do **not** sign any broker form "under penalty of perjury" on another adult's behalf unless you hold legal power of attorney.`,
     "",
     "## 1. Consumer Granting Authorization",
     "",
@@ -536,7 +536,7 @@ export interface HouseholdComplianceSummary {
 
 /**
  * Computes strictly non-PII compliance aggregates across the household vault
- * for Tier 1 MCP (`optoutos_get_dashboard_summary`) and status panels.
+ * for Tier 1 MCP (`abrogare_get_dashboard_summary`) and status panels.
  */
 export function summarizeHouseholdCompliance(
   household: Household,

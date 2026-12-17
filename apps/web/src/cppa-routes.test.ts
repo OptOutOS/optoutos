@@ -7,7 +7,7 @@ import {
   LocalEncryptedFileStore,
   loadBundledTierBCatalog,
   updatePersonDropTracking,
-} from "@optoutos/core";
+} from "@abrogare/core";
 import { buildServer } from "./server.js";
 
 const SYNTHETIC_PASS = ["web", "cppa", "passphrase", "007"].join("-");
@@ -23,23 +23,23 @@ describe("Spec 007 (AC-6, AC-8): First-class CPPA & California Delete Act Web AP
   let tempDir: string;
   let storePath: string;
   let cleanup: (() => void) | undefined;
-  const origStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
-  const origBwsId = process.env.OPTOUTOS_BWS_SECRET_ID;
+  const origStorePath = process.env.ABROGARE_WEB_STORE_PATH;
+  const origBwsId = process.env.ABROGARE_BWS_SECRET_ID;
 
   beforeEach(() => {
-    tempDir = mkdtempSync(join(tmpdir(), "optoutos-cppa-routes-"));
+    tempDir = mkdtempSync(join(tmpdir(), "abrogare-cppa-routes-"));
     storePath = join(tempDir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
   });
 
   afterEach(() => {
     cleanup?.();
     cleanup = undefined;
-    if (origStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = origStorePath;
-    if (origBwsId === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = origBwsId;
+    if (origStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = origStorePath;
+    if (origBwsId === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = origBwsId;
     rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -344,7 +344,7 @@ describe("Spec 007 (AC-6, AC-8): First-class CPPA & California Delete Act Web AP
     expect(appJs).not.toMatch(/insertAdjacentHTML/);
   });
 
-  it("verifies updatePersonDropTracking is exported cleanly through @optoutos/core", () => {
+  it("verifies updatePersonDropTracking is exported cleanly through @abrogare/core", () => {
     expect(typeof updatePersonDropTracking).toBe("function");
   });
 });

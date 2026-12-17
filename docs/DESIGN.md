@@ -1,6 +1,6 @@
 # Design
 
-Architecture and key decisions for OptOutOS, and — critically — the *why*
+Architecture and key decisions for Abrogare, and — critically — the *why*
 behind them. Written retroactively (2026-09-09); treat this as the living
 source of truth going forward, updated whenever a real architectural
 decision is made (see "Keeping this current" at the bottom).
@@ -56,7 +56,7 @@ guidance that data-removal tools should run locally on the user's own
 device ("the correct architecture... your PII never leaves your personal
 device"), the design shifted to local-first as the default, with the
 AWS/Terraform path demoted to an optional, still-self-hosted-only, opt-in
-mode — never a shared/central OptOutOS-operated service. `apps/cloud`
+mode — never a shared/central Abrogare-operated service. `apps/cloud`
 remains scaffolded but unused; local-first proved sufficient and simpler.
 
 ### 2. Physical isolation over logical multi-tenancy
@@ -123,7 +123,7 @@ surface is small enough that hand-rolling it was cheaper than accepting the
 dependency tree of a full CLI framework.
 
 ### 8. Passphrases/tokens: environment variables only, never CLI flags
-Both the local encrypted store's passphrase (`OPTOUTOS_PASSPHRASE`) and the
+Both the local encrypted store's passphrase (`ABROGARE_PASSPHRASE`) and the
 Bitwarden Secrets Manager token (`BWS_ACCESS_TOKEN`) are read from the
 environment exclusively. A CLI flag value is visible in shell history and to
 any other process via `ps`/Task Manager — an environment variable is not
@@ -186,7 +186,7 @@ exclusion criteria.** A broker with high implementation effort or an
 awkward mechanism queues behind lower-effort/higher-yield brokers in
 ROADMAP.md's priority order — it is never permanently dropped from scope
 for being a different shape. The narrower question of *how* to eventually
-automate a specific hard case (e.g., does OptOutOS ever accept a
+automate a specific hard case (e.g., does Abrogare ever accept a
 user-supplied already-authenticated session/cookie for BeenVerified,
 versus staying manual-only for that one mechanism while the broker itself
 stays in scope) is deferred to when that broker's turn actually comes up in
@@ -226,7 +226,7 @@ globally." Implemented as:
 - `RunRemovalOptions.allowPaywallBypass` (default `false`) — `runRemoval()`
   only calls `paywallSearch()` as a fallback when `search()` finds no
   confirmed match AND this flag is explicitly true.
-- `OPTOUTOS_ALLOW_PAYWALL_BYPASS` environment variable (`1`/`true` to
+- `ABROGARE_ALLOW_PAYWALL_BYPASS` environment variable (`1`/`true` to
   enable) — a single global toggle, deliberately not a per-run CLI flag,
   per the user's "one option to set this globally."
 
@@ -290,7 +290,7 @@ own history.
 primary path, in-memory prompt as a fallback for users without
 Bitwarden"):** implemented as `packages/core/src/web/unlock.ts` —
 `resolveUnlockSource()` picks BWS mode only when BOTH `BWS_ACCESS_TOKEN`
-and an explicit `OPTOUTOS_BWS_SECRET_ID` are present (a bare token alone
+and an explicit `ABROGARE_BWS_SECRET_ID` are present (a bare token alone
 isn't enough to safely default into BWS mode); otherwise falls back to
 `InMemoryPassphraseSession`, which holds a passphrase ONLY in process
 memory, is never logged (redacted `toString`/`toJSON`), and auto-expires
@@ -299,20 +299,20 @@ after 15 minutes idle.
 **Security posture (updated 2026-12-14 for hardened Docker & LAN HTTPS):**
 local CLI runs bind to `127.0.0.1:4173` and Docker Compose publishes on
 `127.0.0.1` by default, with encryption in transit enabled by default
-(`OPTOUTOS_TLS=auto` self-signed cert or a custom cert/key pair; plaintext is
+(`ABROGARE_TLS=auto` self-signed cert or a custom cert/key pair; plaintext is
 opt-in only behind a loopback reverse proxy). Users who explicitly opt into
-LAN deployment (see `docs/DOCKER.md`) must configure `OPTOUTOS_PUBLISH_HOST`,
-`OPTOUTOS_ALLOWED_ORIGIN`, and (for BWS unlock over LAN)
-`OPTOUTOS_WEB_UNLOCK_SECRET`, backed by fail-closed Origin validation,
+LAN deployment (see `docs/DOCKER.md`) must configure `ABROGARE_PUBLISH_HOST`,
+`ABROGARE_ALLOWED_ORIGIN`, and (for BWS unlock over LAN)
+`ABROGARE_WEB_UNLOCK_SECRET`, backed by fail-closed Origin validation,
 `HttpOnly; SameSite=Strict; Secure` session cookies, strict CSP/clickjacking
 headers, and CIS/DISA STIG container hardening.
 
 **Scope shipped (updated 2026-12-11):**
 - Launch CLI (`apps/web/src/cli.ts`, `npm run web`, default port `4173`,
-  default store `~/.optoutos/household.enc.json`, `--port`/`--store` flags).
+  default store `~/.abrogare/household.enc.json`, `--port`/`--store` flags).
 - Unlock/session endpoints (`GET /api/unlock/status`, `POST /api/unlock`,
   `POST /api/lock`) wired to BOTH `BitwardenSecretsPeopleStore` (when
-  `BWS_ACCESS_TOKEN` and `OPTOUTOS_BWS_SECRET_ID` are set) and
+  `BWS_ACCESS_TOKEN` and `ABROGARE_BWS_SECRET_ID` are set) and
   `LocalEncryptedFileStore`, plus `GET /api/system/status` (FlareSolverr,
   Turnstile solver, paywall bypass, and active-run readiness).
 - Localhost hardening: `Cache-Control: no-store` on every `/api/*`
@@ -383,8 +383,8 @@ headers, and CIS/DISA STIG container hardening.
   cooldown fail closed immediately with `RATE_LIMIT_COOLDOWN`
   (`transport: "none"`, zero PII sent, zero network requests). Settings are
   configurable via encrypted vault Settings (`brokerThrottle`), environment
-  variables (`OPTOUTOS_BROKER_MIN_DELAY_MS`, `OPTOUTOS_BROKER_JITTER_MS`,
-  `OPTOUTOS_BROKER_COOLDOWN_MINUTES`), and the Web UI Settings modal (which
+  variables (`ABROGARE_BROKER_MIN_DELAY_MS`, `ABROGARE_BROKER_JITTER_MS`,
+  `ABROGARE_BROKER_COOLDOWN_MINUTES`), and the Web UI Settings modal (which
   also surfaces active non-PII cooldowns and `POST /api/system/cooldowns/reset`).
 - **CI repo-hygiene leak-check guardrail (2026-12-14):**
   `packages/core/src/repo-hygiene.test.ts` scans all tracked and untracked

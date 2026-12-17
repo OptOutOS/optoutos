@@ -1,11 +1,13 @@
 {
-  "name": "@optoutos/web",
+  "name": "@abrogare/web",
   "version": "0.0.1",
-  "description": "Local-only web GUI for OptOutOS — household management, broker status, and run control, served on localhost.",
+  "description": "Local-only web GUI for Abrogare — Privacy as a Right. Household management, broker status, and run control, served on localhost.",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "bin": {
+    "abrogare-web": "./dist/cli.js",
+    "abrogare-mcp": "./dist/mcp-cli.js",
     "optoutos-web": "./dist/cli.js",
     "optoutos-mcp": "./dist/mcp-cli.js"
   },
@@ -19,7 +21,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.12",
-    "@optoutos/core": "*",
+    "@abrogare/core": "*",
     "hono": "^5.0.3",
     "playwright": "1.66.0"
   },

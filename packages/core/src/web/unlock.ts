@@ -15,8 +15,11 @@
  * to, and for driving the prompt UI itself.
  */
 
+import { readAppEnv } from "../env.js";
+
 export interface UnlockSourceEnv {
   BWS_ACCESS_TOKEN?: string;
+  ABROGARE_BWS_SECRET_ID?: string;
   OPTOUTOS_BWS_SECRET_ID?: string;
 }
 
@@ -38,7 +41,7 @@ export type UnlockSource =
  */
 export function resolveUnlockSource(env: UnlockSourceEnv = process.env): UnlockSource {
   const hasToken = !!env.BWS_ACCESS_TOKEN;
-  const secretId = env.OPTOUTOS_BWS_SECRET_ID;
+  const secretId = readAppEnv("BWS_SECRET_ID", env as Record<string, string | undefined>);
 
   if (hasToken && secretId) {
     return { kind: "bws", secretId };

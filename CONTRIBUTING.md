@@ -1,4 +1,4 @@
-# Contributing to OptOutOS
+# Contributing to Abrogare
 
 ## Git & Pull Request Workflow (GitHub Flow)
 
@@ -30,7 +30,7 @@
 
 ## Required Workflow: Risk-Tiered Spec-First SDD + Strict TDD
 
-OptOutOS pairs lightweight, zero-dependency Spec-First SDD (for non-trivial or
+Abrogare pairs lightweight, zero-dependency Spec-First SDD (for non-trivial or
 security-sensitive work) with strict TDD (for all code). See `docs/AI_SDLC.md`
 and `specs/README.md` for full details.
 

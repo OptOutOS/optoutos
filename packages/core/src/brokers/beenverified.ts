@@ -25,7 +25,7 @@ import { solveTurnstileOnPage } from "../turnstile-page-helper.js";
  * WA, WV) are omitted from the public SEO directory and require the full
  * 50-state opt-out search at https://www.beenverified.com/svc/optout/search/
  * (gated by Cloudflare Managed Challenge / Turnstile). Failing closed on
- * omitted states ensures OptOutOS never falsely claims "no_match_found".
+ * omitted states ensures Abrogare never falsely claims "no_match_found".
  */
 export const BEENVERIFIED_PUBLIC_DIRECTORY_STATES: ReadonlySet<string> = new Set([
   "AK", "AR", "AZ", "CO", "CT", "DC", "DE", "FL", "GA", "IA",

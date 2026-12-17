@@ -49,7 +49,7 @@ distinct from the compact rollup above:
 
 - Local-file stores: `<store-path>.runs.jsonl` (e.g.
   `household.enc.json.runs.jsonl`, next to the encrypted household file).
-- BWS-backed stores: `~/.optoutos/<secretId>.runs.jsonl` (there's no local
+- BWS-backed stores: `~/.abrogare/<secretId>.runs.jsonl` (there's no local
   file to anchor it to, so it lives in a fixed per-secret path instead —
   still one log file per household, never a shared log across households).
 
@@ -72,7 +72,7 @@ like any other application log.
 
 ### 1. Built-in In-App Scheduler (Web UI — Recommended)
 
-OptOutOS includes a zero-dependency in-app recurring scheduler (`InAppScheduler`
+Abrogare includes a zero-dependency in-app recurring scheduler (`InAppScheduler`
 in `packages/core/src/scheduling/in-app-scheduler.ts`, wired into `apps/web`)
 so non-technical users can keep recurring re-scans running without configuring
 host `cron` or Windows Task Scheduler.
@@ -103,7 +103,7 @@ UI to configure:
 - Excluded brokers (direct or linked via Tier A ↔ Tier B alias) are skipped
   automatically.
 - **Decoupled UI idle auto-lock vs. manual Lock (Spec 009):**
-  - When **Session Idle Auto-Lock** fires (default 15 minutes), OptOutOS locks
+  - When **Session Idle Auto-Lock** fires (default 15 minutes), Abrogare locks
     the interactive browser session immediately (all `/api/people`,
     `/api/dashboard`, `/api/settings`, `/api/scheduler/run-now`, and email/run
     routes fail closed with `423 Locked` so a walk-up viewer on your browser tab
@@ -120,21 +120,21 @@ UI to configure:
   another tick (`409 Conflict` / `skipped_busy`).
 - Scheduled entries written to `.runs.jsonl` are tagged `evidence.scheduled: true`
   and remain strictly non-PII.
-- Environment fallbacks: `OPTOUTOS_SCHEDULER_ENABLED`,
-  `OPTOUTOS_SCHEDULER_TICK_MINUTES`, and `OPTOUTOS_SCHEDULER_RECHECK_DAYS`
+- Environment fallbacks: `ABROGARE_SCHEDULER_ENABLED`,
+  `ABROGARE_SCHEDULER_TICK_MINUTES`, and `ABROGARE_SCHEDULER_RECHECK_DAYS`
   (vault settings take precedence over env vars).
 - Web API endpoints (require unlocked authenticated session; `423` when locked):
   `GET /api/dashboard`, `GET /api/scheduler`, `POST /api/scheduler/run-now`, and
   `scheduler` fields on `GET`/`PUT /api/settings` plus non-PII summary in
   `GET /api/system/status`.
-- Tier 1 MCP visibility: `optoutos_get_dashboard_summary` includes non-PII
+- Tier 1 MCP visibility: `abrogare_get_dashboard_summary` includes non-PII
   `pipeline`, `needsYou` counts (zero PII), `scheduler` settings, and
   `duePairsCount`.
 
 ### 2. Programmatic Core API
 
 `runScheduledChecks()`, `countDueBrokerPairs()`, `InAppScheduler`, and the
-non-PII `.runs.jsonl` logger live in `@optoutos/core`
+non-PII `.runs.jsonl` logger live in `@abrogare/core`
 (`packages/core/src/scheduling/` and `packages/core/src/logging/run-logger.ts`).
 
 ## `--execute` is still required for real submissions

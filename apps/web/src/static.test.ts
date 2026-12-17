@@ -13,12 +13,14 @@ import { buildServer } from "./server.js";
  * vulnerabilities before this dependency is trusted (verified 2026-09-10).
  */
 describe("static asset serving", () => {
-  it("serves index.html at the root path", async () => {
+  it("AC-4: serves index.html at the root path with Abrogare brand and tagline", async () => {
     const app = buildServer();
     const res = await app.request("/");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");
-    expect(await res.text()).toContain("OptOutOS");
+    const html = await res.text();
+    expect(html).toContain("Abrogare");
+    expect(html).toContain("Privacy as a Right.");
   });
 
   it("serves app.js with a JS content type and without raw innerHTML injection", async () => {

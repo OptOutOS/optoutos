@@ -2,9 +2,12 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 
-const port = Number(process.env.OPTOUTOS_WEB_PORT || 4173);
-const tlsOff = (process.env.OPTOUTOS_TLS || "auto").trim().toLowerCase() === "off";
-const isCustomCert = Boolean(process.env.OPTOUTOS_TLS_CERT?.trim());
+const port = Number(process.env.ABROGARE_WEB_PORT || process.env.OPTOUTOS_WEB_PORT || 4173);
+const tlsOff =
+  (process.env.ABROGARE_TLS || process.env.OPTOUTOS_TLS || "auto").trim().toLowerCase() === "off";
+const isCustomCert = Boolean(
+  (process.env.ABROGARE_TLS_CERT || process.env.OPTOUTOS_TLS_CERT)?.trim(),
+);
 
 // In default self-signed TLS mode, Node's native NODE_EXTRA_CA_CERTS appends the
 // container's persisted server.crt (or a user-supplied private CA bundle) to the

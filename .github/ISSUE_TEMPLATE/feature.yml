@@ -39,6 +39,6 @@ body:
     id: invariants
     attributes:
       label: Affected Invariants & Verification Plan
-      description: Which OptOutOS invariants apply (privacy gate, zero PII, layering, anti-bot policy, TLS/Origin/CSP), and what independent or live oracle will verify it?
+      description: Which Abrogare invariants apply (privacy gate, zero PII, layering, anti-bot policy, TLS/Origin/CSP), and what independent or live oracle will verify it?
     validations:
       required: true

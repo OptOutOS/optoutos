@@ -1,18 +1,18 @@
 # Competitive Feature Benchmark (Verified December 2026)
 
-> **Purpose:** Ground OptOutOS feature prioritization in verified, live market data rather than assumptions. Re-verify pricing, broker counts, and acquisitions before citing externally.
+> **Purpose:** Ground Abrogare feature prioritization in verified, live market data rather than assumptions. Re-verify pricing, broker counts, and acquisitions before citing externally.
 > **Last verified:** 2026-12-16
 
 ---
 
 ## 1. Market Context (Late 2026)
 
-Four structural shifts in 2026 shape where OptOutOS competes:
+Four structural shifts in 2026 shape where Abrogare competes:
 
 1. **Commercial consolidation:** Surfshark acquired a majority stake in **Optery** (September 2026, putting Optery and Incogni under one parent), Consumer Reports transferred **Permission Slip** to **DeleteMe** (May–July 2026), and **Mozilla Monitor Plus** shut down its broker-removal service.
 2. **State bulk-deletion portal went live:** California's **DROP** (Delete Request and Opt-out Platform) opened January 2026, and 600+ registered California data brokers began mandatory processing on **August 1, 2026** (every 45 days; tightening to **30 days on January 1, 2027** under AB 883).
 3. **Active self-hosted OSS peer cohort emerged:** Four active open-source removal tools launched or matured in 2026 (`Delistd`, `Fletcher Fortis`, `Doaky/optout`, and `Scrubbr`), demonstrating clear self-hosted user expectations (broad JSON/YAML registry catalogs, unified "Needs You" human-action queues, and guided setup).
-4. **AI / MCP integration arrived:** **Optery** launched its enterprise MCP server on December 8, 2026, and **Delistd** ships an experimental Codex `stdio` MCP. OptOutOS already leads with a structurally PII-free Tier 1 MCP boundary (Spec 004).
+4. **AI / MCP integration arrived:** **Optery** launched its enterprise MCP server on December 8, 2026, and **Delistd** ships an experimental Codex `stdio` MCP. Abrogare already leads with a structurally PII-free Tier 1 MCP boundary (Spec 004).
 
 ---
 
@@ -26,7 +26,7 @@ Four structural shifts in 2026 shape where OptOutOS competes:
 
 ## 3. Feature Prevalence Rack-and-Stack (`n = 15`)
 
-| Rank | Feature | Category | Comm. | OSS | Total | OptOutOS Status (at `99703d0`) | Priority |
+| Rank | Feature | Category | Comm. | OSS | Total | Abrogare Status (at `99703d0`) | Priority |
 |---:|---|---|---:|---:|---:|---|---|
 | 1 | Per-broker status & lifecycle dashboard | Core Workflow | 10/10 | 5/5 | **15/15 (100%)** | Shipped (Privacy Command Dashboard + per-person views) | **Wave 1 (Spec 009 ✅)** |
 | 2 | Broad broker catalog (100–1,300+ sites, public + registry) | Coverage | 10/10 | 5/5 | **15/15 (100%)** | Shipped (16 Tier A + 625 CPPA Tier B + custom brokers) | **Wave 1 (Spec 005 ✅)** |

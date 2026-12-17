@@ -149,7 +149,7 @@ async function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promi
 }
 
 /**
- * In-process recurring scheduler for OptOutOS (Spec 006).
+ * In-process recurring scheduler for Abrogare (Spec 006).
  *
  * Security & privacy invariants:
  *   1. HARDCODED `dryRun: true` — scheduled ticks NEVER submit web-form opt-outs

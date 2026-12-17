@@ -28,7 +28,7 @@ export function withCookieJar(app: Hono): Hono {
       if (setCookie.includes("Max-Age=0")) {
         sessionCookie = null;
       } else {
-        const match = setCookie.match(/(optoutos_session=[^;]+)/);
+        const match = setCookie.match(/(abrogare_session=[^;]+)/);
         if (match) sessionCookie = match[1];
       }
     }

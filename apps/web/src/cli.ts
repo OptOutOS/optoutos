@@ -1,36 +1,36 @@
 #!/usr/bin/env node
-import { resolveUnlockSource, readAllowPaywallBypassFromEnv } from "@optoutos/core";
+import { readAppEnv, resolveUnlockSource, readAllowPaywallBypassFromEnv } from "@abrogare/core";
 import { isNonLocalhostPlaintextOrigin, parseAllowedOrigin, parseWebCliArgs } from "./cli-args.js";
 import { start } from "./server.js";
 import { collectTlsSans, resolveTlsMaterial } from "./tls.js";
 
-const USAGE = `OptOutOS Local Web UI (HTTPS by default; binds to 127.0.0.1 by default)
+const USAGE = `Abrogare — Privacy as a Right. Local Web UI (HTTPS by default; binds to 127.0.0.1 by default)
 
 Usage:
-  optoutos-web [--host <addr>] [--port <port>] [--store <path>] [--tls auto|off]
+  abrogare-web [--host <addr>] [--port <port>] [--store <path>] [--tls auto|off]
 
 Options:
   --host <addr>       Bind address: 127.0.0.1 (default), localhost, ::1, or 0.0.0.0 (containers/LAN)
-  -p, --port <port>   Listen port (default: OPTOUTOS_WEB_PORT or 4173)
-  --store <path>      Encrypted household file path (default: ~/.optoutos/household.enc.json)
+  -p, --port <port>   Listen port (default: ABROGARE_WEB_PORT or 4173)
+  --store <path>      Encrypted household file path (default: ~/.abrogare/household.enc.json)
   --tls <auto|off>    TLS mode: auto (default — BYO cert or persisted self-signed) or off (plaintext)
   -h, --help          Show this help text
 
-Environment:
-  BWS_ACCESS_TOKEN + OPTOUTOS_BWS_SECRET_ID   Use Bitwarden Secrets Manager (primary)
-  OPTOUTOS_WEB_HOST                           Bind address (default: 127.0.0.1; 0.0.0.0 for Docker)
-  OPTOUTOS_WEB_PORT                           Listen port (default: 4173)
-  OPTOUTOS_WEB_STORE_PATH                     Encrypted household file path (fallback)
-  OPTOUTOS_ALLOWED_ORIGIN                     Optional exact origin for LAN/reverse-proxy access
-  OPTOUTOS_TLS                                TLS mode: auto (default) or off (reverse-proxy loopback only)
-  OPTOUTOS_TLS_CERT + OPTOUTOS_TLS_KEY        Optional PEM paths (e.g. Let's Encrypt DNS-01 or local CA)
-  OPTOUTOS_TLS_DIR                            Directory for persisted auto-generated cert/key (default: <store-dir>/tls)
-  OPTOUTOS_TLS_SANS                           Optional comma-separated extra hostnames/IPs for auto cert SANs
-  OPTOUTOS_SESSION_IDLE_MINUTES               Auto-lock idle timeout in minutes (default: 15; 0 disables)
+Environment (legacy OPTOUTOS_* aliases also supported):
+  BWS_ACCESS_TOKEN + ABROGARE_BWS_SECRET_ID   Use Bitwarden Secrets Manager (primary)
+  ABROGARE_WEB_HOST                           Bind address (default: 127.0.0.1; 0.0.0.0 for Docker)
+  ABROGARE_WEB_PORT                           Listen port (default: 4173)
+  ABROGARE_WEB_STORE_PATH                     Encrypted household file path (fallback)
+  ABROGARE_ALLOWED_ORIGIN                     Optional exact origin for LAN/reverse-proxy access
+  ABROGARE_TLS                                TLS mode: auto (default) or off (reverse-proxy loopback only)
+  ABROGARE_TLS_CERT + ABROGARE_TLS_KEY        Optional PEM paths (e.g. Let's Encrypt DNS-01 or local CA)
+  ABROGARE_TLS_DIR                            Directory for persisted auto-generated cert/key (default: <store-dir>/tls)
+  ABROGARE_TLS_SANS                           Optional comma-separated extra hostnames/IPs for auto cert SANs
+  ABROGARE_SESSION_IDLE_MINUTES               Auto-lock idle timeout in minutes (default: 15; 0 disables)
   FLARESOLVERR_URL                            FlareSolverr / Byparr endpoint (e.g. http://127.0.0.1:8191)
   FLARESOLVERR_TIMEOUT_MS                     Solver timeout in ms (default: 90000)
   TURNSTILE_SOLVER_URL                        Self-hosted Turnstile solver endpoint
-  OPTOUTOS_ALLOW_PAYWALL_BYPASS               Set to 1 or true to opt in to free paywall bypass
+  ABROGARE_ALLOW_PAYWALL_BYPASS               Set to 1 or true to opt in to free paywall bypass
 `;
 
 let parsed;
@@ -39,7 +39,7 @@ let tlsMaterial;
 try {
   parsed = parseWebCliArgs(process.argv.slice(2), process.env);
   if (!parsed.help) {
-    allowedOrigin = parseAllowedOrigin(process.env.OPTOUTOS_ALLOWED_ORIGIN);
+    allowedOrigin = parseAllowedOrigin(readAppEnv("ALLOWED_ORIGIN", process.env));
     tlsMaterial = resolveTlsMaterial({
       tlsMode: parsed.tlsMode,
       tlsDir: parsed.tlsDir,
@@ -47,7 +47,7 @@ try {
       keyPath: parsed.tlsKeyPath,
       sans: collectTlsSans({
         allowedOrigin,
-        extraSansRaw: process.env.OPTOUTOS_TLS_SANS,
+        extraSansRaw: readAppEnv("TLS_SANS", process.env),
       }),
     });
   }
@@ -64,7 +64,7 @@ if (parsed.help) {
 
 const unlockSource = resolveUnlockSource(process.env);
 if (unlockSource.kind === "passphrase-prompt" && parsed.storePath) {
-  process.env.OPTOUTOS_WEB_STORE_PATH = parsed.storePath;
+  process.env.ABROGARE_WEB_STORE_PATH = parsed.storePath;
 }
 
 let cleanupServer: (() => void) | undefined;
@@ -83,7 +83,7 @@ const server = start(
 const scheme = tlsMaterial?.enabled ? "https" : "http";
 
 console.log(
-  `OptOutOS Web UI listening on ${scheme}://${parsed.host}:${parsed.port}${
+  `Abrogare Web UI listening on ${scheme}://${parsed.host}:${parsed.port}${
     parsed.host === "127.0.0.1" || parsed.host === "localhost" || parsed.host === "::1"
       ? " (localhost only)"
       : ""
@@ -100,7 +100,7 @@ if (tlsMaterial?.enabled) {
   console.log(`TLS SHA-256 fingerprint: ${tlsMaterial.fingerprint256}`);
 } else {
   console.warn(
-    "WARNING: TLS is disabled (OPTOUTOS_TLS=off). Only use plaintext HTTP behind an upstream HTTPS reverse proxy on 127.0.0.1.",
+    "WARNING: TLS is disabled (ABROGARE_TLS=off). Only use plaintext HTTP behind an upstream HTTPS reverse proxy on 127.0.0.1.",
   );
 }
 if (parsed.host === "0.0.0.0") {
@@ -112,7 +112,7 @@ if (allowedOrigin) {
   console.log(`Allowed origin: ${allowedOrigin}`);
   if (isNonLocalhostPlaintextOrigin(allowedOrigin)) {
     console.warn(
-      "WARNING: OPTOUTOS_ALLOWED_ORIGIN uses plaintext http:// over the network. Switch to https:// or front with an HTTPS reverse proxy.",
+      "WARNING: ABROGARE_ALLOWED_ORIGIN uses plaintext http:// over the network. Switch to https:// or front with an HTTPS reverse proxy.",
     );
   }
 }
@@ -125,7 +125,7 @@ console.log(
   `Store: ${
     unlockSource.kind === "bws"
       ? `BWS secret ${unlockSource.secretId.slice(0, 8)}...`
-      : process.env.OPTOUTOS_WEB_STORE_PATH
+      : readAppEnv("WEB_STORE_PATH", process.env)
   }`,
 );
 console.log(
@@ -139,7 +139,7 @@ console.log(`Paywall bypass: ${readAllowPaywallBypassFromEnv() ? "enabled" : "di
 console.log("Press Ctrl+C to stop.");
 
 function shutdown(signal: string): void {
-  console.log(`\nReceived ${signal}; shutting down OptOutOS Web UI...`);
+  console.log(`\nReceived ${signal}; shutting down Abrogare Web UI...`);
   cleanupServer?.();
   server.close(() => {
     process.exit(0);

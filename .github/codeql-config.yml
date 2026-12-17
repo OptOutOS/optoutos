@@ -1,4 +1,4 @@
-name: "OptOutOS CodeQL config"
+name: "Abrogare CodeQL config"
 
 # Run the security-extended query suite across javascript-typescript and actions
 # (includes all default queries plus deeper CWE coverage without noisy style rules).

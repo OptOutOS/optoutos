@@ -117,8 +117,9 @@ import {
   type SchedulerTimerHandle,
   type PeopleStore,
   type PersonFieldsInput,
+  readAppEnv,
   type RelationshipType,
-} from "@optoutos/core";
+} from "@abrogare/core";
 import {
   DEFAULT_SESSION_IDLE_MINUTES,
   DEFAULT_WEB_HOST,
@@ -132,7 +133,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = join(__dirname, "..", "public");
 
 const LOCALHOST_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
-const SESSION_COOKIE_NAME = "optoutos_session";
+const SESSION_COOKIE_NAME = "abrogare_session";
 const SECURITY_CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -201,7 +202,7 @@ export interface WebServerOptions {
   /**
    * Optional exact Origin allowlist entry (e.g. "https://optout.example.test")
    * for LAN or TLS reverse-proxy deployments. Defaults to
-   * process.env.OPTOUTOS_ALLOWED_ORIGIN when omitted.
+   * process.env.ABROGARE_ALLOWED_ORIGIN when omitted.
    */
   allowedOrigin?: string;
   /**
@@ -214,7 +215,7 @@ export interface WebServerOptions {
   tlsEnabled?: boolean;
   /**
    * Inactivity auto-lock timeout in milliseconds (DISA ASD STIG V-222389).
-   * Defaults to OPTOUTOS_SESSION_IDLE_MINUTES (15 minutes). Set to 0 to disable.
+   * Defaults to ABROGARE_SESSION_IDLE_MINUTES (15 minutes). Set to 0 to disable.
    */
   sessionIdleTimeoutMs?: number;
   /** Clock provider for deterministic idle-timeout testing (defaults to Date.now). */
@@ -296,7 +297,7 @@ async function probeFlareSolverr(url: string): Promise<boolean> {
 }
 
 /**
- * OptOutOS web GUI server.
+ * Abrogare web GUI server.
  *
  * FRAMEWORK: Hono (+ @hono/node-server for the Node runtime, +
  * @hono/node-server/serve-static for static assets). See docs/DESIGN.md
@@ -309,12 +310,12 @@ async function probeFlareSolverr(url: string): Promise<boolean> {
  * GHSA-jpvv-r467-5p4w.
  *
  * SECURITY POSTURE (docs/DESIGN.md decision 12, THREAT_MODEL.md): binds to
- * 127.0.0.1 by default (opt-in OPTOUTOS_WEB_HOST=0.0.0.0 for Docker
+ * 127.0.0.1 by default (opt-in ABROGARE_WEB_HOST=0.0.0.0 for Docker
  * containers whose host port mapping remains bound to 127.0.0.1 or fronted
  * by TLS + reverse-proxy auth). All /api/* responses send
  * `Cache-Control: no-store`, and state-changing /api/* requests reject any
  * Origin header outside localhost/127.0.0.1 (or an explicit HTTPS
- * OPTOUTOS_ALLOWED_ORIGIN) with 403 to block cross-site browser CSRF.
+ * ABROGARE_ALLOWED_ORIGIN) with 403 to block cross-site browser CSRF.
  *
  * RUN CONTROL (GitHub issue #15): search-only (dryRun: true) is the
  * mandatory, undismissable default. Live execution requires BOTH
@@ -362,7 +363,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   }
 
   const now = options.now ?? (() => Date.now());
-  const defaultIdleMinutes = parseSessionIdleMinutes(process.env.OPTOUTOS_SESSION_IDLE_MINUTES);
+  const defaultIdleMinutes = parseSessionIdleMinutes(readAppEnv("SESSION_IDLE_MINUTES"));
   let savedSettings: HouseholdSettings | undefined;
   const brokerThrottler =
     options.throttler ??
@@ -522,11 +523,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       // DISA ASD STIG V-222445: non-PII session timeout audit notice.
       if (keepBackground) {
         console.warn(
-          `[optoutos] UI session auto-locked after ${expiredMinutes}m of inactivity; unattended search-only scheduler remains active.`,
+          `[abrogare] UI session auto-locked after ${expiredMinutes}m of inactivity; unattended search-only scheduler remains active.`,
         );
       } else {
         console.warn(
-          `[optoutos] Session auto-locked after ${expiredMinutes}m of inactivity.`,
+          `[abrogare] Session auto-locked after ${expiredMinutes}m of inactivity.`,
         );
       }
     }
@@ -572,7 +573,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   const withBrowserPage = options.withBrowserPage ?? defaultWithBrowserPage;
   const resolveAdapter = options.getAdapter ?? getBrokerAdapter;
   const allowedOrigin = parseAllowedOrigin(
-    options.allowedOrigin ?? process.env.OPTOUTOS_ALLOWED_ORIGIN,
+    options.allowedOrigin ?? readAppEnv("ALLOWED_ORIGIN"),
   );
 
   function resolveSchedulerContext(): { store: PeopleStore; logPath: string } | null {
@@ -618,7 +619,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       };
     }
     if (source.kind !== "bws" && backgroundSchedulerPassphrase) {
-      const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+      const storePath = readAppEnv("WEB_STORE_PATH");
       if (!storePath) return null;
       return {
         store: wrapBackgroundStore(
@@ -690,12 +691,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         return c.json(
           {
             error:
-              "Cross-origin requests are not allowed. If accessing over LAN or a reverse proxy, set OPTOUTOS_ALLOWED_ORIGIN to this exact origin.",
+              "Cross-origin requests are not allowed. If accessing over LAN or a reverse proxy, set ABROGARE_ALLOWED_ORIGIN to this exact origin.",
           },
           403,
         );
       }
-      // On LAN/NAS/reverse-proxy deployments (where OPTOUTOS_ALLOWED_ORIGIN is set),
+      // On LAN/NAS/reverse-proxy deployments (where ABROGARE_ALLOWED_ORIGIN is set),
       // reject state-changing API calls that omit the Origin header so unauthenticated
       // scripts/containers on the same network cannot drive the API.
       if (allowedOrigin && !origin) {
@@ -717,7 +718,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       const provided = parseCookieValue(c.req.header("cookie"), SESSION_COOKIE_NAME);
       if (!tokensEqual(provided, sessionToken)) {
         return c.json(
-          { error: "Session authentication required. Unlock OptOutOS in your browser to continue." },
+          { error: "Session authentication required. Unlock Abrogare in your browser to continue." },
           401,
         );
       }
@@ -729,7 +730,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   });
 
   async function storeExists(): Promise<boolean> {
-    const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+    const storePath = readAppEnv("WEB_STORE_PATH");
     if (!storePath) return false;
     try {
       await access(storePath);
@@ -771,7 +772,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       };
     }
     if (!passphraseSession.hasPassphrase()) return null;
-    const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+    const storePath = readAppEnv("WEB_STORE_PATH");
     if (!storePath) return null;
     return {
       store: wrapRevocableStore(
@@ -791,8 +792,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       const lockedLogPath =
         source.kind === "bws"
           ? runLogPathFor({ kind: "bws", secretId: source.secretId })
-          : process.env.OPTOUTOS_WEB_STORE_PATH
-            ? runLogPathFor({ kind: "local-file", path: process.env.OPTOUTOS_WEB_STORE_PATH })
+          : readAppEnv("WEB_STORE_PATH")
+            ? runLogPathFor({ kind: "local-file", path: readAppEnv("WEB_STORE_PATH")! })
             : null;
       return {
         getUnlockedContext: () => resolveHouseholdContext(),
@@ -817,7 +818,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const shouldProbe = c.req.query("probe") === "1";
     if (shouldProbe && !unlocked) {
       return c.json(
-        { error: "Household store is locked. Unlock OptOutOS before probing solver endpoints." },
+        { error: "Household store is locked. Unlock Abrogare before probing solver endpoints." },
         423,
       );
     }
@@ -1505,7 +1506,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         : null;
     if (source.kind === "bws") {
       const isNonLoopbackLan = Boolean(allowedOrigin && !isLoopbackOriginUrl(allowedOrigin));
-      const allowUnauthBwsLan = process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN === "1";
+      const allowUnauthBwsLan = readAppEnv("ALLOW_UNAUTHENTICATED_BWS_LAN") === "1";
       return c.json({
         source: source.kind,
         locked,
@@ -1517,7 +1518,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         expiresAt,
       });
     }
-    const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+    const storePath = readAppEnv("WEB_STORE_PATH");
     return c.json({
       source: source.kind,
       locked,
@@ -1569,16 +1570,16 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
 
       // Non-loopback LAN/NAS deployments MUST NOT allow unauthenticated 1-click BWS unlock
-      // unless explicitly fronted by an authenticating reverse proxy (OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN=1).
+      // unless explicitly fronted by an authenticating reverse proxy (ABROGARE_ALLOW_UNAUTHENTICATED_BWS_LAN=1).
       const isNonLoopbackLan = Boolean(allowedOrigin && !isLoopbackOriginUrl(allowedOrigin));
-      const allowUnauthBwsLan = process.env.OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN === "1";
-      const requiredLanSecret = process.env.OPTOUTOS_WEB_UNLOCK_SECRET?.trim();
+      const allowUnauthBwsLan = readAppEnv("ALLOW_UNAUTHENTICATED_BWS_LAN") === "1";
+      const requiredLanSecret = readAppEnv("WEB_UNLOCK_SECRET")?.trim();
       if (isNonLoopbackLan && !allowUnauthBwsLan) {
         if (!requiredLanSecret) {
           return c.json(
             {
               error:
-                "Refusing unauthenticated Bitwarden unlock on a LAN origin. Set OPTOUTOS_WEB_UNLOCK_SECRET (or OPTOUTOS_ALLOW_UNAUTHENTICATED_BWS_LAN=1 behind an authenticating reverse proxy).",
+                "Refusing unauthenticated Bitwarden unlock on a LAN origin. Set ABROGARE_WEB_UNLOCK_SECRET (or ABROGARE_ALLOW_UNAUTHENTICATED_BWS_LAN=1 behind an authenticating reverse proxy).",
             },
             403,
           );
@@ -1635,7 +1636,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
     } else {
       // RETURNING UNLOCK: verify AES-GCM decryption BEFORE unlocking.
-      const storePath = process.env.OPTOUTOS_WEB_STORE_PATH!;
+      const storePath = readAppEnv("WEB_STORE_PATH")!;
       unlockInFlight = true;
       try {
         const hh = await new LocalEncryptedFileStore(storePath, passphrase).load();
@@ -3277,7 +3278,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     if (format === "text") {
       const lines = [
-        `OptOutOS PII-Free Audit Summary (personId: ${personId}, exported: ${exportedAt}, entries: ${entries.length})`,
+        `Abrogare PII-Free Audit Summary (personId: ${personId}, exported: ${exportedAt}, entries: ${entries.length})`,
         "",
       ];
       const brokerIds = Object.keys(latestByBroker).sort();
@@ -3311,7 +3312,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     };
     return c.body(JSON.stringify(bundle, null, 2), 200, {
       "Content-Type": "application/json; charset=utf-8",
-      "Content-Disposition": `attachment; filename="optoutos-audit-${safePersonPrefix}.json"`,
+      "Content-Disposition": `attachment; filename="abrogare-audit-${safePersonPrefix}.json"`,
       "Cache-Control": "no-store",
     });
   });
@@ -3528,7 +3529,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
 /**
  * Starts the server bound to `hostname` (defaults strictly to 127.0.0.1;
- * set OPTOUTOS_WEB_HOST=0.0.0.0 inside a container). When `tls.enabled` is
+ * set ABROGARE_WEB_HOST=0.0.0.0 inside a container). When `tls.enabled` is
  * true, serves HTTPS via `node:https` with the provided cert/key material.
  * Not called from unit tests except explicit TLS handshake verification.
  */

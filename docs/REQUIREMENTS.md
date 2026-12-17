@@ -1,6 +1,6 @@
 # Requirements
 
-Functional and non-functional requirements for OptOutOS. Written retroactively
+Functional and non-functional requirements for Abrogare. Written retroactively
 (2026-09-09) to capture decisions that were made correctly in practice across
 early sessions but never written down in one place — see git history for the
 actual decision trail if you need "why" on something not covered here.

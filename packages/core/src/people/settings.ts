@@ -10,6 +10,7 @@ import { DEFAULT_RECHECK_INTERVAL_DAYS } from "../scheduling/scheduler.js";
 import { DEFAULT_FLARESOLVERR_TIMEOUT_MS, getFlareSolverrTimeoutFromEnv } from "../flaresolverr.js";
 import { isBuiltinSolverEnabled } from "../builtin-solver.js";
 import { readAllowPaywallBypassFromEnv } from "../brokers/engine.js";
+import { readAppEnv } from "../env.js";
 import {
   DEFAULT_BROKER_JITTER_MS,
   DEFAULT_BROKER_MIN_DELAY_MS,
@@ -542,7 +543,8 @@ function parsePositiveInt(raw: string | undefined, min: number, max: number): nu
 
 /**
  * Resolves the full internal SMTP/IMAP runtime configuration (including
- * credentials from vault or OPTOUTOS_SMTP_PASSWORD / OPTOUTOS_IMAP_PASSWORD).
+ * credentials from vault or ABROGARE_SMTP_PASSWORD / ABROGARE_IMAP_PASSWORD,
+ * with legacy OPTOUTOS_* fallback).
  * Never serialize this return value to HTTP responses or logs.
  */
 export function resolveEmailTransportRuntimeConfig(
@@ -550,21 +552,21 @@ export function resolveEmailTransportRuntimeConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedEmailTransportConfig {
   const s = saved?.emailTransport;
-  const smtpHost = s?.smtpHost?.trim() || env.OPTOUTOS_SMTP_HOST?.trim() || undefined;
-  const smtpPort = s?.smtpPort ?? parsePositiveInt(env.OPTOUTOS_SMTP_PORT, 1, 65535) ?? 465;
+  const smtpHost = s?.smtpHost?.trim() || readAppEnv("SMTP_HOST", env)?.trim() || undefined;
+  const smtpPort = s?.smtpPort ?? parsePositiveInt(readAppEnv("SMTP_PORT", env), 1, 65535) ?? 465;
   const smtpSecurity = normalizeSmtpSecurity(
-    s?.smtpSecurity ?? env.OPTOUTOS_SMTP_SECURITY?.trim().toLowerCase(),
+    s?.smtpSecurity ?? readAppEnv("SMTP_SECURITY", env)?.trim().toLowerCase(),
     smtpPort,
   );
-  const imapHost = s?.imapHost?.trim() || env.OPTOUTOS_IMAP_HOST?.trim() || undefined;
-  const imapPort = s?.imapPort ?? parsePositiveInt(env.OPTOUTOS_IMAP_PORT, 1, 65535) ?? 993;
-  const username = s?.username?.trim() || env.OPTOUTOS_MAIL_USER?.trim() || undefined;
+  const imapHost = s?.imapHost?.trim() || readAppEnv("IMAP_HOST", env)?.trim() || undefined;
+  const imapPort = s?.imapPort ?? parsePositiveInt(readAppEnv("IMAP_PORT", env), 1, 65535) ?? 993;
+  const username = s?.username?.trim() || readAppEnv("MAIL_USER", env)?.trim() || undefined;
   const fromAddress =
-    s?.fromAddress?.trim() || env.OPTOUTOS_MAIL_FROM?.trim() || (username && isValidEmailAddress(username) ? username : undefined);
-  const smtpPassword = s?.password || env.OPTOUTOS_SMTP_PASSWORD || undefined;
-  const imapPassword = s?.imapPassword || env.OPTOUTOS_IMAP_PASSWORD || smtpPassword;
+    s?.fromAddress?.trim() || readAppEnv("MAIL_FROM", env)?.trim() || (username && isValidEmailAddress(username) ? username : undefined);
+  const smtpPassword = s?.password || readAppEnv("SMTP_PASSWORD", env) || undefined;
+  const imapPassword = s?.imapPassword || readAppEnv("IMAP_PASSWORD", env) || smtpPassword;
 
-  const rawStrategy = s?.aliasStrategy ?? env.OPTOUTOS_MAIL_ALIAS_STRATEGY?.trim();
+  const rawStrategy = s?.aliasStrategy ?? readAppEnv("MAIL_ALIAS_STRATEGY", env)?.trim();
   const aliasStrategy: EmailAliasStrategy =
     rawStrategy === "plus_subaddress" ||
     rawStrategy === "symbolic_subaddress" ||
@@ -572,11 +574,11 @@ export function resolveEmailTransportRuntimeConfig(
     rawStrategy === "none"
       ? rawStrategy
       : "none";
-  const aliasDomain = s?.aliasDomain?.trim() || env.OPTOUTOS_MAIL_ALIAS_DOMAIN?.trim() || undefined;
-  const aliasPrefix = s?.aliasPrefix?.trim() || env.OPTOUTOS_MAIL_ALIAS_PREFIX?.trim() || "optout";
+  const aliasDomain = s?.aliasDomain?.trim() || readAppEnv("MAIL_ALIAS_DOMAIN", env)?.trim() || undefined;
+  const aliasPrefix = s?.aliasPrefix?.trim() || readAppEnv("MAIL_ALIAS_PREFIX", env)?.trim() || "optout";
   const maxEmailsPerDay =
     s?.maxEmailsPerDay ??
-    parsePositiveInt(env.OPTOUTOS_MAIL_MAX_PER_DAY, 1, 500) ??
+    parsePositiveInt(readAppEnv("MAIL_MAX_PER_DAY", env), 1, 500) ??
     DEFAULT_MAX_EMAILS_PER_DAY;
 
   const smtpConfigured = Boolean(smtpHost && username && smtpPassword && fromAddress);
@@ -646,7 +648,7 @@ export function resolveEffectiveSettings(
       ? "env"
       : "default";
 
-  const envPaywallRaw = env.OPTOUTOS_ALLOW_PAYWALL_BYPASS?.trim();
+  const envPaywallRaw = readAppEnv("ALLOW_PAYWALL_BYPASS", env)?.trim();
   const allowPaywallBypass = saved?.allowPaywallBypass ?? readAllowPaywallBypassFromEnv(env);
   const allowPaywallBypassSource: SettingSource =
     saved?.allowPaywallBypass !== undefined
@@ -655,7 +657,7 @@ export function resolveEffectiveSettings(
         ? "env"
         : "default";
 
-  const envIdleRaw = env.OPTOUTOS_SESSION_IDLE_MINUTES?.trim();
+  const envIdleRaw = readAppEnv("SESSION_IDLE_MINUTES", env)?.trim();
   const envIdleParsed =
     envIdleRaw !== undefined && /^\d+$/.test(envIdleRaw) ? Number(envIdleRaw) : undefined;
   const sessionIdleMinutes =
@@ -672,10 +674,10 @@ export function resolveEffectiveSettings(
   const savedMail = saved?.emailTransport;
   const hasVaultMail = Boolean(savedMail && Object.keys(savedMail).length > 0);
   const hasEnvMail = Boolean(
-    env.OPTOUTOS_SMTP_HOST?.trim() ||
-      env.OPTOUTOS_IMAP_HOST?.trim() ||
-      env.OPTOUTOS_MAIL_USER?.trim() ||
-      env.OPTOUTOS_SMTP_PASSWORD,
+    readAppEnv("SMTP_HOST", env)?.trim() ||
+      readAppEnv("IMAP_HOST", env)?.trim() ||
+      readAppEnv("MAIL_USER", env)?.trim() ||
+      readAppEnv("SMTP_PASSWORD", env),
   );
   const emailTransportSource: SettingSource = hasVaultMail
     ? "vault"
@@ -685,18 +687,18 @@ export function resolveEffectiveSettings(
 
   const emailTransport: EffectiveEmailTransportSettings = {
     providerPreset: savedMail?.providerPreset ?? "custom",
-    smtpHost: savedMail?.smtpHost?.trim() || env.OPTOUTOS_SMTP_HOST?.trim() || null,
-    smtpPort: savedMail?.smtpPort ?? parsePositiveInt(env.OPTOUTOS_SMTP_PORT, 1, 65535) ?? 465,
+    smtpHost: savedMail?.smtpHost?.trim() || readAppEnv("SMTP_HOST", env)?.trim() || null,
+    smtpPort: savedMail?.smtpPort ?? parsePositiveInt(readAppEnv("SMTP_PORT", env), 1, 65535) ?? 465,
     smtpSecurity: normalizeSmtpSecurity(
-      savedMail?.smtpSecurity ?? env.OPTOUTOS_SMTP_SECURITY?.trim().toLowerCase(),
-      savedMail?.smtpPort ?? parsePositiveInt(env.OPTOUTOS_SMTP_PORT, 1, 65535) ?? 465,
+      savedMail?.smtpSecurity ?? readAppEnv("SMTP_SECURITY", env)?.trim().toLowerCase(),
+      savedMail?.smtpPort ?? parsePositiveInt(readAppEnv("SMTP_PORT", env), 1, 65535) ?? 465,
     ),
-    imapHost: savedMail?.imapHost?.trim() || env.OPTOUTOS_IMAP_HOST?.trim() || null,
-    imapPort: savedMail?.imapPort ?? parsePositiveInt(env.OPTOUTOS_IMAP_PORT, 1, 65535) ?? 993,
-    username: savedMail?.username?.trim() || env.OPTOUTOS_MAIL_USER?.trim() || null,
+    imapHost: savedMail?.imapHost?.trim() || readAppEnv("IMAP_HOST", env)?.trim() || null,
+    imapPort: savedMail?.imapPort ?? parsePositiveInt(readAppEnv("IMAP_PORT", env), 1, 65535) ?? 993,
+    username: savedMail?.username?.trim() || readAppEnv("MAIL_USER", env)?.trim() || null,
     fromAddress: runtimeMail.fromAddress ?? null,
-    hasPassword: Boolean(savedMail?.password || env.OPTOUTOS_SMTP_PASSWORD),
-    hasImapPassword: Boolean(savedMail?.imapPassword || env.OPTOUTOS_IMAP_PASSWORD),
+    hasPassword: Boolean(savedMail?.password || readAppEnv("SMTP_PASSWORD", env)),
+    hasImapPassword: Boolean(savedMail?.imapPassword || readAppEnv("IMAP_PASSWORD", env)),
     aliasStrategy: runtimeMail.aliasStrategy,
     aliasDomain: runtimeMail.aliasDomain ?? null,
     aliasPrefix: runtimeMail.aliasPrefix ?? "optout",
@@ -707,9 +709,9 @@ export function resolveEffectiveSettings(
   };
 
   const savedThrottle = saved?.brokerThrottle;
-  const envMinDelay = parsePositiveInt(env.OPTOUTOS_BROKER_MIN_DELAY_MS, 0, 120_000);
-  const envJitter = parsePositiveInt(env.OPTOUTOS_BROKER_JITTER_MS, 0, 60_000);
-  const envCooldown = parsePositiveInt(env.OPTOUTOS_BROKER_COOLDOWN_MINUTES, 0, 240);
+  const envMinDelay = parsePositiveInt(readAppEnv("BROKER_MIN_DELAY_MS", env), 0, 120_000);
+  const envJitter = parsePositiveInt(readAppEnv("BROKER_JITTER_MS", env), 0, 60_000);
+  const envCooldown = parsePositiveInt(readAppEnv("BROKER_COOLDOWN_MINUTES", env), 0, 240);
   const hasVaultThrottle = Boolean(savedThrottle && Object.keys(savedThrottle).length > 0);
   const hasEnvThrottle =
     envMinDelay !== undefined || envJitter !== undefined || envCooldown !== undefined;
@@ -727,7 +729,7 @@ export function resolveEffectiveSettings(
     source: brokerThrottleSource,
   };
 
-  const envBuiltinRaw = env.OPTOUTOS_BUILTIN_SOLVER?.trim();
+  const envBuiltinRaw = readAppEnv("BUILTIN_SOLVER", env)?.trim();
   const builtinSolverEnabled =
     saved?.builtinSolverEnabled ?? isBuiltinSolverEnabled(env);
   const builtinSolverEnabledSource: SettingSource =
@@ -738,15 +740,15 @@ export function resolveEffectiveSettings(
         : "default";
 
   const savedScheduler = saved?.scheduler;
-  const envSchedEnabledRaw = env.OPTOUTOS_SCHEDULER_ENABLED?.trim().toLowerCase();
+  const envSchedEnabledRaw = readAppEnv("SCHEDULER_ENABLED", env)?.trim().toLowerCase();
   const envSchedEnabled =
     envSchedEnabledRaw === "true" || envSchedEnabledRaw === "1"
       ? true
       : envSchedEnabledRaw === "false" || envSchedEnabledRaw === "0"
         ? false
         : undefined;
-  const envSchedTick = parsePositiveInt(env.OPTOUTOS_SCHEDULER_TICK_MINUTES, 15, 10_080);
-  const envSchedRecheck = parsePositiveInt(env.OPTOUTOS_SCHEDULER_RECHECK_DAYS, 7, 365);
+  const envSchedTick = parsePositiveInt(readAppEnv("SCHEDULER_TICK_MINUTES", env), 15, 10_080);
+  const envSchedRecheck = parsePositiveInt(readAppEnv("SCHEDULER_RECHECK_DAYS", env), 7, 365);
   const hasVaultScheduler = Boolean(savedScheduler && Object.keys(savedScheduler).length > 0);
   const hasEnvScheduler =
     envSchedEnabled !== undefined || envSchedTick !== undefined || envSchedRecheck !== undefined;

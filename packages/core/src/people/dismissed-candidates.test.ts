@@ -58,7 +58,7 @@ function makeAdapter(overrides: Partial<BrokerAdapter> = {}): BrokerAdapter {
 
 describe("Dismissed candidates (encrypted store persistence)", () => {
   it("persists, deduplicates, lists, and restores dismissed candidates inside the encrypted store", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-dismiss-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-dismiss-"));
     try {
       const store = new LocalEncryptedFileStore(join(dir, "household.enc.json"), "correct-horse-battery-staple");
       const person = await addPerson(store, {
@@ -230,7 +230,7 @@ describe("Same-broker dismissal and cross-broker doppelgänger intelligence", ()
   });
 
   it("excludes dismissed candidates from runRemoval() and runBrokersForPerson() so they never come back as matches", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-dismiss-run-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-dismiss-run-"));
     try {
       const store = new LocalEncryptedFileStore(join(dir, "household.enc.json"), "correct-horse-battery-staple");
       const person = await addPerson(store, {

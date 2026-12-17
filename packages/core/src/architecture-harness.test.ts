@@ -44,7 +44,7 @@ const REPO_DIR_PREFIXES = [
 export interface WorkspaceInfo {
   /** Normalized POSIX path relative to repo root, e.g. "apps/web". */
   dir: string;
-  /** Package name from package.json, e.g. "@optoutos/web". */
+  /** Package name from package.json, e.g. "@abrogare/web". */
   name: string;
   /** Dependency map merged across dep sections. */
   deps: string[];
@@ -716,15 +716,15 @@ export function hasCiFrontendSyntaxCheck(ciYamlContent: string): boolean {
 describe("architecture and AI SDLC harness", () => {
   it("AC-1: detects cross-app dependencies, cross-app imports, and core-to-app imports", () => {
     const workspaces: WorkspaceInfo[] = [
-      { dir: "packages/core", name: "@optoutos/core", deps: ["@optoutos/web"] },
-      { dir: "apps/cli", name: "@optoutos/cli", deps: ["@optoutos/core", "@optoutos/web"] },
-      { dir: "apps/web", name: "@optoutos/web", deps: ["@optoutos/core"] },
+      { dir: "packages/core", name: "@abrogare/core", deps: ["@abrogare/web"] },
+      { dir: "apps/cli", name: "@abrogare/cli", deps: ["@abrogare/core", "@abrogare/web"] },
+      { dir: "apps/web", name: "@abrogare/web", deps: ["@abrogare/core"] },
     ];
     const sources: SourceFileEntry[] = [
       {
         relPath: "apps/web/src/bad.ts",
         content: [
-          'import { run } from "@optoutos/cli";',
+          'import { run } from "@abrogare/cli";',
           'export {',
           '  helper,',
           '} from "../../cli/src/index.js";',
@@ -734,30 +734,30 @@ describe("architecture and AI SDLC harness", () => {
         relPath: "packages/core/src/bad.ts",
         content: [
           'const s = await import("../../../apps/cli/src/cli.js");',
-          "const t = await import(`@optoutos/web`);",
-          'const u = `prefix-${await import("@optoutos/cli")}`;',
+          "const t = await import(`@abrogare/web`);",
+          'const u = `prefix-${await import("@abrogare/cli")}`;',
         ].join("\n"),
       },
       {
         relPath: "apps/cli/src/ok.ts",
         content: [
-          '// Comment mentioning import x from "@optoutos/web" is fine',
-          'const sampleString = \'import { x } from "@optoutos/web";\';',
-          'const pattern = /import "@optoutos\\/web"/;',
-          'import { x } from "@optoutos/core";',
+          '// Comment mentioning import x from "@abrogare/web" is fine',
+          'const sampleString = \'import { x } from "@abrogare/web";\';',
+          'const pattern = /import "@abrogare\\/web"/;',
+          'import { x } from "@abrogare/core";',
         ].join("\n"),
       },
     ];
 
     const violations = findLayeringViolations(workspaces, sources);
     expect(violations).toEqual([
-      "packages/core/package.json: forbidden dependency '@optoutos/web' (apps/web)",
-      "apps/cli/package.json: forbidden dependency '@optoutos/web' (apps/web)",
-      "apps/web/src/bad.ts:1: forbidden cross-layer import '@optoutos/cli' (apps/cli)",
+      "packages/core/package.json: forbidden dependency '@abrogare/web' (apps/web)",
+      "apps/cli/package.json: forbidden dependency '@abrogare/web' (apps/web)",
+      "apps/web/src/bad.ts:1: forbidden cross-layer import '@abrogare/cli' (apps/cli)",
       "apps/web/src/bad.ts:4: forbidden relative cross-layer import '../../cli/src/index.js' -> 'apps/cli/src/index.js'",
       "packages/core/src/bad.ts:1: forbidden relative cross-layer import '../../../apps/cli/src/cli.js' -> 'apps/cli/src/cli.js'",
-      "packages/core/src/bad.ts:2: forbidden cross-layer import '@optoutos/web' (apps/web)",
-      "packages/core/src/bad.ts:3: forbidden cross-layer import '@optoutos/cli' (apps/cli)",
+      "packages/core/src/bad.ts:2: forbidden cross-layer import '@abrogare/web' (apps/web)",
+      "packages/core/src/bad.ts:3: forbidden cross-layer import '@abrogare/cli' (apps/cli)",
     ]);
   });
 

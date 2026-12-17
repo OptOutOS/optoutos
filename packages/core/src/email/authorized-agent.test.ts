@@ -32,7 +32,7 @@ const sampleMatch: MatchScoreResult = {
 
 describe("Authorized agent & minor child household roles", () => {
   it("persists authorizationRole and writtenPermissionOnFile in the encrypted household store", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-authrole-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-authrole-"));
     try {
       const store = new LocalEncryptedFileStore(join(dir, "household.enc.json"), "correct-horse-battery-staple");
       const created = await addPerson(store, {

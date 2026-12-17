@@ -76,10 +76,10 @@ function assertValidMessageId(value: string, label: string): string {
 }
 
 export function generateMessageId(fromAddress: string, referenceTag?: string): string {
-  const domain = extractEmailDomain(fromAddress) ?? "optoutos.local";
+  const domain = extractEmailDomain(fromAddress) ?? "abrogare.local";
   const nonce = randomBytes(8).toString("hex");
   const safeTag = referenceTag ? referenceTag.replace(/[^a-z0-9-]/gi, "") : "";
-  const local = safeTag ? `${safeTag}.${nonce}` : `optoutos.${nonce}`;
+  const local = safeTag ? `${safeTag}.${nonce}` : `abrogare.${nonce}`;
   return `<${local}@${domain}>`;
 }
 
@@ -370,7 +370,7 @@ async function openAuthenticatedSmtpSession(config: SmtpTransportConfig): Promis
       });
     }
 
-    const ehloHost = "optoutos.local";
+    const ehloHost = "abrogare.local";
     const ehlo = await session.command(`EHLO ${ehloHost}`, [250], "EHLO");
 
     if (security === "starttls") {

@@ -1,7 +1,7 @@
-# OptOutOS AI-Native SDLC & Spec-Driven Development Playbook
+# Abrogare AI-Native SDLC & Spec-Driven Development Playbook
 
 How humans and coding agents plan, build, verify, ship, and compound changes in
-OptOutOS. Grounded in 2026 empirical engineering evidence and sized for a
+Abrogare. Grounded in 2026 empirical engineering evidence and sized for a
 local-first, privacy-critical TypeScript monorepo.
 
 ## Core Principles
@@ -22,7 +22,7 @@ local-first, privacy-critical TypeScript monorepo.
    checked deterministically (Vitest, Rslint, `tsc`, Gitleaks, Semgrep, Trivy,
    or Docker smoke tests), enforce it in CI rather than relying on an agent to
    remember a paragraph.
-5. **Zero external SDD tool lock-in.** OptOutOS uses plain repo-native Markdown
+5. **Zero external SDD tool lock-in.** Abrogare uses plain repo-native Markdown
    plus native Vitest sensors — no `spec-kit`, `OpenSpec`, `BMAD`, or `Kiro`
    CLI dependencies. This preserves minimal supply-chain surface
    (`THREAT_MODEL.md`) and works identically across Hermes, Claude Code, Codex,
@@ -48,7 +48,7 @@ Create `specs/<NNN>-<short-slug>.md` from `specs/_templates/change.md` (or
 (roughly 80–150 lines) so reviewers read it carefully instead of skimming:
 
 - **Problem & Outcome** and explicit **Non-Goals** (prevents scope creep).
-- **Invariants Checked** against OptOutOS's non-negotiable guarantees.
+- **Invariants Checked** against Abrogare's non-negotiable guarantees.
 - **Numbered EARS Acceptance Criteria** (`AC-1`, `AC-2`, …) using prescriptive
   `SHALL` / `SHALL NOT` wording (`WHEN`, `WHILE`, `IF … THEN`, `WHERE`).
 - **Boundaries & Failure Modes** (pre-conditions, post-conditions, and error or
@@ -112,7 +112,7 @@ Never substitute source-string checks for user-observable behavior.
    in-flight work prevents shipped specs from polluting future agent context.
 2. **Sync canonical docs:** Fold durable architectural decisions ("why") into
    `docs/DESIGN.md` and live coverage/status into `docs/ROADMAP.md` and
-   `docs/BROKER_STATUS.md` in the same PR. Check the separate `optoutos.wiki`
+   `docs/BROKER_STATUS.md` in the same PR. Check the separate `abrogare.wiki`
    repo after merges that change user-facing status.
 3. **Harness-first compounding:** Whenever a bug, live probe failure, or review
    finding exposes a recurring class of mistake, add a deterministic test or

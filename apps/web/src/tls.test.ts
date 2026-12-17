@@ -23,7 +23,7 @@ const COMPILED_HEALTHCHECK = join(__dirname, "..", "dist", "healthcheck.js");
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "optoutos-tls-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "abrogare-tls-test-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 describe("collectTlsSans", () => {
-  it("always includes loopback defaults plus origin hostname and extra OPTOUTOS_TLS_SANS", () => {
+  it("always includes loopback defaults plus origin hostname and extra ABROGARE_TLS_SANS", () => {
     const sans = collectTlsSans({
       allowedOrigin: "https://203.0.113.10:4173",
       extraSansRaw: "optout.example.test, 2001:db8::1, localhost",
@@ -75,7 +75,7 @@ describe("generateSelfSignedCertificate", () => {
     expect(parsedKey.asymmetricKeyDetails?.namedCurve).toBe("prime256v1");
 
     const x509 = new X509Certificate(cert);
-    expect(x509.subject).toContain("CN=OptOutOS Local Web UI");
+    expect(x509.subject).toContain("CN=Abrogare Local Web UI");
     expect(x509.issuer).toBe(x509.subject);
     expect(x509.ca).toBe(false);
     expect(x509.verify(x509.publicKey)).toBe(true);
@@ -156,10 +156,10 @@ describe("resolveTlsMaterial", () => {
 
     expect(() =>
       resolveTlsMaterial({ tlsMode: "auto", tlsDir: dir, certPath }),
-    ).toThrow(/OPTOUTOS_TLS_KEY/i);
+    ).toThrow(/ABROGARE_TLS_KEY/i);
     expect(() =>
       resolveTlsMaterial({ tlsMode: "auto", tlsDir: dir, keyPath }),
-    ).toThrow(/OPTOUTOS_TLS_CERT/i);
+    ).toThrow(/ABROGARE_TLS_CERT/i);
   });
 });
 
@@ -266,10 +266,10 @@ describe("HTTPS server round-trip", () => {
 
       const baseEnv = {
         ...process.env,
-        OPTOUTOS_WEB_PORT: String(port),
-        OPTOUTOS_TLS: "auto",
+        ABROGARE_WEB_PORT: String(port),
+        ABROGARE_TLS: "auto",
       };
-      delete baseEnv.OPTOUTOS_TLS_CERT;
+      delete baseEnv.ABROGARE_TLS_CERT;
       delete baseEnv.NODE_EXTRA_CA_CERTS;
 
       // With NODE_EXTRA_CA_CERTS pointing to the persisted cert, verified HTTPS passes.

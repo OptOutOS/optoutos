@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OptOutOS — Local Privacy Command Center</title>
+  <title>Abrogare — Privacy as a Right.</title>
   <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
@@ -19,7 +19,7 @@
             <path d="m9 12 2 2 4-4"/>
           </svg>
         </span>
-        <span class="brand-name">OptOutOS</span>
+        <span class="brand-name">Abrogare</span>
         <span class="local-chip"><span class="pulse-dot"></span>127.0.0.1</span>
       </div>
       <button id="unlock-theme-toggle" type="button" class="btn-icon" title="Toggle light / dark theme" aria-label="Toggle theme"></button>
@@ -62,7 +62,7 @@
         </div>
         <div id="bws-lan-secret-row" class="field" hidden>
           <label for="bws-lan-secret-input">LAN unlock secret</label>
-          <input id="bws-lan-secret-input" type="password" autocomplete="current-password" placeholder="Enter OPTOUTOS_WEB_UNLOCK_SECRET…" />
+          <input id="bws-lan-secret-input" type="password" autocomplete="current-password" placeholder="Enter ABROGARE_WEB_UNLOCK_SECRET…" />
         </div>
         <button id="bws-unlock-button" type="button" class="btn btn-primary btn-lg btn-block">
           <span>Unlock Vault</span>
@@ -73,7 +73,7 @@
       <div id="store-unconfigured-warning" class="callout callout-warn" hidden>
         <div class="callout-title">No household store configured</div>
         <p class="callout-body">
-          Restart the server with <code>--store &lt;path&gt;</code>, set <code>OPTOUTOS_WEB_STORE_PATH</code>, or configure <code>BWS_ACCESS_TOKEN</code> and <code>OPTOUTOS_BWS_SECRET_ID</code>.
+          Restart the server with <code>--store &lt;path&gt;</code>, set <code>ABROGARE_WEB_STORE_PATH</code>, or configure <code>BWS_ACCESS_TOKEN</code> and <code>ABROGARE_BWS_SECRET_ID</code>.
         </p>
       </div>
 
@@ -139,8 +139,8 @@
             </svg>
           </span>
           <div>
-            <div class="brand-name">OptOutOS</div>
-            <div class="brand-sub"><span class="pulse-dot"></span>Localhost only</div>
+            <div class="brand-name">Abrogare</div>
+            <div class="brand-sub"><span class="pulse-dot"></span>Privacy as a Right.</div>
           </div>
         </div>
       </div>
@@ -208,7 +208,7 @@
             <span class="status-dot dot-muted"></span>
             <span class="status-name">
               Paywall Bypass
-              <button type="button" class="info-tip" aria-label="About Free Paywall Bypass" data-tooltip="Opt-in flag allowing adapters with a verified, free non-paid opt-out path to skip broker upsell screens. OptOutOS never pays brokers or stores payment info.">?</button>
+              <button type="button" class="info-tip" aria-label="About Free Paywall Bypass" data-tooltip="Opt-in flag allowing adapters with a verified, free non-paid opt-out path to skip broker upsell screens. Abrogare never pays brokers or stores payment info.">?</button>
             </span>
             <span class="status-val">Off</span>
           </div>
@@ -455,7 +455,7 @@
             <div class="kpi-top">
               <span class="kpi-label">
                 Match Threshold
-                <button type="button" class="info-tip" aria-label="How confidence scoring works" data-tooltip="OptOutOS scores each broker card locally against your vault profile using weighted fields (name, city, state, ZIP, street, age, phone, email, relatives) with a minimum evidence floor. Name alone caps at 35% so strangers never pass the 60% takedown gate.">?</button>
+                <button type="button" class="info-tip" aria-label="How confidence scoring works" data-tooltip="Abrogare scores each broker card locally against your vault profile using weighted fields (name, city, state, ZIP, street, age, phone, email, relatives) with a minimum evidence floor. Name alone caps at 35% so strangers never pass the 60% takedown gate.">?</button>
               </span>
               <span class="kpi-icon kpi-icon-emerald" data-icon="shield"></span>
             </div>
@@ -1034,7 +1034,7 @@
                   </span>
                   <span id="setting-source-builtin-solver" class="badge badge-xs badge-muted">default</span>
                 </div>
-                <span class="field-hint">Recommended for zero-config operation. Mirrors OPTOUTOS_BUILTIN_SOLVER=1 (default on).</span>
+                <span class="field-hint">Recommended for zero-config operation. Mirrors ABROGARE_BUILTIN_SOLVER=1 (default on).</span>
               </div>
               <input id="setting-builtin-solver" type="checkbox" role="switch" class="toggle-switch" checked>
             </div>
@@ -1092,11 +1092,11 @@
                 <div class="field-label-row">
                   <span class="field-label-group">
                     <label class="toggle-title" for="setting-paywall-bypass">Allow Free Paywall Bypass</label>
-                    <button type="button" class="info-tip" aria-label="Paywall Bypass help" data-tooltip="When enabled, broker adapters with a verified free opt-out route may skip broker upsell gates. Off by default. OptOutOS never submits payment details.">?</button>
+                    <button type="button" class="info-tip" aria-label="Paywall Bypass help" data-tooltip="When enabled, broker adapters with a verified free opt-out route may skip broker upsell gates. Off by default. Abrogare never submits payment details.">?</button>
                   </span>
                   <span id="setting-source-paywall" class="badge badge-xs badge-muted">default</span>
                 </div>
-                <span class="field-hint">Mirrors OPTOUTOS_ALLOW_PAYWALL_BYPASS=1 when enabled. Never submits payment details.</span>
+                <span class="field-hint">Mirrors ABROGARE_ALLOW_PAYWALL_BYPASS=1 when enabled. Never submits payment details.</span>
               </div>
               <input id="setting-paywall-bypass" type="checkbox" role="switch" class="toggle-switch">
             </div>
@@ -1382,7 +1382,7 @@
         <div class="callout callout-warn">
           <div class="callout-title">Non-public broker privacy notice</div>
           <p class="callout-body">
-            Unlike Tier A sites, this broker does not offer a public directory OptOutOS can verify first. To minimize exposure, OptOutOS only includes your <strong>name, city/state, and reply email</strong> — never your street address, ZIP, DOB, phone, or relatives.
+            Unlike Tier A sites, this broker does not offer a public directory Abrogare can verify first. To minimize exposure, Abrogare only includes your <strong>name, city/state, and reply email</strong> — never your street address, ZIP, DOB, phone, or relatives.
           </p>
           <label class="checkbox-inline" for="registry-email-ack-input">
             <input id="registry-email-ack-input" type="checkbox" />

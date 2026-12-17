@@ -12,10 +12,10 @@ describe("Authorized agent role via Web API", () => {
   const savedEnv = { ...process.env };
 
   beforeEach(async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "optoutos-web-authrole-"));
-    process.env.OPTOUTOS_WEB_STORE_PATH = join(tempDir, "household.enc.json");
+    tempDir = await mkdtemp(join(tmpdir(), "abrogare-web-authrole-"));
+    process.env.ABROGARE_WEB_STORE_PATH = join(tempDir, "household.enc.json");
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
   });
 
   afterEach(async () => {

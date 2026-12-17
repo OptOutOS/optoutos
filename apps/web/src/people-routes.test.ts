@@ -12,7 +12,7 @@ import type { Hono } from "hono";
  * Scope of this slice (local-file store only — BWS store selection for the
  * web GUI is a fast-follow, not blocking this slice): GET/POST /api/people
  * and GET /api/people/:id operate against a LocalEncryptedFileStore whose
- * path is configured via OPTOUTOS_WEB_STORE_PATH, using the passphrase
+ * path is configured via ABROGARE_WEB_STORE_PATH, using the passphrase
  * held by the unlock session from the previous slice (server.test.ts).
  *
  * Every household-mutating route requires an unlocked session first — see
@@ -25,15 +25,15 @@ describe("household management routes", () => {
   let storeDir: string;
   let storePath: string;
   const originalToken = process.env.BWS_ACCESS_TOKEN;
-  const originalSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
-  const originalStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+  const originalSecret = process.env.ABROGARE_BWS_SECRET_ID;
+  const originalStorePath = process.env.ABROGARE_WEB_STORE_PATH;
 
   beforeEach(async () => {
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    storeDir = await mkdtemp(join(tmpdir(), "optoutos-web-test-"));
+    delete process.env.ABROGARE_BWS_SECRET_ID;
+    storeDir = await mkdtemp(join(tmpdir(), "abrogare-web-test-"));
     storePath = join(storeDir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
     app = withCookieJar(buildServer());
   });
 
@@ -41,10 +41,10 @@ describe("household management routes", () => {
     await rm(storeDir, { recursive: true, force: true });
     if (originalToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
     else process.env.BWS_ACCESS_TOKEN = originalToken;
-    if (originalSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = originalSecret;
-    if (originalStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = originalStorePath;
+    if (originalSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = originalSecret;
+    if (originalStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = originalStorePath;
   });
 
   async function unlock() {

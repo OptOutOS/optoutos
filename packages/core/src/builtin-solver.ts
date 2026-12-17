@@ -33,6 +33,7 @@ import {
   getTurnstileSolverClientFromEnv,
   type TurnstileSolveResult,
 } from "./turnstile-solver.js";
+import { readAppEnv } from "./env.js";
 
 export class BuiltinSolverError extends Error {}
 
@@ -88,13 +89,13 @@ function parseBooleanFlag(raw: string | undefined): boolean | undefined {
 /**
  * Determines whether the built-in `patchright` solver is enabled.
  * Enabled out of the box (`true`) unless explicitly disabled in vault settings
- * or via `OPTOUTOS_BUILTIN_SOLVER=0|false|off`.
+ * or via `ABROGARE_BUILTIN_SOLVER=0|false|off` (or legacy `OPTOUTOS_BUILTIN_SOLVER`).
  */
 export function isBuiltinSolverEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env === process.env && typeof runtimeBuiltinSolverConfig?.enabled === "boolean") {
     return runtimeBuiltinSolverConfig.enabled;
   }
-  const fromEnv = parseBooleanFlag(env.OPTOUTOS_BUILTIN_SOLVER);
+  const fromEnv = parseBooleanFlag(readAppEnv("BUILTIN_SOLVER", env));
   if (fromEnv !== undefined) {
     return fromEnv;
   }

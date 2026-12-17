@@ -21,7 +21,7 @@ export interface ImapTransportConfig {
 export interface ImapReplyQuery {
   /** Exact per-broker alias address used on the outbound opt-out letter, if any. */
   replyAlias?: string;
-  /** OptOutOS request reference (e.g. `req-a1b2c3d4`). */
+  /** Abrogare request reference (e.g. `req-a1b2c3d4`). */
   referenceId: string;
   /** Outbound Message-ID for `In-Reply-To` / `References` matching. */
   sentMessageId?: string;

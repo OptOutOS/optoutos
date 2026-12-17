@@ -10,7 +10,7 @@ describe("LocalEncryptedFileStore", () => {
   let filePath: string;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "optoutos-people-test-"));
+    dir = await mkdtemp(join(tmpdir(), "abrogare-people-test-"));
     filePath = join(dir, "household.enc.json");
   });
 

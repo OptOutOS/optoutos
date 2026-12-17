@@ -1,5 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
-import { createOptOutOsMcpServer, type OptOutOsMcpDeps } from "./server.js";
+import { createAbrogareMcpServer, type AbrogareMcpDeps } from "./server.js";
 
 export const MCP_DEFAULT_MAX_HTTP_BODY_BYTES = 65_536;
 
@@ -10,17 +10,17 @@ export interface StatelessMcpHttpOptions {
 
 /**
  * Handles a single Web-Standard HTTP Request against a fresh, stateless Tier 1
- * OptOutOS `McpServer` instance. Constructing a new server and transport per
+ * Abrogare `McpServer` instance. Constructing a new server and transport per
  * request eliminates cross-session state leakage (CVE-2026-111767) and bounds
  * per-request memory cleanly.
  */
 export async function handleStatelessMcpHttpRequest(
   request: Request,
-  deps: OptOutOsMcpDeps,
+  deps: AbrogareMcpDeps,
   options: StatelessMcpHttpOptions = {},
 ): Promise<Response> {
   const maxRequestBodySize = options.maxRequestBodySize ?? MCP_DEFAULT_MAX_HTTP_BODY_BYTES;
-  const server = createOptOutOsMcpServer(deps);
+  const server = createAbrogareMcpServer(deps);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
