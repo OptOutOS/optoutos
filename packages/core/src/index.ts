@@ -55,4 +55,5 @@ export * from "./email/imap-transport.js";
 export * from "./email/email-service.js";
 export * from "./scheduling/scheduler.js";
 export * from "./scheduling/run-scheduled.js";
+export * from "./scheduling/in-app-scheduler.js";
 export * from "./web/unlock.js";

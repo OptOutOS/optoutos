@@ -4,7 +4,9 @@ import {
   type BrokerThrottleSettings,
   type EmailTransportSettings,
   type HouseholdSettings,
+  type SchedulerSettings,
 } from "./types.js";
+import { DEFAULT_RECHECK_INTERVAL_DAYS } from "../scheduling/scheduler.js";
 import { DEFAULT_FLARESOLVERR_TIMEOUT_MS, getFlareSolverrTimeoutFromEnv } from "../flaresolverr.js";
 import { isBuiltinSolverEnabled } from "../builtin-solver.js";
 import { readAllowPaywallBypassFromEnv } from "../brokers/engine.js";
@@ -48,10 +50,21 @@ export interface EffectiveEmailTransportSettings {
   source: SettingSource;
 }
 
+export const DEFAULT_SCHEDULER_TICK_INTERVAL_MINUTES = 360;
+
 export interface EffectiveBrokerThrottleSettings {
   minDelayMs: number;
   jitterMs: number;
   cooldownMinutes: number;
+  source: SettingSource;
+}
+
+export interface EffectiveSchedulerSettings {
+  enabled: boolean;
+  tickIntervalMinutes: number;
+  recheckIntervalDays: number;
+  syncImapReplies: boolean;
+  includeBrokerIds: string[];
   source: SettingSource;
 }
 
@@ -64,6 +77,7 @@ export interface EffectiveSettings {
   sessionIdleMinutes: number;
   emailTransport: EffectiveEmailTransportSettings;
   brokerThrottle: EffectiveBrokerThrottleSettings;
+  scheduler: EffectiveSchedulerSettings;
   sources: {
     builtinSolverEnabled: SettingSource;
     flaresolverrUrl: SettingSource;
@@ -73,7 +87,16 @@ export interface EffectiveSettings {
     sessionIdleMinutes: SettingSource;
     emailTransport: SettingSource;
     brokerThrottle: SettingSource;
+    scheduler: SettingSource;
   };
+}
+
+export interface SchedulerSettingsPatch {
+  enabled?: boolean | null;
+  tickIntervalMinutes?: number | null;
+  recheckIntervalDays?: number | null;
+  syncImapReplies?: boolean | null;
+  includeBrokerIds?: string[] | null;
 }
 
 export interface BrokerThrottleSettingsPatch {
@@ -109,6 +132,7 @@ export interface HouseholdSettingsPatch {
   sessionIdleMinutes?: number | null;
   emailTransport?: EmailTransportSettingsPatch | null;
   brokerThrottle?: BrokerThrottleSettingsPatch | null;
+  scheduler?: SchedulerSettingsPatch | null;
 }
 
 export type SanitizedEmailTransportSettings = Omit<
@@ -446,6 +470,53 @@ export async function updateHouseholdSettings(
     }
   }
 
+  if ("scheduler" in patch) {
+    const sPatch = patch.scheduler;
+    if (sPatch === null) {
+      delete next.scheduler;
+    } else if (sPatch) {
+      const mergedScheduler: SchedulerSettings = { ...(next.scheduler ?? {}) };
+      if ("enabled" in sPatch) {
+        if (sPatch.enabled === null || sPatch.enabled === undefined) delete mergedScheduler.enabled;
+        else mergedScheduler.enabled = sPatch.enabled;
+      }
+      if ("tickIntervalMinutes" in sPatch) {
+        if (sPatch.tickIntervalMinutes === null || sPatch.tickIntervalMinutes === undefined) {
+          delete mergedScheduler.tickIntervalMinutes;
+        } else {
+          mergedScheduler.tickIntervalMinutes = sPatch.tickIntervalMinutes;
+        }
+      }
+      if ("recheckIntervalDays" in sPatch) {
+        if (sPatch.recheckIntervalDays === null || sPatch.recheckIntervalDays === undefined) {
+          delete mergedScheduler.recheckIntervalDays;
+        } else {
+          mergedScheduler.recheckIntervalDays = sPatch.recheckIntervalDays;
+        }
+      }
+      if ("syncImapReplies" in sPatch) {
+        if (sPatch.syncImapReplies === null || sPatch.syncImapReplies === undefined) {
+          delete mergedScheduler.syncImapReplies;
+        } else {
+          mergedScheduler.syncImapReplies = sPatch.syncImapReplies;
+        }
+      }
+      if ("includeBrokerIds" in sPatch) {
+        if (sPatch.includeBrokerIds === null || sPatch.includeBrokerIds === undefined) {
+          delete mergedScheduler.includeBrokerIds;
+        } else {
+          const normalized = Array.from(
+            new Set(sPatch.includeBrokerIds.map((id) => id.trim()).filter(Boolean)),
+          );
+          if (normalized.length > 0) mergedScheduler.includeBrokerIds = normalized;
+          else delete mergedScheduler.includeBrokerIds;
+        }
+      }
+      if (Object.keys(mergedScheduler).length > 0) next.scheduler = mergedScheduler;
+      else delete next.scheduler;
+    }
+  }
+
   const validated = HouseholdSettingsSchema.parse(next);
   await store.save({
     ...household,
@@ -657,6 +728,38 @@ export function resolveEffectiveSettings(
         ? "env"
         : "default";
 
+  const savedScheduler = saved?.scheduler;
+  const envSchedEnabledRaw = env.OPTOUTOS_SCHEDULER_ENABLED?.trim().toLowerCase();
+  const envSchedEnabled =
+    envSchedEnabledRaw === "true" || envSchedEnabledRaw === "1"
+      ? true
+      : envSchedEnabledRaw === "false" || envSchedEnabledRaw === "0"
+        ? false
+        : undefined;
+  const envSchedTick = parsePositiveInt(env.OPTOUTOS_SCHEDULER_TICK_MINUTES, 15, 10_080);
+  const envSchedRecheck = parsePositiveInt(env.OPTOUTOS_SCHEDULER_RECHECK_DAYS, 7, 365);
+  const hasVaultScheduler = Boolean(savedScheduler && Object.keys(savedScheduler).length > 0);
+  const hasEnvScheduler =
+    envSchedEnabled !== undefined || envSchedTick !== undefined || envSchedRecheck !== undefined;
+  const schedulerSource: SettingSource = hasVaultScheduler
+    ? "vault"
+    : hasEnvScheduler
+      ? "env"
+      : "default";
+
+  const scheduler: EffectiveSchedulerSettings = {
+    enabled: savedScheduler?.enabled ?? envSchedEnabled ?? false,
+    tickIntervalMinutes:
+      savedScheduler?.tickIntervalMinutes ??
+      envSchedTick ??
+      DEFAULT_SCHEDULER_TICK_INTERVAL_MINUTES,
+    recheckIntervalDays:
+      savedScheduler?.recheckIntervalDays ?? envSchedRecheck ?? DEFAULT_RECHECK_INTERVAL_DAYS,
+    syncImapReplies: savedScheduler?.syncImapReplies ?? true,
+    includeBrokerIds: savedScheduler?.includeBrokerIds ?? [],
+    source: schedulerSource,
+  };
+
   return {
     builtinSolverEnabled,
     flaresolverrUrl,
@@ -666,6 +769,7 @@ export function resolveEffectiveSettings(
     sessionIdleMinutes,
     emailTransport,
     brokerThrottle,
+    scheduler,
     sources: {
       builtinSolverEnabled: builtinSolverEnabledSource,
       flaresolverrUrl: flaresolverrUrlSource,
@@ -675,6 +779,7 @@ export function resolveEffectiveSettings(
       sessionIdleMinutes: sessionIdleSource,
       emailTransport: emailTransportSource,
       brokerThrottle: brokerThrottleSource,
+      scheduler: schedulerSource,
     },
   };
 }

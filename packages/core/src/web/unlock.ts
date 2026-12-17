@@ -47,8 +47,10 @@ export function resolveUnlockSource(env: UnlockSourceEnv = process.env): UnlockS
 }
 
 export interface InMemoryPassphraseSessionOptions {
-  /** Auto-lock after this many ms of no activity. Defaults to 15 minutes. */
+  /** Auto-lock after this many ms of no activity. Defaults to 15 minutes. 0 disables the internal timer. */
   idleTimeoutMs?: number;
+  /** Optional hook invoked when the internal inactivity timer automatically locks the session. */
+  onAutoLock?: () => void;
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
@@ -68,10 +70,22 @@ const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 export class InMemoryPassphraseSession {
   #passphrase: string | undefined;
   #idleTimeoutMs: number;
+  #onAutoLock: (() => void) | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: InMemoryPassphraseSessionOptions = {}) {
     this.#idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    this.#onAutoLock = options.onAutoLock;
+  }
+
+  setIdleTimeoutMs(idleTimeoutMs: number): void {
+    this.#idleTimeoutMs = Math.max(0, Math.trunc(idleTimeoutMs));
+    if (this.#passphrase !== undefined) {
+      this.#resetTimer();
+    } else if (this.#timer) {
+      clearTimeout(this.#timer);
+      this.#timer = undefined;
+    }
   }
 
   unlock(passphrase: string): void {
@@ -100,8 +114,20 @@ export class InMemoryPassphraseSession {
   }
 
   #resetTimer(): void {
-    if (this.#timer) clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => this.lock(), this.#idleTimeoutMs);
+    if (this.#timer) {
+      clearTimeout(this.#timer);
+      this.#timer = undefined;
+    }
+    if (this.#idleTimeoutMs <= 0) {
+      return;
+    }
+    this.#timer = setTimeout(() => {
+      this.lock();
+      this.#onAutoLock?.();
+    }, this.#idleTimeoutMs);
+    if (typeof this.#timer === "object" && this.#timer !== null && "unref" in this.#timer) {
+      this.#timer.unref();
+    }
   }
 
   // Deliberately redact the passphrase from any accidental logging /

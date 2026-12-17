@@ -333,4 +333,110 @@ describe("runScheduledChecks", () => {
     expect(household.people[0].firstName).toBe("EditedMidRun");
     expect(household.people[0].brokerRunHistory.spokeo.lastStatus).toBe("no_match_found");
   });
+
+  it("AC-3: skips excluded brokers (reporting excludedCount), honors recheckIntervalDays, aborts cleanly, and tags .runs.jsonl with scheduled: true", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { LocalEncryptedFileStore } = await import("../people/local-file-store.js");
+    const { JsonlRunLogger } = await import("../logging/run-logger.js");
+
+    const dir = mkdtempSync(join(tmpdir(), "optoutos-run-sched-ac3-"));
+    try {
+      const storePath = join(dir, "household.enc.json");
+      const logPath = `${storePath}.runs.jsonl`;
+      const store = new LocalEncryptedFileStore(
+        storePath,
+        ["ac3", "sched", "passphrase"].join("-"),
+      );
+      const fortyDaysAgo = "2026-07-31T00:00:00.000Z";
+      const person = makePerson({
+        brokerRunHistory: {
+          spokeo: {
+            lastRunAt: fortyDaysAgo,
+            lastStatus: "no_match_found",
+            emailRequest: {
+              ref: "req-11223344",
+              sentAt: "2026-07-01T00:00:00.000Z",
+              dueAt: "2026-08-15T00:00:00.000Z",
+              state: "sent",
+              refusalCount: 0,
+              lastUpdatedAt: "2026-07-01T00:00:00.000Z",
+            },
+          },
+        },
+      });
+      await store.save({
+        people: [person],
+        relationships: [],
+        excludedBrokers: [
+          {
+            brokerId: "usphonebook",
+            reason: "Excluded in test",
+            excludedAt: "2026-08-01T00:00:00.000Z",
+          },
+        ],
+      });
+
+      const spokeoAdapter = makeFakeAdapter("spokeo", {
+        broker: "spokeo",
+        status: "no_match_found",
+        timestamp: "2026-09-09T00:00:00.000Z",
+        evidence: { candidatesReturned: 0 },
+      });
+      const excludedAdapter = makeFakeAdapter("usphonebook", {
+        broker: "usphonebook",
+        status: "no_match_found",
+        timestamp: "2026-09-09T00:00:00.000Z",
+        evidence: {},
+      });
+
+      const logger = new JsonlRunLogger(logPath);
+      const summary = await runScheduledChecks({
+        store,
+        adapters: [spokeoAdapter, excludedAdapter],
+        page: fakePage,
+        dryRun: true,
+        recheckIntervalDays: 30,
+        now: new Date("2026-09-09T00:00:00.000Z"),
+        logger,
+        throttler: new BrokerThrottler({ minDelayMs: 0, jitterMs: 0 }),
+      });
+
+      expect(summary.ranCount).toBe(1);
+      expect(summary.excludedCount).toBe(1);
+      expect(excludedAdapter.search).not.toHaveBeenCalled();
+
+      // Sibling metadata (emailRequest) preserved across encrypted round-trip
+      const reloaded = await store.load();
+      expect(reloaded.people[0]!.brokerRunHistory.spokeo?.emailRequest?.ref).toBe("req-11223344");
+
+      const entries = await logger.readAll();
+      expect(entries).toHaveLength(1);
+      expect(entries[0]!.broker).toBe("spokeo");
+      expect(entries[0]!.evidence.scheduled).toBe(true);
+
+      // AbortSignal stops immediately before starting any adapter
+      const abortController = new AbortController();
+      abortController.abort();
+      const abortedAdapter = makeFakeAdapter("beenverified", {
+        broker: "beenverified",
+        status: "no_match_found",
+        timestamp: "2026-09-09T00:00:00.000Z",
+        evidence: {},
+      });
+      const abortedSummary = await runScheduledChecks({
+        store,
+        adapters: [abortedAdapter],
+        page: fakePage,
+        dryRun: true,
+        signal: abortController.signal,
+        now: new Date("2026-09-09T00:00:00.000Z"),
+      });
+      expect(abortedSummary.aborted).toBe(true);
+      expect(abortedAdapter.search).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

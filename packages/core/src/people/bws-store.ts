@@ -86,12 +86,18 @@ export class BitwardenSecretsPeopleStore implements PeopleStore {
   async save(household: Household): Promise<void> {
     this.requireToken();
     const validated = HouseholdSchema.parse(household);
-    await execFileAsync("bws", [
-      "secret",
-      "edit",
-      this.secretId,
-      "--value",
-      JSON.stringify(validated),
-    ]);
+    try {
+      await execFileAsync("bws", [
+        "secret",
+        "edit",
+        this.secretId,
+        "--value",
+        JSON.stringify(validated),
+      ]);
+    } catch {
+      // Never propagate execFile's error/cmd/args: `--value` contains the full
+      // plaintext household JSON (names, addresses, and mail passwords).
+      throw new Error("Failed to save household to Bitwarden Secrets Manager.");
+    }
   }
 }

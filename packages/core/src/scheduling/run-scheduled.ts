@@ -1,5 +1,6 @@
 import type { Page } from "playwright";
 import type { PeopleStore } from "../people/store.js";
+import { isBrokerExcluded } from "../people/catalog-commands.js";
 import { personToPiiProfile } from "../people/person-commands.js";
 import { resolveEffectiveSettings } from "../people/settings.js";
 import type { BrokerAdapter } from "../brokers/types.js";
@@ -22,6 +23,12 @@ export interface RunScheduledChecksOptions {
    * toggle rather than something set differently per scheduled run.
    */
   allowPaywallBypass?: boolean;
+  /** Optional household override for broker re-check cadence in days. */
+  recheckIntervalDays?: number;
+  /** Optional AbortSignal to stop scheduled checks cleanly (e.g. on vault lock). */
+  signal?: AbortSignal;
+  /** Optional async lock wrapper serializing vault reload+save writes. */
+  serializeSave?: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Injectable clock for deterministic tests; defaults to the real time. */
   now?: Date;
   /**
@@ -39,7 +46,9 @@ export interface RunScheduledChecksOptions {
 export interface RunScheduledChecksSummary {
   ranCount: number;
   skippedCount: number;
+  excludedCount: number;
   errorCount: number;
+  aborted: boolean;
 }
 
 /**
@@ -63,77 +72,208 @@ export interface RunScheduledChecksSummary {
  * is captured in that pair's logged/rolled-up outcome, not swallowed
  * silently and not allowed to abort the whole run.
  */
+const ALLOWED_SCHEDULED_EVIDENCE_KEYS = new Set([
+  "candidateCount",
+  "bestMatchScore",
+  "matchCount",
+  "httpStatus",
+  "dryRun",
+  "scheduled",
+  "aborted",
+  "throttled",
+  "solver",
+  "via",
+  "blockedKind",
+  "statusCode",
+]);
+
+function pickSafeScheduledEvidence(
+  evidence: Record<string, string | number | boolean> | undefined,
+): Record<string, string | number | boolean> {
+  const safe: Record<string, string | number | boolean> = { scheduled: true };
+  if (!evidence) return safe;
+  for (const [key, value] of Object.entries(evidence)) {
+    if (ALLOWED_SCHEDULED_EVIDENCE_KEYS.has(key)) {
+      safe[key] = value;
+    }
+  }
+  return safe;
+}
+
+/**
+ * Races an async broker operation against an AbortSignal so locking the vault
+ * stops waiting immediately even if a third-party adapter ignores abort signals.
+ */
+async function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    throw new Error("Scheduled run aborted.");
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("Scheduled run aborted."));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function runScheduledChecks(
   options: RunScheduledChecksOptions,
 ): Promise<RunScheduledChecksSummary> {
-  const { store, adapters, page, dryRun, allowPaywallBypass, logger } = options;
+  const {
+    store,
+    adapters,
+    page,
+    dryRun,
+    allowPaywallBypass,
+    recheckIntervalDays,
+    signal,
+    serializeSave,
+    logger,
+  } = options;
   const now = options.now ?? new Date();
 
-  const household = await store.load();
+  if (signal?.aborted) {
+    return { ranCount: 0, skippedCount: 0, excludedCount: 0, errorCount: 0, aborted: true };
+  }
+
+  const initialHousehold = await store.load();
+  if (signal?.aborted) {
+    return { ranCount: 0, skippedCount: 0, excludedCount: 0, errorCount: 0, aborted: true };
+  }
+
   const orderedAdapters = orderAdaptersForSpacing(adapters);
   const throttler =
     options.throttler ??
-    new BrokerThrottler(resolveEffectiveSettings(household.settings).brokerThrottle);
-  const historyUpdates = new Map<
-    string,
-    Map<string, { lastRunAt: string; lastStatus: "submitted" | "confirmed" | "no_match_found" | "dry_run_match_found" | "requires_manual_verification" | "failed" }>
-  >();
+    new BrokerThrottler(resolveEffectiveSettings(initialHousehold.settings).brokerThrottle);
+  const personIds = initialHousehold.people.map((p) => p.id);
+
   let ranCount = 0;
   let skippedCount = 0;
+  let excludedCount = 0;
   let errorCount = 0;
+  let aborted = false;
 
-  for (const person of household.people) {
+  const persistSingleHistory = async (
+    personId: string,
+    brokerId: string,
+    lastRunAt: string,
+    lastStatus:
+      | "submitted"
+      | "confirmed"
+      | "already_absent"
+      | "no_match_found"
+      | "dry_run_match_found"
+      | "requires_manual_verification"
+      | "failed",
+  ) => {
+    if (signal?.aborted) return;
+    const write = async () => {
+      if (signal?.aborted) return;
+      const fresh = await store.load();
+      if (signal?.aborted) return;
+      const freshPerson = fresh.people.find((p) => p.id === personId);
+      if (!freshPerson) return;
+      freshPerson.brokerRunHistory[brokerId] = {
+        ...freshPerson.brokerRunHistory[brokerId],
+        lastRunAt,
+        lastStatus,
+      };
+      await store.save(fresh);
+    };
+    if (serializeSave) {
+      await serializeSave(write);
+    } else {
+      await write();
+    }
+  };
+
+  outer: for (const personId of personIds) {
     for (const adapter of orderedAdapters) {
-      if (!isDue(person, adapter.brokerId, now)) {
+      if (signal?.aborted) {
+        aborted = true;
+        break outer;
+      }
+
+      // Reload fresh household before each pair so mid-tick exclusions and edits apply immediately.
+      const currentHousehold = await store.load();
+      if (signal?.aborted) {
+        aborted = true;
+        break outer;
+      }
+      const person = currentHousehold.people.find((p) => p.id === personId);
+      if (!person) continue;
+
+      if (isBrokerExcluded(currentHousehold, adapter.brokerId)) {
+        excludedCount++;
+        continue;
+      }
+
+      if (!isDue(person, adapter.brokerId, now, recheckIntervalDays)) {
         skippedCount++;
         continue;
       }
 
-      ranCount++;
-      const profile = personToPiiProfile(person, household);
+      const profile = personToPiiProfile(person, currentHousehold);
 
       try {
-        const result = await runRemoval(adapter, page, profile, {
-          dryRun,
-          allowPaywallBypass,
-          dismissedCandidates: person.dismissedCandidates,
-          throttler,
-        });
+        const result = await raceWithAbort(
+          runRemoval(adapter, page, profile, {
+            dryRun,
+            allowPaywallBypass,
+            dismissedCandidates: person.dismissedCandidates,
+            throttler,
+          }),
+          signal,
+        );
 
+        if (signal?.aborted) {
+          aborted = true;
+          break outer;
+        }
+
+        ranCount++;
         if (result.status === "failed") {
           errorCount++;
         }
 
-        const personMap = historyUpdates.get(person.id) ?? new Map();
-        personMap.set(adapter.brokerId, {
-          lastRunAt: result.timestamp,
-          lastStatus: result.status,
-        });
-        historyUpdates.set(person.id, personMap);
+        await persistSingleHistory(person.id, adapter.brokerId, result.timestamp, result.status);
 
-        if (logger) {
+        if (logger && !signal?.aborted) {
           try {
-            await logger.record({ personId: person.id, result });
+            await logger.record({
+              personId: person.id,
+              result: {
+                broker: result.broker,
+                status: result.status,
+                timestamp: result.timestamp,
+                evidence: pickSafeScheduledEvidence(result.evidence),
+                ...(result.status === "failed" ? { error: "scheduled_broker_check_failed" } : {}),
+              },
+            });
           } catch {
             // Audit log failure must not misclassify a completed broker action or abort remaining pairs.
           }
         }
-      } catch (err) {
-        // Defense in depth: runRemoval() itself already catches
-        // search()/optOut() throwing and returns a "failed" RemovalResult
-        // (see engine.ts) — this branch only fires for a genuinely
-        // unexpected failure outside that contract (e.g. a bug in this
-        // function itself), and must still not abort the remaining pairs.
+      } catch {
+        if (signal?.aborted) {
+          aborted = true;
+          break outer;
+        }
+        ranCount++;
         errorCount++;
         const timestamp = new Date().toISOString();
-        const personMap = historyUpdates.get(person.id) ?? new Map();
-        personMap.set(adapter.brokerId, {
-          lastRunAt: timestamp,
-          lastStatus: "failed",
-        });
-        historyUpdates.set(person.id, personMap);
+        await persistSingleHistory(person.id, adapter.brokerId, timestamp, "failed");
 
-        if (logger) {
+        if (logger && !signal?.aborted) {
           try {
             await logger.record({
               personId: person.id,
@@ -141,8 +281,8 @@ export async function runScheduledChecks(
                 broker: adapter.brokerId,
                 status: "failed",
                 timestamp,
-                evidence: {},
-                error: err instanceof Error ? err.message : String(err),
+                evidence: { scheduled: true },
+                error: "scheduled_broker_check_failed",
               },
             });
           } catch {
@@ -153,21 +293,5 @@ export async function runScheduledChecks(
     }
   }
 
-  // Reload the latest household right before saving and merge only the updated
-  // brokerRunHistory rollups so concurrent edits made mid-run survive intact.
-  const fresh = await store.load();
-  for (const [personId, brokerUpdates] of historyUpdates.entries()) {
-    const freshPerson = fresh.people.find((p) => p.id === personId);
-    if (!freshPerson) continue;
-    for (const [brokerId, update] of brokerUpdates.entries()) {
-      freshPerson.brokerRunHistory[brokerId] = {
-        ...freshPerson.brokerRunHistory[brokerId],
-        lastRunAt: update.lastRunAt,
-        lastStatus: update.lastStatus,
-      };
-    }
-  }
-  await store.save(fresh);
-
-  return { ranCount, skippedCount, errorCount };
+  return { ranCount, skippedCount, excludedCount, errorCount, aborted };
 }

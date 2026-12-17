@@ -159,6 +159,7 @@ export interface SyncBrokerRepliesInput {
   brokerComplianceEmail: string;
   existingRequest: BrokerEmailRequest;
   now?: Date;
+  signal?: AbortSignal;
   fetchFn?: (config: ImapTransportConfig, query: ImapReplyQuery) => Promise<FetchedImapReply[]>;
 }
 
@@ -196,6 +197,7 @@ export async function syncBrokerRepliesViaImap(
     sentMessageId: input.existingRequest.messageId,
     brokerDomain: extractEmailDomain(input.brokerComplianceEmail),
     sinceDate,
+    signal: input.signal,
   });
 
   if (fetched.length === 0) {

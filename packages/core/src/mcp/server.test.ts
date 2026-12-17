@@ -354,6 +354,46 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
           status: "skipped_excluded",
           skippedDueReason: "excluded",
         });
+
+        // Spec 006 AC-7: dashboard summary exposes non-PII scheduler config & duePairsCount
+        const h2 = await store.load();
+        await store.save({
+          ...h2,
+          settings: {
+            ...(h2.settings ?? {}),
+            scheduler: {
+              enabled: true,
+              tickIntervalMinutes: 180,
+              recheckIntervalDays: 45,
+              syncImapReplies: true,
+            },
+          },
+        });
+        const schedDashRes = await client.callTool({
+          name: "optoutos_get_dashboard_summary",
+          arguments: {},
+        });
+        expect(schedDashRes.isError).not.toBe(true);
+        const schedDashText = (schedDashRes.content as Array<{ text: string }>)[0].text;
+        assertZeroSyntheticPii(schedDashText);
+        const schedDashJson = JSON.parse(schedDashText) as {
+          scheduler: {
+            enabled: boolean;
+            tickIntervalMinutes: number;
+            recheckIntervalDays: number;
+            syncImapReplies: boolean;
+            duePairsCount: number;
+          };
+        };
+        expect(schedDashJson.scheduler).toMatchObject({
+          enabled: true,
+          tickIntervalMinutes: 180,
+          recheckIntervalDays: 45,
+          syncImapReplies: true,
+        });
+        // Spokeo was excluded right above, so duePairsCount excludes spokeo (strictly > 0 and < brokerCount)
+        expect(schedDashJson.scheduler.duePairsCount).toBeGreaterThan(0);
+        expect(schedDashJson.scheduler.duePairsCount).toBeLessThan(16);
       } finally {
         await close();
       }

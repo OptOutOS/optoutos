@@ -1,4 +1,5 @@
-import type { PersonRecord } from "../people/types.js";
+import type { Household, PersonRecord } from "../people/types.js";
+import { isBrokerExcluded } from "../people/catalog-commands.js";
 
 /**
  * Default re-check cadence for any broker without a specific override.
@@ -42,11 +43,45 @@ export function getRecheckIntervalDays(brokerId: string): number {
  *     still needs a future re-check, since brokers re-populate listings
  *     from refreshed source data over time — opting out is not permanent).
  */
-export function isDue(person: PersonRecord, brokerId: string, now: Date = new Date()): boolean {
+export function isDue(
+  person: PersonRecord,
+  brokerId: string,
+  now: Date = new Date(),
+  recheckIntervalDaysOverride?: number,
+): boolean {
   const last = person.brokerRunHistory[brokerId];
   if (!last) return true;
 
-  const intervalMs = getRecheckIntervalDays(brokerId) * 24 * 60 * 60 * 1000;
+  const intervalDays =
+    typeof recheckIntervalDaysOverride === "number" &&
+    Number.isFinite(recheckIntervalDaysOverride) &&
+    recheckIntervalDaysOverride > 0
+      ? recheckIntervalDaysOverride
+      : getRecheckIntervalDays(brokerId);
+  const intervalMs = intervalDays * 24 * 60 * 60 * 1000;
   const lastRunMs = new Date(last.lastRunAt).getTime();
   return now.getTime() - lastRunMs > intervalMs;
+}
+
+/**
+ * Counts how many `(person, broker)` pairs are currently due for re-check
+ * across a household, skipping any broker excluded directly or via a linked
+ * Tier A <-> Tier B alias.
+ */
+export function countDueBrokerPairs(
+  household: Household,
+  brokerIds: readonly string[],
+  now: Date = new Date(),
+  recheckIntervalDaysOverride?: number,
+): number {
+  const activeBrokerIds = brokerIds.filter((brokerId) => !isBrokerExcluded(household, brokerId));
+  let count = 0;
+  for (const person of household.people) {
+    for (const brokerId of activeBrokerIds) {
+      if (isDue(person, brokerId, now, recheckIntervalDaysOverride)) {
+        count++;
+      }
+    }
+  }
+  return count;
 }
