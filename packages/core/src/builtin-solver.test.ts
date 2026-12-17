@@ -10,12 +10,14 @@ import {
   isCloudflareChallengeFrameUrl,
   parseMajorMinorVersion,
   resolveChallengePageSolver,
+  resolveRecaptchaSolver,
   resolveTurnstileSolver,
   setBuiltinSolverExecutorForTesting,
   setRuntimeBuiltinSolverConfig,
   validateSolverTargetUrl,
 } from "./builtin-solver.js";
 import { setRuntimeFlareSolverrConfig } from "./flaresolverr.js";
+import { RecaptchaSolverError, setRuntimeRecaptchaSolverConfig } from "./recaptcha-solver.js";
 import { setRuntimeTurnstileSolverConfig } from "./turnstile-solver.js";
 
 describe("isBuiltinSolverEnabled (AC-1)", () => {
@@ -561,5 +563,101 @@ describe("resolveChallengePageSolver & resolveTurnstileSolver (AC-3)", () => {
       isCloudflareChallengeFrameUrl("http://challenges.cloudflare.com/widget"),
     ).toBe(false);
     expect(isCloudflareChallengeFrameUrl("not-a-url")).toBe(false);
+  });
+});
+
+describe("BuiltinBrowserSolver.solveRecaptcha & resolveRecaptchaSolver (Spec 012 AC-5, AC-7)", () => {
+  afterEach(() => {
+    setBuiltinSolverExecutorForTesting(null);
+    setRuntimeRecaptchaSolverConfig(null);
+  });
+
+  it("validates sitekey and SSRF boundary before launching reCAPTCHA browser executor", async () => {
+    const spy = vi.fn();
+    setBuiltinSolverExecutorForTesting({
+      solvePage: spy,
+      solveTurnstile: spy,
+      solveRecaptcha: spy,
+    });
+    const solver = new BuiltinBrowserSolver();
+
+    await expect(
+      solver.solveRecaptcha("bad key!", "https://example.com/opt-out"),
+    ).rejects.toBeInstanceOf(BuiltinSolverError);
+    await expect(
+      solver.solveRecaptcha("6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-", "http://127.0.0.1:4173/"),
+    ).rejects.toBeInstanceOf(BuiltinSolverError);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("returns verified token from solveRecaptcha and rejects empty tokens", async () => {
+    const validKey = "6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-";
+    const validToken = "03AFcWeA7-builtin-recaptcha-token-1234567890";
+    setBuiltinSolverExecutorForTesting({
+      solvePage: vi.fn(),
+      solveTurnstile: vi.fn(),
+      solveRecaptcha: vi
+        .fn()
+        .mockResolvedValueOnce({ token: validToken, elapsedSeconds: 9.4 })
+        .mockResolvedValueOnce({ token: "short", elapsedSeconds: 1.0 }),
+    });
+    const solver = new BuiltinBrowserSolver();
+
+    expect(await solver.solveRecaptcha(validKey, "https://example.com/opt-out")).toEqual({
+      token: validToken,
+      elapsedSeconds: 9.4,
+    });
+    await expect(
+      solver.solveRecaptcha(validKey, "https://example.com/opt-out"),
+    ).rejects.toBeInstanceOf(BuiltinSolverError);
+  });
+
+  it("resolves built-in by default, prefers external sidecar with fallback, fails loudly on paid services, and skips on legacy Linux < 3.17", () => {
+    const modernProbe = { platform: "win32" as const };
+    const legacyNasProbe = {
+      platform: "linux" as const,
+      kernelRelease: "3.10.108",
+      glibcVersion: "2.39",
+    };
+
+    expect(resolveRecaptchaSolver({}, modernProbe)?.kind).toBe("builtin");
+    expect(resolveRecaptchaSolver({ ABROGARE_BUILTIN_SOLVER: "0" }, modernProbe)).toBeUndefined();
+    expect(resolveRecaptchaSolver({}, legacyNasProbe)).toBeUndefined();
+
+    expect(
+      resolveRecaptchaSolver(
+        { ABROGARE_RECAPTCHA_SOLVER_URL: "http://cf-solver:8000" },
+        modernProbe,
+      )?.kind,
+    ).toBe("external_with_builtin_fallback");
+
+    expect(
+      resolveRecaptchaSolver(
+        { ABROGARE_RECAPTCHA_SOLVER_URL: "http://cf-solver:8000" },
+        legacyNasProbe,
+      )?.kind,
+    ).toBe("external");
+
+    // Paid CAPTCHA APIs always throw loudly even when built-in solver is enabled
+    expect(() =>
+      resolveRecaptchaSolver(
+        { ABROGARE_RECAPTCHA_SOLVER_URL: "https://api.2captcha.com" },
+        modernProbe,
+      ),
+    ).toThrow(RecaptchaSolverError);
+  });
+
+  it("pre-bakes SHA-256-verified ONNX model in Dockerfile and passes reCAPTCHA env vars in compose.yml", () => {
+    const repoRoot = resolve(import.meta.dirname, "../../..");
+    const dockerfile = readFileSync(resolve(repoRoot, "Dockerfile"), "utf8");
+    const compose = readFileSync(resolve(repoRoot, "compose.yml"), "utf8");
+
+    expect(dockerfile).toContain("recaptcha_cls_s.onnx");
+    expect(dockerfile).toContain("164a4935030fe88cb6b7d56abe06b6572d1a85a7fcbecc4a7edeff4b166d987d");
+    expect(dockerfile).toContain("sha256sum -c");
+    expect(dockerfile).toContain("ABROGARE_RECAPTCHA_MODEL_PATH=/app/models/recaptcha_cls_s.onnx");
+    expect(compose).toContain("ABROGARE_RECAPTCHA_SOLVER_URL");
+    expect(compose).toContain("ABROGARE_RECAPTCHA_AUTO_DOWNLOAD");
+    expect(compose).toContain("internal: true");
   });
 });

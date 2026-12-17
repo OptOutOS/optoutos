@@ -31,6 +31,19 @@ RUN set -eu; \
     install -m 0755 /tmp/bws-extract/bws /usr/local/bin/bws; \
     rm -rf "/tmp/${BWS_ZIP}" /tmp/bws-extract
 
+# Pre-bake the AGPL-3.0 local reCAPTCHA v2 ONNX tile classifier (19.5 MB) with strict
+# SHA-256 verification so containers solve reCAPTCHA v2 offline with zero runtime download.
+FROM mcr.microsoft.com/playwright:v1.66.0-noble AS recaptcha-model-installer
+
+ARG RECAPTCHA_MODEL_URL="https://huggingface.co/VeyraAgent/cf-solver-models/resolve/main/solvers/recaptcha/models/recaptcha_cls_s.onnx"
+ARG RECAPTCHA_MODEL_SHA256="164a4935030fe88cb6b7d56abe06b6572d1a85a7fcbecc4a7edeff4b166d987d"
+
+RUN set -eu; \
+    install -d -m 0755 /models; \
+    curl -fsSL "${RECAPTCHA_MODEL_URL}" -o /models/recaptcha_cls_s.onnx; \
+    echo "${RECAPTCHA_MODEL_SHA256}  /models/recaptcha_cls_s.onnx" | sha256sum -c -; \
+    chmod 0444 /models/recaptcha_cls_s.onnx
+
 FROM mcr.microsoft.com/playwright:v1.66.0-noble AS deps-prod
 
 WORKDIR /app
@@ -81,6 +94,7 @@ RUN if ! command -v Xvfb >/dev/null 2>&1; then \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 COPY --from=bws-installer /usr/local/bin/bws /usr/local/bin/bws
+COPY --from=recaptcha-model-installer /models/recaptcha_cls_s.onnx /app/models/recaptcha_cls_s.onnx
 COPY --from=deps-prod --chown=pwuser:pwuser /app/package.json ./
 COPY --from=deps-prod --chown=pwuser:pwuser /app/node_modules ./node_modules
 COPY --from=deps-prod --chown=pwuser:pwuser /app/packages/core/package.json ./packages/core/
@@ -96,7 +110,8 @@ ENV NODE_ENV=production \
     ABROGARE_WEB_PORT=4173 \
     ABROGARE_WEB_STORE_PATH=/data/household.enc.json \
     ABROGARE_TLS=auto \
-    ABROGARE_TLS_DIR=/data/tls
+    ABROGARE_TLS_DIR=/data/tls \
+    ABROGARE_RECAPTCHA_MODEL_PATH=/app/models/recaptcha_cls_s.onnx
 
 VOLUME ["/data"]
 EXPOSE 4173

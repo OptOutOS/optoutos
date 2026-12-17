@@ -66,10 +66,17 @@ services:
       ABROGARE_ALLOWED_ORIGIN: ${ABROGARE_ALLOWED_ORIGIN:-${OPTOUTOS_ALLOWED_ORIGIN:-}}
       # Built-in on-demand patchright solver (default ON; set to "0" to disable; auto-skipped on Linux < 3.17):
       ABROGARE_BUILTIN_SOLVER: ${ABROGARE_BUILTIN_SOLVER:-${OPTOUTOS_BUILTIN_SOLVER:-}}
-      # Optional self-hosted solver endpoints (FlareSolverr or drop-in Byparr):
+      # Optional self-hosted FOSS solver endpoints (FlareSolverr or drop-in Byparr;
+      # optional MIT VeyraAgent/cf-solver reCAPTCHA sidecar).
+      # Security isolation: attach any optional FOSS reCAPTCHA sidecar ONLY on a dedicated
+      # internal Docker Compose network (`internal: true` or no published `ports:` binding),
+      # with `cap_drop: [ALL]` and `security_opt: [no-new-privileges:true]`, so it is never
+      # reachable from the host LAN/internet; built-in local ONNX works with zero sidecars.
       FLARESOLVERR_URL: ${FLARESOLVERR_URL:-}
       FLARESOLVERR_TIMEOUT_MS: ${FLARESOLVERR_TIMEOUT_MS:-90000}
       TURNSTILE_SOLVER_URL: ${TURNSTILE_SOLVER_URL:-}
+      ABROGARE_RECAPTCHA_SOLVER_URL: ${ABROGARE_RECAPTCHA_SOLVER_URL:-${OPTOUTOS_RECAPTCHA_SOLVER_URL:-}}
+      ABROGARE_RECAPTCHA_AUTO_DOWNLOAD: ${ABROGARE_RECAPTCHA_AUTO_DOWNLOAD:-${OPTOUTOS_RECAPTCHA_AUTO_DOWNLOAD:-}}
       ABROGARE_ALLOW_PAYWALL_BYPASS: ${ABROGARE_ALLOW_PAYWALL_BYPASS:-${OPTOUTOS_ALLOW_PAYWALL_BYPASS:-}}
     volumes:
       # Defaults to the named Docker volume `abrogare-data`. Set ABROGARE_DATA_DIR (or legacy
