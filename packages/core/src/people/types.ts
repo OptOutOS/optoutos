@@ -147,7 +147,7 @@ export const PersonRecordSchema = z.object({
   formerNames: z.array(FormerNameSchema).max(MAX_FORMER_NAMES).default([]),
   dateOfBirth: z.string().optional(), // ISO 8601 date
   /**
-   * Legal capacity in which OptOutOS submits opt-out/deletion requests for this
+   * Legal capacity in which Abrogare submits opt-out/deletion requests for this
    * household member. Defaults logically to "self" when omitted.
    *   - "self": primary user acting for themselves
    *   - "minor_child": parent or legal guardian acting for a minor child

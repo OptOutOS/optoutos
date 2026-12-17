@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JsonlRunLogger } from "@optoutos/core";
+import { JsonlRunLogger } from "@abrogare/core";
 import { buildServer as rawBuildServer } from "./server.js";
 import { withCookieJar } from "./test-cookie-jar.js";
 
@@ -10,29 +10,29 @@ const buildServer: typeof rawBuildServer = (options) => withCookieJar(rawBuildSe
 
 describe("GET /api/people/:id/logs/export", () => {
   const dirs: string[] = [];
-  const originalStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+  const originalStorePath = process.env.ABROGARE_WEB_STORE_PATH;
   const originalToken = process.env.BWS_ACCESS_TOKEN;
-  const originalSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
+  const originalSecret = process.env.ABROGARE_BWS_SECRET_ID;
 
   afterEach(() => {
     for (const dir of dirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
-    if (originalStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = originalStorePath;
+    if (originalStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = originalStorePath;
     if (originalToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
     else process.env.BWS_ACCESS_TOKEN = originalToken;
-    if (originalSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = originalSecret;
+    if (originalSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = originalSecret;
   });
 
   async function setupUnlockedAppWithLogs() {
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    const dir = mkdtempSync(join(tmpdir(), "optoutos-audit-export-"));
+    delete process.env.ABROGARE_BWS_SECRET_ID;
+    const dir = mkdtempSync(join(tmpdir(), "abrogare-audit-export-"));
     dirs.push(dir);
     const storePath = join(dir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
     const app = buildServer();
 
     const unlockRes = await app.request("/api/unlock", {
@@ -101,7 +101,7 @@ describe("GET /api/people/:id/logs/export", () => {
 
   it("returns 423 when locked, 404 for unknown person, and 400 for unsupported format", async () => {
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
     const lockedApp = buildServer();
     expect((await lockedApp.request("/api/people/p1/logs/export")).status).toBe(423);
 
@@ -117,7 +117,7 @@ describe("GET /api/people/:id/logs/export", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toContain("no-store");
     expect(res.headers.get("content-disposition")).toMatch(
-      /^attachment; filename="optoutos-audit-[a-z0-9-]+\.json"$/i,
+      /^attachment; filename="abrogare-audit-[a-z0-9-]+\.json"$/i,
     );
 
     const raw = await res.text();
@@ -150,7 +150,7 @@ describe("GET /api/people/:id/logs/export", () => {
     expect(res.headers.get("content-type")).toContain("text/plain");
 
     const text = await res.text();
-    expect(text).toContain("OptOutOS PII-Free Audit Summary");
+    expect(text).toContain("Abrogare PII-Free Audit Summary");
     expect(text).toContain("peoplefinders");
     expect(text).toContain("submitted");
     expect(text).toContain("thatsthem");

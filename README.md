@@ -1,17 +1,41 @@
-# OptOutOS
+# Abrogare
 
-**Free, open-source (AGPL-3.0), local-first personal data broker removal tool.**
+**Privacy as a Right.**
 
-Commercial data-removal services charge recurring subscriptions and require handing your most sensitive personal information to a central cloud server. OptOutOS flips that model: your household's personal data stays encrypted on your own device (or in your own Bitwarden Secrets Manager vault), broker searches send only the minimum fields needed to check whether a listing exists, and **no removal request is ever sent unless an on-device match clears the confidence gate**.
+Free, open-source (AGPL-3.0), local-first personal data-broker removal platform. *(Formerly **OptOutOS** — existing `OPTOUTOS_*` environment variables and `~/.optoutos` encrypted vaults remain supported automatically.)*
+
+### Why the name "Abrogare"?
+
+***Abrogare*** *(Latin: to formally repeal, annul, or revoke by right or law — the root of the English word "abrogate").*
+
+We chose **Abrogare** as a statement of principle: **privacy should be a right, not a favor you ask brokers for or a subscription you rent from a third party.** In practice, outside a few jurisdictions (such as California), most US data brokers face little legal recourse if they relist you later — removals are often temporary until laws change, which is why Abrogare includes scheduled re-checks. The goal is to keep pulling your listings down on your own machine without handing brokers or removal vendors more of your personal data in the process.
+
+---
+
+## Why Abrogare is different
+
+Most commercial data-removal services collect a complete, user-verified profile (addresses, phone numbers, emails, relatives, and aliases) and send broad removal requests across their broker list. Even when done in good faith, mass-sending full profiles creates an unintended side effect: brokers can receive fresh, user-verified data for people they did not previously list or for records that were stale or inaccurate.
+
+**Abrogare takes a local-first, search-first approach:**
+
+1. **No removal request to a searchable broker that does not have you listed.** Every searchable Tier A broker is queried first using minimal `searchFields` (name, plus city/state where the site requires it). If no on-device match clears the confidence and evidence gates (`MATCH_CONFIDENCE_THRESHOLD = 0.6`, `MIN_EVIDENCE_WEIGHT = 0.85`), Abrogare fails closed and submits **no removal request**. *(For non-public registry or custom brokers with no public search interface, Abrogare never sends anything automatically — each request requires explicit per-broker user review and acknowledgement.)*
+2. **Minimized deletion disclosures (never a full-profile dump).** Deletion emails omit street addresses, ZIP codes, dates of birth, phone numbers, middle names, relatives, and unused former names, and show an exact preview of fields included vs. withheld before sending. *(Strict observed-only payload enforcement so removal requests never supply newer city/state or legal names than what a broker's listing actually displayed is tracked next in Spec 011.)*
+3. **Zero central PII server.** Your household's personal data stays in your own local encrypted vault (`AES-256-GCM` + `scrypt`) — never uploaded to a removal vendor's servers, with zero telemetry or analytics.
+
+| Practice | Typical commercial removal services | Abrogare |
+|---|---|---|
+| **Brokers that don't list you** | Often included in broad removal sweeps | **No removal request sent** unless an on-device match clears the gate (or you explicitly opt in for a non-public broker) |
+| **Data sent per removal email** | Often a broad, user-verified profile (addresses, phones, emails, aliases) | **Minimized by default** — street, ZIP, DOB, phones, middle name, relatives, and unused former names are withheld |
+| **Where your household PII lives** | Vendor's central servers (recurring subscription) | **Your own local encrypted vault** (FOSS, local-first, AGPL-3.0) |
 
 ---
 
 ## Key principles
 
-1. **Zero central PII server.** Your household store is encrypted locally with AES-256-GCM + `scrypt` (`N=32768`, 32 MiB/derivation) or stored in your own Bitwarden Secrets Manager vault.
-2. **Search-first privacy minimization.** OptOutOS never proactively sends your full personal information to a broker that does not list you. Searches use minimal `searchFields` only, score candidates locally against your household profile, and **fail closed** below the 60% confidence threshold (`MIN_EVIDENCE_WEIGHT = 0.85`).
+1. **Zero central PII server.** Your household store is encrypted locally in your vault with AES-256-GCM + `scrypt` (`N=32768`, 32 MiB/derivation).
+2. **Search-first privacy minimization.** Minimal `searchFields` only, local scoring against your household profile, strict fail-closed confidence (`0.6`) and evidence (`0.85`) gates, and withheld sensitive profile fields on deletion emails.
 3. **Built-in out-of-the-box challenge handling — zero paid CAPTCHA APIs.** An on-demand, locally run `patchright` browser solver (headed Chromium under ephemeral `Xvfb` with strict SSRF validation and zero access to household vault data) handles Cloudflare JS and Turnstile challenges out of the box on Linux kernels `>= 3.17`, macOS, and Windows. Older NAS kernels (`< 3.17`, such as Synology DS916+) are auto-detected and can use the optional internal FlareSolverr sidecar. Paid third-party CAPTCHA APIs (2Captcha, CapSolver, etc.) are permanently banned.
-4. **Hardened by default.** The Web UI defaults to HTTPS (`OPTOUTOS_TLS=auto` with persisted ECDSA P-256 self-signed cert), loopback binding (`127.0.0.1:4173`), `HttpOnly; SameSite=Strict; Secure` session cookies, 15-minute sliding inactivity auto-lock, strict CSP/Origin guards, and CIS-hardened Docker containers (`USER pwuser`, `cap_drop: [ALL]`, `read_only: true`, `no-new-privileges:true`).
+4. **Hardened by default.** The Web UI defaults to HTTPS (`ABROGARE_TLS=auto` with persisted ECDSA P-256 self-signed cert), loopback binding (`127.0.0.1:4173`), `HttpOnly; SameSite=Strict; Secure` session cookies, 15-minute sliding inactivity auto-lock, strict CSP/Origin guards, and CIS-hardened Docker containers (`USER pwuser`, `cap_drop: [ALL]`, `read_only: true`, `no-new-privileges:true`).
 5. **PII-free audit logs.** Run logs (`.runs.jsonl`) and one-click **Copy Summary / Export JSON** exports store only UUIDs, broker slugs, statuses, timestamps, candidate counts, and scores — never names, addresses, phones, emails, or profile URLs.
 
 ---
@@ -32,8 +56,8 @@ docker compose up -d --build
 
 Open `https://127.0.0.1:4173` in your browser, create or unlock your encrypted household store, add your household members (and link relationships), and run a **Search Only** scan across all live-searchable brokers.
 
-- **LAN / NAS deployment (Synology, Unraid, TrueNAS, Linux):** See [docs/DOCKER.md](docs/DOCKER.md) for `OPTOUTOS_PUBLISH_HOST`, `OPTOUTOS_ALLOWED_ORIGIN`, persistent `/data` volumes, and Linux kernel `< 3.17` FlareSolverr sidecar fallback.
-- **Bitwarden Secrets Manager (`bws`) backend:** Supported natively alongside local passphrase-encrypted stores (`docs/DOCKER.md`, `docs/PEOPLE_STORE.md`).
+- **LAN / NAS deployment (Synology, Unraid, TrueNAS, Linux):** See [docs/DOCKER.md](docs/DOCKER.md) for `ABROGARE_PUBLISH_HOST`, `ABROGARE_ALLOWED_ORIGIN`, persistent `/data` volumes, and Linux kernel `< 3.17` FlareSolverr sidecar fallback.
+- **Optional external secrets backends:** Documented in [docs/PEOPLE_STORE.md](docs/PEOPLE_STORE.md) and [docs/DOCKER.md](docs/DOCKER.md) (not required — local passphrase-encrypted vault works out of the box).
 
 ### Local Node.js development (Node >= 22.12)
 
@@ -52,7 +76,7 @@ packages/core   — two-tier broker catalog (16 live-search Tier A adapters + 62
                   CalPrivacy Data Broker Registry Tier B entries + encrypted custom brokers
                   and exclusions), privacy-minimization removal engine, confidence matcher,
                   built-in patchright + external solver abstractions, encrypted multi-person
-                  household store (AES-256-GCM / BWS), automated TLS SMTP / IMAPS legal-
+                  household vault (AES-256-GCM), automated TLS SMTP / IMAPS legal-
                   deletion email engine, Tier 1 PII-free MCP server, scheduling engine, and
                   PII-free JSONL audit logger
 apps/web        — Hono 5 local/LAN HTTPS Web UI (vault unlock, Privacy Command Dashboard

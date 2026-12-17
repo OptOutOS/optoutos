@@ -39,7 +39,7 @@ function slugifyFamily(name: string): string {
 
 /**
  * Resolves the throttle/cooldown bucket for a broker adapter. Brokers sharing
- * a legal owner or WAF/portal family share one bucket so OptOutOS never hammers
+ * a legal owner or WAF/portal family share one bucket so Abrogare never hammers
  * Spokeo + That'sThem or USPhonebook + Advanced Background Checks back-to-back.
  */
 export function resolveThrottleFamilyKey(adapter: Pick<BrokerAdapter, "brokerId" | "sharedPortalFamily" | "legalEntityName">): string {

@@ -8,7 +8,7 @@ import {
   SearchBlockedError,
   type BrokerAdapter,
   type RemovalResult,
-} from "@optoutos/core";
+} from "@abrogare/core";
 import type { Page } from "playwright";
 import { buildServer as rawBuildServer } from "./server.js";
 import { withCookieJar } from "./test-cookie-jar.js";
@@ -28,8 +28,8 @@ describe("run control routes (issue #15)", () => {
   let storeDir: string;
   let storePath: string;
   const originalToken = process.env.BWS_ACCESS_TOKEN;
-  const originalSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
-  const originalStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+  const originalSecret = process.env.ABROGARE_BWS_SECRET_ID;
+  const originalStorePath = process.env.ABROGARE_WEB_STORE_PATH;
 
   function makeMockAdapter(
     brokerId: string,
@@ -80,20 +80,20 @@ describe("run control routes (issue #15)", () => {
 
   beforeEach(async () => {
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    storeDir = await mkdtemp(join(tmpdir(), "optoutos-web-runs-test-"));
+    delete process.env.ABROGARE_BWS_SECRET_ID;
+    storeDir = await mkdtemp(join(tmpdir(), "abrogare-web-runs-test-"));
     storePath = join(storeDir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
   });
 
   afterEach(async () => {
     await rm(storeDir, { recursive: true, force: true });
     if (originalToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
     else process.env.BWS_ACCESS_TOKEN = originalToken;
-    if (originalSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = originalSecret;
-    if (originalStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = originalStorePath;
+    if (originalSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = originalSecret;
+    if (originalStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = originalStorePath;
   });
 
   async function unlockAndAddPerson(app: Hono) {

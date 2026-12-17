@@ -3,8 +3,9 @@ import type { Hono } from "hono";
 import {
   MCP_DEFAULT_MAX_HTTP_BODY_BYTES,
   handleStatelessMcpHttpRequest,
-  type OptOutOsMcpDeps,
-} from "@optoutos/core";
+  readAppEnv,
+  type AbrogareMcpDeps,
+} from "@abrogare/core";
 
 export const MCP_MIN_BEARER_TOKEN_LENGTH = 32;
 export const MCP_MAX_ALLOWED_BODY_BYTES = 262_144;
@@ -22,9 +23,9 @@ function parseBoolFlag(raw: string | undefined): boolean {
 }
 
 export function parseMcpHttpConfig(env: NodeJS.ProcessEnv = process.env): McpHttpConfig {
-  const enabled = parseBoolFlag(env.OPTOUTOS_MCP_ENABLED);
-  const rawToken = env.OPTOUTOS_MCP_TOKEN?.trim() || null;
-  const parsedBytes = Number.parseInt(env.OPTOUTOS_MCP_MAX_BODY_BYTES ?? "", 10);
+  const enabled = parseBoolFlag(readAppEnv("MCP_ENABLED", env));
+  const rawToken = readAppEnv("MCP_TOKEN", env)?.trim() || null;
+  const parsedBytes = Number.parseInt(readAppEnv("MCP_MAX_BODY_BYTES", env) ?? "", 10);
   const maxBodyBytes =
     Number.isFinite(parsedBytes) &&
     parsedBytes >= 1024 &&
@@ -112,7 +113,7 @@ async function readBoundedBody(
  */
 export function registerMcpRoute(
   app: Hono,
-  resolveDeps: () => OptOutOsMcpDeps,
+  resolveDeps: () => AbrogareMcpDeps,
   configOverride?: Partial<McpHttpConfig>,
 ): void {
   const resolveConfig = (): McpHttpConfig => {
@@ -137,7 +138,7 @@ export function registerMcpRoute(
       return c.json(
         {
           error:
-            "MCP HTTP endpoint is misconfigured: OPTOUTOS_MCP_TOKEN must be at least 32 characters.",
+            "MCP HTTP endpoint is misconfigured: ABROGARE_MCP_TOKEN must be at least 32 characters.",
         },
         503,
       );
@@ -145,7 +146,7 @@ export function registerMcpRoute(
 
     const authHeader = c.req.header("authorization");
     if (!verifyMcpBearerToken(authHeader, cfg.token)) {
-      c.header("WWW-Authenticate", 'Bearer realm="optoutos-mcp"');
+      c.header("WWW-Authenticate", 'Bearer realm="abrogare-mcp"');
       return c.json({ error: "Unauthorized. Valid MCP Bearer token required." }, 401);
     }
 
@@ -153,7 +154,7 @@ export function registerMcpRoute(
     if (method !== "POST") {
       c.header("Allow", "POST");
       return c.json(
-        { error: "Method not allowed. OptOutOS /mcp operates in stateless POST mode." },
+        { error: "Method not allowed. Abrogare /mcp operates in stateless POST mode." },
         405,
       );
     }

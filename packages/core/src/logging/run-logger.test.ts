@@ -10,7 +10,7 @@ describe("JsonlRunLogger", () => {
   let logPath: string;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "optoutos-log-test-"));
+    dir = await mkdtemp(join(tmpdir(), "abrogare-log-test-"));
     logPath = join(dir, "runs.jsonl");
   });
 
@@ -238,8 +238,8 @@ describe("runLogPathFor", () => {
     );
   });
 
-  it("places BWS run logs under ~/.optoutos keyed by sanitized secretId", () => {
+  it("places BWS run logs under the default data dir (~/.abrogare, or legacy ~/.optoutos) keyed by sanitized secretId", () => {
     const p = runLogPathFor({ kind: "bws", secretId: "abc-123/xyz" });
-    expect(p).toMatch(/\.optoutos[\\/]abc-123_xyz\.runs\.jsonl$/);
+    expect(p).toMatch(/\.(abrogare|optoutos)[\\/]abc-123_xyz\.runs\.jsonl$/);
   });
 });

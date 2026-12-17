@@ -59,7 +59,7 @@ jobs:
           context: .
           platforms: linux/amd64
           load: true
-          tags: optoutos:ghcr-gate
+          tags: abrogare:ghcr-gate
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -67,7 +67,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: "v0.77.0"
-          image-ref: "optoutos:ghcr-gate"
+          image-ref: "abrogare:ghcr-gate"
           format: "table"
           vuln-type: "library"
           severity: "CRITICAL,HIGH"
@@ -76,7 +76,7 @@ jobs:
 
       - name: Remove temporary local gate image before multi-arch push
         run: |
-          docker rmi -f optoutos:ghcr-gate || true
+          docker rmi -f abrogare:ghcr-gate || true
           df -h /
 
       - name: Log in to GitHub Container Registry

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Page } from "playwright";
-import { BrokerThrottler, type BrokerAdapter, type SearchCandidate } from "@optoutos/core";
+import { BrokerThrottler, type BrokerAdapter, type SearchCandidate } from "@abrogare/core";
 import { buildServer as rawBuildServer } from "./server.js";
 import { withCookieJar } from "./test-cookie-jar.js";
 
@@ -47,22 +47,22 @@ describe("Web API — dismissed candidates ('Not me') and cross-broker doppelgä
   let origBwsSecret: string | undefined;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "optoutos-web-dismiss-"));
-    origStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+    dir = await mkdtemp(join(tmpdir(), "abrogare-web-dismiss-"));
+    origStorePath = process.env.ABROGARE_WEB_STORE_PATH;
     origBwsToken = process.env.BWS_ACCESS_TOKEN;
-    origBwsSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
-    process.env.OPTOUTOS_WEB_STORE_PATH = join(dir, "household.enc.json");
+    origBwsSecret = process.env.ABROGARE_BWS_SECRET_ID;
+    process.env.ABROGARE_WEB_STORE_PATH = join(dir, "household.enc.json");
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
   });
 
   afterEach(async () => {
-    if (origStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = origStorePath;
+    if (origStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = origStorePath;
     if (origBwsToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
     else process.env.BWS_ACCESS_TOKEN = origBwsToken;
-    if (origBwsSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = origBwsSecret;
+    if (origBwsSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = origBwsSecret;
     await rm(dir, { recursive: true, force: true });
   });
 

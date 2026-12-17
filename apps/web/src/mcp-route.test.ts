@@ -8,9 +8,9 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
   LocalEncryptedFileStore,
-  OPTOUTOS_MCP_TIER1_TOOLS,
+  ABROGARE_MCP_TIER1_TOOLS,
   type Household,
-} from "@optoutos/core";
+} from "@abrogare/core";
 import { buildServer, start } from "./server.js";
 import { parseMcpCliArgs } from "./mcp-cli.js";
 
@@ -67,28 +67,28 @@ function assertNoPii(text: string): void {
   }
 }
 
-describe("OptOutOS MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6)", () => {
-  const originalStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
-  const originalMcpEnabled = process.env.OPTOUTOS_MCP_ENABLED;
-  const originalMcpToken = process.env.OPTOUTOS_MCP_TOKEN;
+describe("Abrogare MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6)", () => {
+  const originalStorePath = process.env.ABROGARE_WEB_STORE_PATH;
+  const originalMcpEnabled = process.env.ABROGARE_MCP_ENABLED;
+  const originalMcpToken = process.env.ABROGARE_MCP_TOKEN;
 
   afterEach(() => {
-    if (originalStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = originalStorePath;
-    if (originalMcpEnabled === undefined) delete process.env.OPTOUTOS_MCP_ENABLED;
-    else process.env.OPTOUTOS_MCP_ENABLED = originalMcpEnabled;
-    if (originalMcpToken === undefined) delete process.env.OPTOUTOS_MCP_TOKEN;
-    else process.env.OPTOUTOS_MCP_TOKEN = originalMcpToken;
+    if (originalStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = originalStorePath;
+    if (originalMcpEnabled === undefined) delete process.env.ABROGARE_MCP_ENABLED;
+    else process.env.ABROGARE_MCP_ENABLED = originalMcpEnabled;
+    if (originalMcpToken === undefined) delete process.env.ABROGARE_MCP_TOKEN;
+    else process.env.ABROGARE_MCP_TOKEN = originalMcpToken;
   });
 
-  it("returns 404 by default when OPTOUTOS_MCP_ENABLED is not enabled", async () => {
-    delete process.env.OPTOUTOS_MCP_ENABLED;
+  it("returns 404 by default when ABROGARE_MCP_ENABLED is not enabled", async () => {
+    delete process.env.ABROGARE_MCP_ENABLED;
     const app = buildServer();
     const res = await app.request("/mcp", { method: "POST" });
     expect(res.status).toBe(404);
   });
 
-  it("fails closed (503) when enabled without a >=32-byte OPTOUTOS_MCP_TOKEN", async () => {
+  it("fails closed (503) when enabled without a >=32-byte ABROGARE_MCP_TOKEN", async () => {
     const app = buildServer({ mcp: { enabled: true, token: "too-short" } });
     const res = await app.request("/mcp", { method: "POST" });
     expect(res.status).toBe(503);
@@ -111,7 +111,7 @@ describe("OptOutOS MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6
 
     const cookieOnly = await app.request("/mcp", {
       method: "POST",
-      headers: { Cookie: "optoutos_session=fake-session-cookie" },
+      headers: { Cookie: "abrogare_session=fake-session-cookie" },
       body: "{}",
     });
     expect(cookieOnly.status).toBe(401);
@@ -134,7 +134,7 @@ describe("OptOutOS MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6
     expect(oversized.status).toBe(413);
   });
 
-  it("rejects secret flags on optoutos-mcp CLI argv", () => {
+  it("rejects secret flags on abrogare-mcp CLI argv", () => {
     expect(() => parseMcpCliArgs(["--passphrase", "secret"])).toThrow(/Refusing secret CLI flag/);
     expect(() => parseMcpCliArgs(["--token=abc"])).toThrow(/Refusing secret CLI flag/);
     expect(() => parseMcpCliArgs(["--bws-token", "abc"])).toThrow(/Refusing secret CLI flag/);
@@ -142,13 +142,13 @@ describe("OptOutOS MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6
   });
 
   it("completes live StreamableHTTPClientTransport E2E MCP session with zero PII leakage (AC-5, AC-6)", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-mcp-http-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-mcp-http-"));
     const passphrase = randomBytes(16).toString("hex");
     const mcpToken = randomBytes(32).toString("hex");
     const storePath = join(dir, "household.enc.json");
     const store = new LocalEncryptedFileStore(storePath, passphrase);
     await store.save(sampleHousehold());
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
 
     const server = start(0, { mcp: { enabled: true, token: mcpToken } }, "127.0.0.1");
     await new Promise<void>((resolve) => {
@@ -180,13 +180,13 @@ describe("OptOutOS MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6
       await client.connect(transport);
       try {
         const listed = await client.listTools();
-        expect(listed.tools.map((t) => t.name).sort()).toEqual([...OPTOUTOS_MCP_TIER1_TOOLS].sort());
+        expect(listed.tools.map((t) => t.name).sort()).toEqual([...ABROGARE_MCP_TIER1_TOOLS].sort());
 
-        const brokers = await client.callTool({ name: "optoutos_list_brokers", arguments: {} });
+        const brokers = await client.callTool({ name: "abrogare_list_brokers", arguments: {} });
         const brokersText = (brokers.content as Array<{ text: string }>)[0].text;
         expect(JSON.parse(brokersText).count).toBeGreaterThanOrEqual(16);
 
-        const dash = await client.callTool({ name: "optoutos_get_dashboard_summary", arguments: {} });
+        const dash = await client.callTool({ name: "abrogare_get_dashboard_summary", arguments: {} });
         expect(dash.isError).not.toBe(true);
         const dashText = (dash.content as Array<{ text: string }>)[0].text;
         assertNoPii(dashText);
@@ -205,8 +205,8 @@ describe("OptOutOS MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6
     }
   });
 
-  it("spawns compiled optoutos-mcp stdio binary and validates live StdioClientTransport E2E with zero PII (AC-6)", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-mcp-stdio-"));
+  it("spawns compiled abrogare-mcp stdio binary and validates live StdioClientTransport E2E with zero PII (AC-6)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-mcp-stdio-"));
     const passphrase = randomBytes(16).toString("hex");
     const storePath = join(dir, "household.enc.json");
     const store = new LocalEncryptedFileStore(storePath, passphrase);
@@ -218,7 +218,7 @@ describe("OptOutOS MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6
       args: [COMPILED_MCP_CLI, "--store", storePath],
       env: {
         ...process.env,
-        OPTOUTOS_PASSPHRASE: passphrase,
+        ABROGARE_PASSPHRASE: passphrase,
       },
       stderr: "pipe",
     });
@@ -230,9 +230,9 @@ describe("OptOutOS MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6
     try {
       await client.connect(transport);
       const listed = await client.listTools();
-      expect(listed.tools.map((t) => t.name).sort()).toEqual([...OPTOUTOS_MCP_TIER1_TOOLS].sort());
+      expect(listed.tools.map((t) => t.name).sort()).toEqual([...ABROGARE_MCP_TIER1_TOOLS].sort());
 
-      const status = await client.callTool({ name: "optoutos_get_system_status", arguments: {} });
+      const status = await client.callTool({ name: "abrogare_get_system_status", arguments: {} });
       const statusText = (status.content as Array<{ text: string }>)[0].text;
       assertNoPii(statusText);
       expect(JSON.parse(statusText)).toMatchObject({
@@ -241,7 +241,7 @@ describe("OptOutOS MCP Streamable HTTP route & stdio binary (Spec 004 AC-5, AC-6
         peopleCount: 1,
       });
 
-      const dash = await client.callTool({ name: "optoutos_get_dashboard_summary", arguments: {} });
+      const dash = await client.callTool({ name: "abrogare_get_dashboard_summary", arguments: {} });
       expect(dash.isError).not.toBe(true);
       const dashText = (dash.content as Array<{ text: string }>)[0].text;
       assertNoPii(dashText);

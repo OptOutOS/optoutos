@@ -46,18 +46,18 @@ import {
 } from "./pii-boundary.js";
 
 /**
- * Exhaustive list of Tier 1 PII-free MCP tools exposed by OptOutOS (Spec 004).
+ * Exhaustive list of Tier 1 PII-free MCP tools exposed by Abrogare (Spec 004).
  * Tier 2 (PII-bearing match review, email dispatch, and opt-out submission) is
  * intentionally excluded so external LLMs cannot exfiltrate household PII or
  * perform irreversible external broker actions.
  */
-export const OPTOUTOS_MCP_TIER1_TOOLS = [
-  "optoutos_list_brokers",
-  "optoutos_get_system_status",
-  "optoutos_get_dashboard_summary",
-  "optoutos_get_audit_log",
-  "optoutos_run_due_checks",
-  "optoutos_sync_email_replies",
+export const ABROGARE_MCP_TIER1_TOOLS = [
+  "abrogare_list_brokers",
+  "abrogare_get_system_status",
+  "abrogare_get_dashboard_summary",
+  "abrogare_get_audit_log",
+  "abrogare_run_due_checks",
+  "abrogare_sync_email_replies",
 ] as const;
 
 export const MCP_MAX_TOOL_INPUT_ELEMENTS = 1000;
@@ -67,7 +67,7 @@ export interface UnlockedMcpContext {
   logPath: string;
 }
 
-export interface OptOutOsMcpDeps {
+export interface AbrogareMcpDeps {
   /** Returns the unlocked household store + run-log path, or null when locked. */
   getUnlockedContext: () => UnlockedMcpContext | null;
   /** Optional fallback run-log path readable even while the vault is locked. */
@@ -123,7 +123,7 @@ function safePayloadResult<T>(payload: T, household: Household | null): {
     if (err instanceof McpPiiBoundaryError) {
       return errorResult(
         "pii_boundary_blocked",
-        "Response blocked by OptOutOS PII boundary guard.",
+        "Response blocked by Abrogare PII boundary guard.",
       );
     }
     return errorResult("internal_error", "Unexpected error while validating MCP output.");
@@ -166,14 +166,14 @@ async function recordBrokerRunSummary(
 }
 
 /**
- * Constructs a fresh, Tier 1 strictly PII-free OptOutOS `McpServer`.
+ * Constructs a fresh, Tier 1 strictly PII-free Abrogare `McpServer`.
  * For HTTP Streamable transports, callers MUST invoke this per request so no
  * session state is shared across clients (CVE-2026-111767 / CVE-2026-111768).
  */
-export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
+export function createAbrogareMcpServer(deps: AbrogareMcpDeps): McpServer {
   const server = new McpServer(
     {
-      name: "optoutos",
+      name: "abrogare",
       version: "0.0.1",
     },
     {
@@ -187,13 +187,13 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
   const env = deps.env ?? process.env;
   const throttler = deps.throttler ?? new BrokerThrottler({ now: () => getNow().getTime() });
 
-  // 1. optoutos_list_brokers (zero PII; works locked or unlocked)
+  // 1. abrogare_list_brokers (zero PII; works locked or unlocked)
   server.registerTool(
-    "optoutos_list_brokers",
+    "abrogare_list_brokers",
     {
       title: "List Registered Data Brokers",
       description:
-        "Lists all registered OptOutOS data broker adapters and their search, opt-out, and verified compliance-email capabilities. Contains zero PII and works even when the vault is locked.",
+        "Lists all registered Abrogare data broker adapters and their search, opt-out, and verified compliance-email capabilities. Contains zero PII and works even when the vault is locked.",
       inputSchema: z.object({}).strict(),
       annotations: {
         readOnlyHint: true,
@@ -232,11 +232,11 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
     },
   );
 
-  // 2. optoutos_get_system_status (zero PII; works locked or unlocked)
+  // 2. abrogare_get_system_status (zero PII; works locked or unlocked)
   server.registerTool(
-    "optoutos_get_system_status",
+    "abrogare_get_system_status",
     {
-      title: "Get OptOutOS System Status",
+      title: "Get Abrogare System Status",
       description:
         "Reports vault lock state, built-in and external anti-bot solver readiness, and boolean email transport readiness without exposing credentials, URLs, or PII.",
       inputSchema: z.object({}).strict(),
@@ -277,9 +277,9 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
     },
   );
 
-  // 3. optoutos_get_dashboard_summary (strictly opaque person keys; zero PII)
+  // 3. abrogare_get_dashboard_summary (strictly opaque person keys; zero PII)
   server.registerTool(
-    "optoutos_get_dashboard_summary",
+    "abrogare_get_dashboard_summary",
     {
       title: "Get PII-Free Household Dashboard Summary",
       description:
@@ -303,7 +303,7 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
     async ({ personKey }) => {
       const ctx = deps.getUnlockedContext();
       if (!ctx) {
-        return errorResult("vault_locked", "Household vault is locked; unlock OptOutOS first.");
+        return errorResult("vault_locked", "Household vault is locked; unlock Abrogare first.");
       }
       const household = await ctx.store.load();
       const now = getNow();
@@ -453,13 +453,13 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
     },
   );
 
-  // 4. optoutos_get_audit_log (non-PII JSONL run history)
+  // 4. abrogare_get_audit_log (non-PII JSONL run history)
   server.registerTool(
-    "optoutos_get_audit_log",
+    "abrogare_get_audit_log",
     {
       title: "Read Non-PII Audit Run Log",
       description:
-        "Reads the most recent non-PII run audit entries from OptOutOS's JSONL log, mapping store person IDs to opaque person keys.",
+        "Reads the most recent non-PII run audit entries from Abrogare's JSONL log, mapping store person IDs to opaque person keys.",
       inputSchema: z
         .object({
           limit: z.number().int().min(1).max(100).default(25),
@@ -524,9 +524,9 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
     },
   );
 
-  // 5. optoutos_run_due_checks (HARDCODED dryRun: true; zero PII in results)
+  // 5. abrogare_run_due_checks (HARDCODED dryRun: true; zero PII in results)
   server.registerTool(
-    "optoutos_run_due_checks",
+    "abrogare_run_due_checks",
     {
       title: "Run Dry-Run Due Broker Checks",
       description:
@@ -554,7 +554,7 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
     async ({ personKey, brokerIds, force }) => {
       const ctx = deps.getUnlockedContext();
       if (!ctx) {
-        return errorResult("vault_locked", "Household vault is locked; unlock OptOutOS first.");
+        return errorResult("vault_locked", "Household vault is locked; unlock Abrogare first.");
       }
 
       const household = await ctx.store.load();
@@ -692,9 +692,9 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
     },
   );
 
-  // 6. optoutos_sync_email_replies (read-only IMAPS reply classification; zero PII)
+  // 6. abrogare_sync_email_replies (read-only IMAPS reply classification; zero PII)
   server.registerTool(
-    "optoutos_sync_email_replies",
+    "abrogare_sync_email_replies",
     {
       title: "Sync Broker Email Replies via IMAP",
       description:
@@ -721,7 +721,7 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
     async ({ personKey, brokerId }) => {
       const ctx = deps.getUnlockedContext();
       if (!ctx) {
-        return errorResult("vault_locked", "Household vault is locked; unlock OptOutOS first.");
+        return errorResult("vault_locked", "Household vault is locked; unlock Abrogare first.");
       }
 
       const household = await ctx.store.load();
@@ -729,7 +729,7 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
       if (!mailRuntime.imapConfigured) {
         return errorResult(
           "imap_not_configured",
-          "IMAP reply polling is not configured in OptOutOS settings.",
+          "IMAP reply polling is not configured in Abrogare settings.",
         );
       }
 

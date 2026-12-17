@@ -9,9 +9,9 @@ import { JsonlRunLogger } from "../logging/run-logger.js";
 import type { BrokerAdapter } from "../brokers/types.js";
 import type { Household } from "../people/types.js";
 import {
-  OPTOUTOS_MCP_TIER1_TOOLS,
-  createOptOutOsMcpServer,
-  type OptOutOsMcpDeps,
+  ABROGARE_MCP_TIER1_TOOLS,
+  createAbrogareMcpServer,
+  type AbrogareMcpDeps,
 } from "./server.js";
 
 function createSyntheticHousehold(): Household {
@@ -91,13 +91,13 @@ function assertZeroSyntheticPii(rawText: string): void {
   }
 }
 
-async function connectInMemory(deps: OptOutOsMcpDeps): Promise<{
+async function connectInMemory(deps: AbrogareMcpDeps): Promise<{
   client: Client;
   close: () => Promise<void>;
 }> {
-  const server = createOptOutOsMcpServer(deps);
+  const server = createAbrogareMcpServer(deps);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "optoutos-test-client", version: "0.0.1" });
+  const client = new Client({ name: "abrogare-test-client", version: "0.0.1" });
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return {
     client,
@@ -108,15 +108,16 @@ async function connectInMemory(deps: OptOutOsMcpDeps): Promise<{
   };
 }
 
-describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
-  it("exposes strictly the six Tier 1 tools and zero PII/submission tools (AC-1)", async () => {
+describe("Abrogare Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
+  it("exposes strictly the six Tier 1 abrogare_* tools and zero PII/submission tools (AC-1, Spec 010 AC-3)", async () => {
     const { client, close } = await connectInMemory({
       getUnlockedContext: () => null,
     });
     try {
       const { tools } = await client.listTools();
       const names = tools.map((t) => t.name).sort();
-      expect(names).toEqual([...OPTOUTOS_MCP_TIER1_TOOLS].sort());
+      expect(names).toEqual([...ABROGARE_MCP_TIER1_TOOLS].sort());
+      expect(names.every((n) => n.startsWith("abrogare_"))).toBe(true);
     } finally {
       await close();
     }
@@ -127,14 +128,14 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
       getUnlockedContext: () => null,
     });
     try {
-      const brokersRes = await client.callTool({ name: "optoutos_list_brokers", arguments: {} });
+      const brokersRes = await client.callTool({ name: "abrogare_list_brokers", arguments: {} });
       expect(brokersRes.isError).not.toBe(true);
       const brokersText = (brokersRes.content as Array<{ text: string }>)[0].text;
       const brokersPayload = JSON.parse(brokersText) as { count: number; brokers: Array<{ brokerId: string }> };
       expect(brokersPayload.count).toBeGreaterThanOrEqual(16);
       expect(brokersPayload.brokers.some((b) => b.brokerId === "spokeo")).toBe(true);
 
-      const statusRes = await client.callTool({ name: "optoutos_get_system_status", arguments: {} });
+      const statusRes = await client.callTool({ name: "abrogare_get_system_status", arguments: {} });
       expect(statusRes.isError).not.toBe(true);
       const statusPayload = JSON.parse((statusRes.content as Array<{ text: string }>)[0].text) as {
         vaultUnlocked: boolean;
@@ -144,9 +145,9 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
       expect(statusPayload.tier).toBe("tier1_pii_free");
 
       for (const lockedTool of [
-        "optoutos_get_dashboard_summary",
-        "optoutos_run_due_checks",
-        "optoutos_sync_email_replies",
+        "abrogare_get_dashboard_summary",
+        "abrogare_run_due_checks",
+        "abrogare_sync_email_replies",
       ]) {
         const res = await client.callTool({ name: lockedTool, arguments: {} });
         expect(res.isError).toBe(true);
@@ -159,7 +160,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
   });
 
   it("returns zero-PII dashboard, audit log, dry-run checks, and reply sync against an encrypted vault (AC-2, AC-3)", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-mcp-core-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-mcp-core-"));
     try {
       const storePath = join(dir, "household.enc.json");
       const logPath = `${storePath}.runs.jsonl`;
@@ -228,7 +229,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
 
       try {
         // 1. Dashboard summary
-        const dashRes = await client.callTool({ name: "optoutos_get_dashboard_summary", arguments: {} });
+        const dashRes = await client.callTool({ name: "abrogare_get_dashboard_summary", arguments: {} });
         expect(dashRes.isError).not.toBe(true);
         const dashText = (dashRes.content as Array<{ text: string }>)[0].text;
         assertZeroSyntheticPii(dashText);
@@ -259,7 +260,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
 
         // 2. Audit log
         const auditRes = await client.callTool({
-          name: "optoutos_get_audit_log",
+          name: "abrogare_get_audit_log",
           arguments: { limit: 10 },
         });
         expect(auditRes.isError).not.toBe(true);
@@ -271,7 +272,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
 
         // 3. Dry-run due checks (MUST NEVER call optOut!)
         const checkRes = await client.callTool({
-          name: "optoutos_run_due_checks",
+          name: "abrogare_run_due_checks",
           arguments: { personKey: "person_1", brokerIds: ["spokeo"] },
         });
         expect(checkRes.isError).not.toBe(true);
@@ -289,7 +290,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
 
         // 4. IMAPS reply sync (strips email body, personal name, and replyAlias!)
         const syncRes = await client.callTool({
-          name: "optoutos_sync_email_replies",
+          name: "abrogare_sync_email_replies",
           arguments: { personKey: "person_1" },
         });
         expect(syncRes.isError).not.toBe(true);
@@ -311,7 +312,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
         // 5. Spec 005 AC-8 regression: list_brokers exposes aggregate catalogSummary,
         // get_audit_log rejects custom-* filter probing and redacts custom entries to "custom_broker",
         // and run_due_checks skips excluded brokers without calling adapter.search().
-        const listRes = await client.callTool({ name: "optoutos_list_brokers", arguments: {} });
+        const listRes = await client.callTool({ name: "abrogare_list_brokers", arguments: {} });
         expect(listRes.isError).not.toBe(true);
         const listJson = JSON.parse((listRes.content as Array<{ text: string }>)[0].text) as {
           catalogSummary: { tierACount: number; tierBCount: number; customCount: number; excludedCount: number };
@@ -329,13 +330,13 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
         });
 
         const probeRes = await client.callTool({
-          name: "optoutos_get_audit_log",
+          name: "abrogare_get_audit_log",
           arguments: { brokerId: "custom-a1b2c3d4e5f60718" },
         });
         expect(probeRes.isError).toBe(true);
 
         const customCatRes = await client.callTool({
-          name: "optoutos_get_audit_log",
+          name: "abrogare_get_audit_log",
           arguments: { brokerId: "custom_broker" },
         });
         expect(customCatRes.isError).not.toBe(true);
@@ -359,7 +360,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
           ],
         });
         const exclCheckRes = await client.callTool({
-          name: "optoutos_run_due_checks",
+          name: "abrogare_run_due_checks",
           arguments: { personKey: "person_1", brokerIds: ["spokeo"], force: true },
         });
         expect(exclCheckRes.isError).not.toBe(true);
@@ -387,7 +388,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
           },
         });
         const schedDashRes = await client.callTool({
-          name: "optoutos_get_dashboard_summary",
+          name: "abrogare_get_dashboard_summary",
           arguments: {},
         });
         expect(schedDashRes.isError).not.toBe(true);
@@ -420,7 +421,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
   }, 15_000);
 
   it("AC-5: never leaks formerNames through Tier 1 MCP tools or pii-boundary", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-mcp-former-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-mcp-former-"));
     try {
       const store = new LocalEncryptedFileStore(join(dir, "vault.enc"), "test-passphrase-123");
       const base = createSyntheticHousehold();
@@ -432,7 +433,7 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
       });
       try {
         const dash = await client.callTool({
-          name: "optoutos_get_dashboard_summary",
+          name: "abrogare_get_dashboard_summary",
           arguments: {},
         });
         expect(dash.isError).not.toBe(true);

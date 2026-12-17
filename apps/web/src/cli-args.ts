@@ -1,6 +1,5 @@
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { resolveUnlockSource } from "@optoutos/core";
+import { readAppEnv, resolveDefaultDataDir, resolveUnlockSource } from "@abrogare/core";
 import type { TlsMode } from "./tls.js";
 
 export interface ParsedWebCliArgs {
@@ -24,26 +23,26 @@ export const ALLOWED_WEB_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "0.0.
 const LOCALHOST_ORIGIN_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export function defaultLocalStorePath(): string {
-  return join(homedir(), ".optoutos", "household.enc.json");
+  return join(resolveDefaultDataDir(), "household.enc.json");
 }
 
 function parseTlsMode(raw: string): TlsMode {
   const mode = raw.trim().toLowerCase();
   if (mode === "auto" || mode === "off") return mode;
-  throw new Error(`Invalid TLS mode: "${raw}". Allowed values for --tls / OPTOUTOS_TLS are: auto, off.`);
+  throw new Error(`Invalid TLS mode: "${raw}". Allowed values for --tls / ABROGARE_TLS are: auto, off.`);
 }
 
 export function parseSessionIdleMinutes(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === "") return DEFAULT_SESSION_IDLE_MINUTES;
   if (!/^\d+$/.test(raw.trim())) {
     throw new Error(
-      `Invalid OPTOUTOS_SESSION_IDLE_MINUTES: "${raw}". Expected a non-negative integer (minutes; 0 disables idle auto-lock).`,
+      `Invalid ABROGARE_SESSION_IDLE_MINUTES: "${raw}". Expected a non-negative integer (minutes; 0 disables idle auto-lock).`,
     );
   }
   const minutes = Number(raw.trim());
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
     throw new Error(
-      `Invalid OPTOUTOS_SESSION_IDLE_MINUTES: "${raw}". Expected an integer between 0 and 1440.`,
+      `Invalid ABROGARE_SESSION_IDLE_MINUTES: "${raw}". Expected an integer between 0 and 1440.`,
     );
   }
   return minutes;
@@ -60,7 +59,7 @@ function parseHost(raw: string): string {
 }
 
 /**
- * Validates an optional Origin allowlist entry (OPTOUTOS_ALLOWED_ORIGIN) for
+ * Validates an optional Origin allowlist entry (ABROGARE_ALLOWED_ORIGIN) for
  * LAN or reverse-proxy access. Requires canonical origin syntax with no path,
  * query, fragment, trailing slash, or wildcard so CSRF and DNS-rebinding
  * protection stay intact.
@@ -75,19 +74,19 @@ export function parseAllowedOrigin(raw: string | undefined): string | undefined 
     parsed = new URL(trimmed);
   } catch {
     throw new Error(
-      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Expected an exact origin such as "https://optout.example.test" or "http://203.0.113.10:4173".`,
+      `Invalid ABROGARE_ALLOWED_ORIGIN: "${raw}". Expected an exact origin such as "https://abrogare.example.test" or "http://203.0.113.10:4173".`,
     );
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error(
-      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Origin must use http:// or https://.`,
+      `Invalid ABROGARE_ALLOWED_ORIGIN: "${raw}". Origin must use http:// or https://.`,
     );
   }
 
   if (parsed.origin !== trimmed) {
     throw new Error(
-      `Invalid OPTOUTOS_ALLOWED_ORIGIN: "${raw}". Specify the exact origin without a path, query, fragment, or trailing slash.`,
+      `Invalid ABROGARE_ALLOWED_ORIGIN: "${raw}". Specify the exact origin without a path, query, fragment, or trailing slash.`,
     );
   }
 
@@ -162,27 +161,27 @@ export function parseWebCliArgs(
     }
   }
 
-  const hostRaw = hostFlag ?? env.OPTOUTOS_WEB_HOST;
+  const hostRaw = hostFlag ?? readAppEnv("WEB_HOST", env);
   const host = hostRaw ? parseHost(hostRaw) : DEFAULT_WEB_HOST;
 
-  const portRaw = portFlag ?? env.OPTOUTOS_WEB_PORT;
+  const portRaw = portFlag ?? readAppEnv("WEB_PORT", env);
   const port = portRaw ? parsePort(portRaw) : DEFAULT_WEB_PORT;
 
-  const tlsRaw = tlsFlag ?? env.OPTOUTOS_TLS;
+  const tlsRaw = tlsFlag ?? readAppEnv("TLS", env);
   const tlsMode = tlsRaw ? parseTlsMode(tlsRaw) : DEFAULT_TLS_MODE;
 
   const unlockSource = resolveUnlockSource(env);
-  let storePath: string | undefined = storeFlag ?? env.OPTOUTOS_WEB_STORE_PATH;
+  let storePath: string | undefined = storeFlag ?? readAppEnv("WEB_STORE_PATH", env);
   if (!storePath && unlockSource.kind === "passphrase-prompt") {
     storePath = defaultLocalStorePath();
   }
 
   const tlsDir =
-    env.OPTOUTOS_TLS_DIR?.trim() ||
+    readAppEnv("TLS_DIR", env)?.trim() ||
     join(dirname(storePath ?? defaultLocalStorePath()), "tls");
-  const tlsCertPath = env.OPTOUTOS_TLS_CERT?.trim() || undefined;
-  const tlsKeyPath = env.OPTOUTOS_TLS_KEY?.trim() || undefined;
-  const sessionIdleMinutes = parseSessionIdleMinutes(env.OPTOUTOS_SESSION_IDLE_MINUTES);
+  const tlsCertPath = readAppEnv("TLS_CERT", env)?.trim() || undefined;
+  const tlsKeyPath = readAppEnv("TLS_KEY", env)?.trim() || undefined;
+  const sessionIdleMinutes = parseSessionIdleMinutes(readAppEnv("SESSION_IDLE_MINUTES", env));
 
   return {
     help,

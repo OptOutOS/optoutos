@@ -75,7 +75,7 @@ describe("validateLocalSolverUrl (SSRF guard)", () => {
 
 describe("Encrypted HouseholdSettings persistence & runtime override", () => {
   it("persists settings in encrypted store, merges with env defaults, and clears empty strings", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-settings-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-settings-"));
     try {
       const store = new LocalEncryptedFileStore(join(dir, "household.enc.json"), "correct-horse-battery-staple");
 
@@ -131,7 +131,7 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
   });
 
   it("persists brokerThrottle overrides in vault and falls back to env vars or conservative defaults", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-throttle-settings-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-throttle-settings-"));
     try {
       const store = new LocalEncryptedFileStore(join(dir, "household.enc.json"), "correct-horse-battery-staple");
 
@@ -146,9 +146,9 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
       const fromEnv = resolveEffectiveSettings(
         {},
         {
-          OPTOUTOS_BROKER_MIN_DELAY_MS: "15000",
-          OPTOUTOS_BROKER_JITTER_MS: "5000",
-          OPTOUTOS_BROKER_COOLDOWN_MINUTES: "45",
+          ABROGARE_BROKER_MIN_DELAY_MS: "15000",
+          ABROGARE_BROKER_JITTER_MS: "5000",
+          ABROGARE_BROKER_COOLDOWN_MINUTES: "45",
         },
       );
       expect(fromEnv.brokerThrottle).toEqual({
@@ -168,7 +168,7 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
       });
 
       const fromVault = resolveEffectiveSettings(saved, {
-        OPTOUTOS_BROKER_MIN_DELAY_MS: "15000",
+        ABROGARE_BROKER_MIN_DELAY_MS: "15000",
       });
       expect(fromVault.brokerThrottle).toEqual({
         minDelayMs: 12_000,
@@ -185,7 +185,7 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
   });
 
   it("AC-1: persists scheduler settings through encrypted vault round-trip, applies safe opt-in defaults, and rejects out-of-range bounds", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-scheduler-settings-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-scheduler-settings-"));
     try {
       const storePath = join(dir, "household.enc.json");
       const pass = ["sched", "vault", "passphrase", "006"].join("-");
@@ -256,9 +256,9 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
       const afterReset = await getHouseholdSettings(store2);
       expect(afterReset?.scheduler).toBeUndefined();
       const envEff = resolveEffectiveSettings(afterReset, {
-        OPTOUTOS_SCHEDULER_ENABLED: "1",
-        OPTOUTOS_SCHEDULER_TICK_MINUTES: "180",
-        OPTOUTOS_SCHEDULER_RECHECK_DAYS: "45",
+        ABROGARE_SCHEDULER_ENABLED: "1",
+        ABROGARE_SCHEDULER_TICK_MINUTES: "180",
+        ABROGARE_SCHEDULER_RECHECK_DAYS: "45",
       });
       expect(envEff.scheduler).toEqual({
         enabled: true,

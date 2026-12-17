@@ -435,7 +435,7 @@ export async function verifyAddressWithCensus(
       signal: controller.signal,
       headers: {
         Accept: "application/json",
-        "User-Agent": "OptOutOS/0.1 (local address verification)",
+        "User-Agent": "Abrogare/0.1 (local address verification)",
       },
     });
     if (!res.ok) {

@@ -115,17 +115,19 @@ jobs:
         run: |
           set -euo pipefail
           docker compose config -q
-          COMPOSE_OUT=$(OPTOUTOS_PUBLISH_HOST=0.0.0.0 OPTOUTOS_WEB_PORT=4180 docker compose config)
+          COMPOSE_OUT=$(ABROGARE_PUBLISH_HOST=0.0.0.0 ABROGARE_WEB_PORT=4180 docker compose config)
           grep -q 'published: "4180"' <<< "$COMPOSE_OUT"
+          COMPOSE_LEGACY=$(OPTOUTOS_PUBLISH_HOST=0.0.0.0 OPTOUTOS_WEB_PORT=4181 docker compose config)
+          grep -q 'published: "4181"' <<< "$COMPOSE_LEGACY"
 
       - name: Build container image
-        run: docker build -t optoutos:ci .
+        run: docker build -t abrogare:ci .
 
       - name: Trivy container scan (app libraries — fail on fixed HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: "v0.77.0"
-          image-ref: "optoutos:ci"
+          image-ref: "abrogare:ci"
           format: "table"
           vuln-type: "library"
           severity: "CRITICAL,HIGH"
@@ -136,7 +138,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: "v0.77.0"
-          image-ref: "optoutos:ci"
+          image-ref: "abrogare:ci"
           format: "table"
           vuln-type: "os"
           severity: "CRITICAL,HIGH"
@@ -146,14 +148,14 @@ jobs:
       - name: Verify non-root user, bws CLI, core broker registry, and Chromium launch
         run: |
           set -euo pipefail
-          test "$(docker run --rm --entrypoint id optoutos:ci -un)" = "pwuser"
-          docker run --rm --entrypoint bws optoutos:ci --version
-          BROKERS=$(docker run --rm --entrypoint node optoutos:ci -e 'import("./packages/core/dist/index.js").then(m => console.log(m.listBrokerIds().join("\n")))')
+          test "$(docker run --rm --entrypoint id abrogare:ci -un)" = "pwuser"
+          docker run --rm --entrypoint bws abrogare:ci --version
+          BROKERS=$(docker run --rm --entrypoint node abrogare:ci -e 'import("./packages/core/dist/index.js").then(m => console.log(m.listBrokerIds().join("\n")))')
           grep -q "spokeo" <<< "$BROKERS"
           docker run --rm --init --cap-drop=ALL --read-only \
             --tmpfs /tmp:rw,noexec,nosuid,size=256m --memory=2g --pids-limit=512 \
             --shm-size=1g --security-opt=no-new-privileges:true \
-            --entrypoint node optoutos:ci -e '
+            --entrypoint node abrogare:ci -e '
             (async () => {
               const { chromium } = await import("playwright");
               const browser = await chromium.launch({ headless: true });
@@ -194,8 +196,8 @@ jobs:
           CID=$(docker run -d --init --cap-drop=ALL --read-only \
             --tmpfs /tmp:rw,noexec,nosuid,size=256m --memory=2g --pids-limit=512 \
             --shm-size=1g --security-opt=no-new-privileges:true \
-            -e OPTOUTOS_ALLOWED_ORIGIN=https://203.0.113.10:4173 \
-            -p 127.0.0.1:4173:4173 optoutos:ci)
+            -e ABROGARE_ALLOWED_ORIGIN=https://203.0.113.10:4173 \
+            -p 127.0.0.1:4173:4173 abrogare:ci)
           CERT_FILE=$(mktemp)
           trap 'rm -f "$CERT_FILE"; docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
 
@@ -237,4 +239,4 @@ jobs:
           test "$EVIL_STATUS" = "403"
 
           HTML=$(curl -fsS --cacert "$CERT_FILE" https://127.0.0.1:4173/)
-          grep -qi "OptOutOS" <<< "$HTML"
+          grep -qi "Abrogare" <<< "$HTML"

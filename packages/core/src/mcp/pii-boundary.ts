@@ -36,7 +36,7 @@ export type MatchScoreBand = "high" | "medium" | "low" | "none";
 const EMAIL_TOKEN_RE = /\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi;
 
 /**
- * Strict allowlist of non-PII scalar keys permitted in `optoutos_get_audit_log`
+ * Strict allowlist of non-PII scalar keys permitted in `abrogare_get_audit_log`
  * evidence objects (defense-in-depth over RunLogger's denylist). Any unknown
  * or free-text key (`note`, `reason`, `profileUrl`, `html`, etc.) is dropped.
  */

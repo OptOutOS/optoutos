@@ -1,6 +1,6 @@
 # Anti-Bot Solvers (Built-In & Optional FlareSolverr / Byparr / Turnstile Sidecars)
 
-> **Out-of-the-box update (2026-12-15, Spec 003):** OptOutOS now includes a
+> **Out-of-the-box update (2026-12-15, Spec 003):** Abrogare now includes a
 > **built-in, on-demand `patchright` solver** (`packages/core/src/builtin-solver.ts`)
 > enabled by default. It reuses the container's existing Playwright Chromium
 > binary under an ephemeral `Xvfb` display (zero Python, zero second container,
@@ -10,7 +10,7 @@
 > and `infotracer`. External `FLARESOLVERR_URL` / Byparr and
 > `TURNSTILE_SOLVER_URL` sidecars remain fully supported as optional overrides
 > under **Settings → Anti-Bot Solvers** (external-first with built-in fallback;
-> disable built-in solving via `OPTOUTOS_BUILTIN_SOLVER=0` or the Web UI toggle).
+> disable built-in solving via `ABROGARE_BUILTIN_SOLVER=0` or the Web UI toggle).
 > **Docker host kernel note:** headed Chromium under `Xvfb` on the Ubuntu 24.04
 > Noble (`glibc 2.39`) container image requires **Linux kernel ≥ 3.17**
 > (`getrandom(2)` for `arc4random()`). Older NAS kernels (e.g., Synology DS916+

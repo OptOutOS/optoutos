@@ -54,7 +54,7 @@ export interface ReplyClassification {
 const DONE_SUMMARY =
   "Broker claims your record was removed — not yet independently verified. Re-run search to confirm.";
 const LINK_WARNING =
-  "Inspect the destination domain carefully before clicking; OptOutOS never clicks email links automatically.";
+  "Inspect the destination domain carefully before clicking; Abrogare never clicks email links automatically.";
 
 /** Remove common quoted-message sections while preserving the newest reply. */
 export function stripQuotedReply(raw: string): string {

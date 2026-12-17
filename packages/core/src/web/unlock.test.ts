@@ -17,7 +17,7 @@ describe("resolveUnlockSource", () => {
   it("prefers BWS when BWS_ACCESS_TOKEN and a secret id are both present", () => {
     const env: UnlockSourceEnv = {
       BWS_ACCESS_TOKEN: "token-value",
-      OPTOUTOS_BWS_SECRET_ID: "secret-123",
+      ABROGARE_BWS_SECRET_ID: "secret-123",
     };
     expect(resolveUnlockSource(env)).toEqual({
       kind: "bws",
@@ -31,7 +31,7 @@ describe("resolveUnlockSource", () => {
   });
 
   it("falls back to a passphrase prompt when BWS_ACCESS_TOKEN is entirely unset", () => {
-    const env: UnlockSourceEnv = { OPTOUTOS_BWS_SECRET_ID: "secret-123" };
+    const env: UnlockSourceEnv = { ABROGARE_BWS_SECRET_ID: "secret-123" };
     expect(resolveUnlockSource(env)).toEqual({ kind: "passphrase-prompt" });
   });
 
@@ -40,22 +40,22 @@ describe("resolveUnlockSource", () => {
   });
 
   it("treats an empty-string token the same as unset (fails closed to the fallback, never a false BWS attempt)", () => {
-    const env: UnlockSourceEnv = { BWS_ACCESS_TOKEN: "", OPTOUTOS_BWS_SECRET_ID: "secret-123" };
+    const env: UnlockSourceEnv = { BWS_ACCESS_TOKEN: "", ABROGARE_BWS_SECRET_ID: "secret-123" };
     expect(resolveUnlockSource(env)).toEqual({ kind: "passphrase-prompt" });
   });
 
   it("uses process.env by default when no env is passed", () => {
     const originalToken = process.env.BWS_ACCESS_TOKEN;
-    const originalSecret = process.env.OPTOUTOS_BWS_SECRET_ID;
+    const originalSecret = process.env.ABROGARE_BWS_SECRET_ID;
     try {
       process.env.BWS_ACCESS_TOKEN = "token-value";
-      process.env.OPTOUTOS_BWS_SECRET_ID = "secret-abc";
+      process.env.ABROGARE_BWS_SECRET_ID = "secret-abc";
       expect(resolveUnlockSource()).toEqual({ kind: "bws", secretId: "secret-abc" });
     } finally {
       if (originalToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
       else process.env.BWS_ACCESS_TOKEN = originalToken;
-      if (originalSecret === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-      else process.env.OPTOUTOS_BWS_SECRET_ID = originalSecret;
+      if (originalSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+      else process.env.ABROGARE_BWS_SECRET_ID = originalSecret;
     }
   });
 });

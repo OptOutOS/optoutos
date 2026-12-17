@@ -1,27 +1,28 @@
 #!/usr/bin/env node
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   BitwardenSecretsPeopleStore,
   LocalEncryptedFileStore,
+  readAppEnv,
+  resolveDefaultDataDir,
   resolveUnlockSource,
   runLogPathFor,
-  startOptOutOsStdioMcpServer,
+  startAbrogareStdioMcpServer,
   type UnlockedMcpContext,
-} from "@optoutos/core";
+} from "@abrogare/core";
 
-const USAGE = `OptOutOS Tier 1 PII-Free MCP Server (stdio transport; zero open ports)
+const USAGE = `Abrogare Tier 1 PII-Free MCP Server (stdio transport; zero open ports)
 
 Usage:
-  optoutos-mcp [--store <path>]
+  abrogare-mcp [--store <path>]
 
 Options:
-  --store <path>   Encrypted household file path (default: OPTOUTOS_WEB_STORE_PATH or ~/.optoutos/household.enc.json)
+  --store <path>   Encrypted household file path (default: ABROGARE_WEB_STORE_PATH or ~/.abrogare/household.enc.json)
   -h, --help       Show this help text
 
-Unlock via environment (never pass secrets via CLI flags):
-  BWS_ACCESS_TOKEN + OPTOUTOS_BWS_SECRET_ID   Unlock via Bitwarden Secrets Manager
-  OPTOUTOS_PASSPHRASE + --store <path>        Unlock local AES-256-GCM store
+Unlock via environment (never pass secrets via CLI flags; legacy OPTOUTOS_* aliases also supported):
+  BWS_ACCESS_TOKEN + ABROGARE_BWS_SECRET_ID   Unlock via Bitwarden Secrets Manager
+  ABROGARE_PASSPHRASE + --store <path>        Unlock local AES-256-GCM store
   (unset)                                     Starts locked (list_brokers & get_system_status remain available)
 `;
 
@@ -44,7 +45,7 @@ export function parseMcpCliArgs(
 ): ParsedMcpCliArgs {
   let help = false;
   let storePath =
-    env.OPTOUTOS_WEB_STORE_PATH?.trim() || join(homedir(), ".optoutos", "household.enc.json");
+    readAppEnv("WEB_STORE_PATH", env)?.trim() || join(resolveDefaultDataDir(), "household.enc.json");
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -96,7 +97,7 @@ export async function runMcpStdioCli(
     lockedLogPath = logPath;
   } else {
     lockedLogPath = runLogPathFor({ kind: "local-file", path: parsed.storePath });
-    const passphrase = env.OPTOUTOS_PASSPHRASE;
+    const passphrase = readAppEnv("PASSPHRASE", env);
     if (passphrase && passphrase.length > 0) {
       const store = new LocalEncryptedFileStore(parsed.storePath, passphrase);
       // Verify passphrase eagerly on startup so bad passphrases fail closed cleanly.
@@ -106,12 +107,12 @@ export async function runMcpStdioCli(
   }
 
   process.stderr.write(
-    `[optoutos-mcp] Tier 1 PII-free stdio MCP server starting (vault: ${
+    `[abrogare-mcp] Tier 1 PII-free stdio MCP server starting (vault: ${
       unlockedCtx ? "unlocked" : "locked"
     })\n`,
   );
 
-  const handle = await startOptOutOsStdioMcpServer({
+  const handle = await startAbrogareStdioMcpServer({
     getUnlockedContext: () => unlockedCtx,
     getLockedLogPath: () => lockedLogPath,
     env,
@@ -126,12 +127,14 @@ export async function runMcpStdioCli(
 
 const isDirectEntry =
   process.argv[1] &&
-  (process.argv[1].endsWith("mcp-cli.js") || process.argv[1].endsWith("optoutos-mcp"));
+  (process.argv[1].endsWith("mcp-cli.js") ||
+    process.argv[1].endsWith("abrogare-mcp") ||
+    process.argv[1].endsWith("optoutos-mcp"));
 
 if (isDirectEntry) {
   runMcpStdioCli().catch((err) => {
     process.stderr.write(
-      `[optoutos-mcp] Fatal startup error: ${err instanceof Error ? err.message : String(err)}\n`,
+      `[abrogare-mcp] Fatal startup error: ${err instanceof Error ? err.message : String(err)}\n`,
     );
     process.exit(1);
   });

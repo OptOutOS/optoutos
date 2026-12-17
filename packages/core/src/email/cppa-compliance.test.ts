@@ -112,7 +112,7 @@ describe("CPPA & California Delete Act first-class compliance", () => {
   });
 
   it("AC-4: persists DROP tracking + authorized-agent metadata through encrypted store round-trips, validates official 11 CCR § 7614 codes, and generates truthful 11 CCR §§ 7063/7621 permission template", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-cppa-drop-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-cppa-drop-"));
     try {
       const storePath = join(dir, "household.enc.json");
       const pass = "cppa-compliance-test-pass-2026!";
@@ -343,7 +343,7 @@ describe("CPPA & California Delete Act first-class compliance", () => {
     expect(perm.markdown).toMatch(/Before submitting a deletion request in DROP/i);
 
     // Control characters in DROP notes and impossible calendar dates fail closed
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-cppa-val-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-cppa-val-"));
     try {
       const store = new LocalEncryptedFileStore(join(dir, "vault.enc.json"), ["test", "pass", "val"].join("-"));
       const p = await addPerson(store, {

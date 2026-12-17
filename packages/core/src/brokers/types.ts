@@ -213,7 +213,7 @@ export interface BrokerAdapter {
    * technique (e.g. a discovered free path around a broker's paid-report
    * gate) rather than only the broker's free-tier search UI.
    *
-   * POLICY (user decision, 2026-09-10): OptOutOS distinguishes anti-bot
+   * POLICY (user decision, 2026-09-10): Abrogare distinguishes anti-bot
    * evasion (always allowed — see METHOD_PRIORITY docstring) from genuine
    * PAYMENT paywall bypass (opt-in ONLY, off by default). A payment
    * paywall gates the broker's own paid product/service, not just

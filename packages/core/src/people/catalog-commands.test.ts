@@ -28,7 +28,7 @@ describe("Encrypted Household Broker Catalog Commands (Spec 005)", () => {
   let storePath: string;
 
   beforeEach(() => {
-    tempDir = mkdtempSync(join(tmpdir(), "optoutos-catalog-cmd-"));
+    tempDir = mkdtempSync(join(tmpdir(), "abrogare-catalog-cmd-"));
     storePath = join(tempDir, "household.enc.json");
   });
 

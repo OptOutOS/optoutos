@@ -55,15 +55,15 @@ COPY apps/web/tsconfig.json ./apps/web/
 COPY apps/web/src ./apps/web/src
 COPY apps/web/public ./apps/web/public
 
-RUN npm run build --workspace=@optoutos/core \
- && npm run build --workspace=@optoutos/web
+RUN npm run build --workspace=@abrogare/core \
+ && npm run build --workspace=@abrogare/web
 
 FROM mcr.microsoft.com/playwright:v1.66.0-noble AS runtime
 
-LABEL org.opencontainers.image.title="OptOutOS" \
-      org.opencontainers.image.description="Local-first personal data broker removal tool" \
+LABEL org.opencontainers.image.title="Abrogare" \
+      org.opencontainers.image.description="Abrogare — Privacy as a Right. Local-first personal data broker removal tool" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
-      org.opencontainers.image.source="https://github.com/OptOutOS/optoutos"
+      org.opencontainers.image.source="https://github.com/abrogare/abrogare"
 
 WORKDIR /app
 
@@ -77,7 +77,7 @@ WORKDIR /app
 RUN if ! command -v Xvfb >/dev/null 2>&1; then \
       apt-get update && apt-get install -y --no-install-recommends xvfb && rm -rf /var/lib/apt/lists/*; \
     fi \
- && install -d -m 0700 -o pwuser -g pwuser /data /data/.optoutos /data/tls \
+ && install -d -m 0700 -o pwuser -g pwuser /data /data/.abrogare /data/tls \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 COPY --from=bws-installer /usr/local/bin/bws /usr/local/bin/bws
@@ -92,11 +92,11 @@ COPY --from=builder --chown=pwuser:pwuser /app/apps/web/public ./apps/web/public
 
 ENV NODE_ENV=production \
     HOME=/data \
-    OPTOUTOS_WEB_HOST=0.0.0.0 \
-    OPTOUTOS_WEB_PORT=4173 \
-    OPTOUTOS_WEB_STORE_PATH=/data/household.enc.json \
-    OPTOUTOS_TLS=auto \
-    OPTOUTOS_TLS_DIR=/data/tls
+    ABROGARE_WEB_HOST=0.0.0.0 \
+    ABROGARE_WEB_PORT=4173 \
+    ABROGARE_WEB_STORE_PATH=/data/household.enc.json \
+    ABROGARE_TLS=auto \
+    ABROGARE_TLS_DIR=/data/tls
 
 VOLUME ["/data"]
 EXPOSE 4173
@@ -105,6 +105,6 @@ EXPOSE 4173
 USER pwuser
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["sh", "-c", "CERT_DIR=\"${OPTOUTOS_TLS_DIR:-$(dirname \"${OPTOUTOS_WEB_STORE_PATH:-/data/household.enc.json}\")/tls}\"; CERT=\"${CERT_DIR}/server.crt\"; if [ -z \"${NODE_EXTRA_CA_CERTS:-}\" ] && [ -z \"${OPTOUTOS_TLS_CERT:-}\" ] && [ -f \"$CERT\" ]; then NODE_EXTRA_CA_CERTS=\"$CERT\" exec node apps/web/dist/healthcheck.js; else exec node apps/web/dist/healthcheck.js; fi"]
+  CMD ["sh", "-c", "CERT_DIR=\"${ABROGARE_TLS_DIR:-${OPTOUTOS_TLS_DIR:-$(dirname \"${ABROGARE_WEB_STORE_PATH:-${OPTOUTOS_WEB_STORE_PATH:-/data/household.enc.json}}\")/tls}}\"; CERT=\"${CERT_DIR}/server.crt\"; if [ -z \"${NODE_EXTRA_CA_CERTS:-}\" ] && [ -z \"${ABROGARE_TLS_CERT:-${OPTOUTOS_TLS_CERT:-}}\" ] && [ -f \"$CERT\" ]; then NODE_EXTRA_CA_CERTS=\"$CERT\" exec node apps/web/dist/healthcheck.js; else exec node apps/web/dist/healthcheck.js; fi"]
 
 CMD ["node", "apps/web/dist/cli.js"]

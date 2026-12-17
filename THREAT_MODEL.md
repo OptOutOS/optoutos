@@ -1,6 +1,6 @@
 # Threat Model
 
-This document defines who OptOutOS defends against, what it assumes, and what it
+This document defines who Abrogare defends against, what it assumes, and what it
 explicitly does not try to solve. Written before code, per project design principles.
 
 ## Assets being protected
@@ -30,10 +30,10 @@ explicitly does not try to solve. Written before code, per project design princi
   identify you accurately enough for brokers to locate and remove your records. Do not
   confuse this with an anonymity tool.
 - **Preventing brokers from re-acquiring your data.** Brokers routinely re-list
-  individuals every 30–90 days from new source data. OptOutOS supports re-running on a
+  individuals every 30–90 days from new source data. Abrogare supports re-running on a
   schedule but cannot guarantee permanent removal — no tool can.
 - **Protecting against a compromised broker itself.** Once PII is submitted to a
-  broker's opt-out form, its handling is outside OptOutOS's control.
+  broker's opt-out form, its handling is outside Abrogare's control.
 - **Legal enforcement.** This tool automates the *submission* of removal requests; it
   does not pursue legal remedies if a broker ignores them.
 
@@ -80,11 +80,11 @@ subject's own opt-out right, as distinct from bulk/malicious scraping.
   is a real trust boundary this project does not cross. Only real-browser,
   locally-run solvers are in scope:
   1. **Built-in on-demand `patchright` solver (default ON as of 2026-12-15, Spec 003):**
-     runs inside OptOutOS using the pre-installed Playwright Chromium binary
+     runs inside Abrogare using the pre-installed Playwright Chromium binary
      (under an on-demand `Xvfb` display in headless Linux/Docker) inside an
      ephemeral, zero-cookie context serialized through a single-slot mutex
      (`maxConcurrent = 1`), with strict HTTPS/non-private-IP SSRF validation
-     and zero access to household vault data. Disable via `OPTOUTOS_BUILTIN_SOLVER=0`
+     and zero access to household vault data. Disable via `ABROGARE_BUILTIN_SOLVER=0`
      or the Web UI Settings toggle.
   2. **Optional self-hosted external solver overrides (`FLARESOLVERR_URL` /
      `TURNSTILE_SOLVER_URL`):** localhost/private-LAN/Compose-internal HTTP
@@ -115,7 +115,7 @@ assumed to be equivalent.
 - **reCAPTCHA v3 (invisible, behavioral trust score):** free approaches
   rely on a real, aged, logged-in Google account accumulating trust over
   time — a persistent Google identity tied to this project's automation,
-  a different infrastructure commitment than anything else OptOutOS does.
+  a different infrastructure commitment than anything else Abrogare does.
 
 **Decision (user, verbatim):** "Yes — image/audio puzzle-solving (vision
 models / Buster-style) is fine, same spirit as Turnstile: get past the
@@ -139,8 +139,8 @@ circumventing it means extracting that product without paying, which is
 closer to unauthorized-access/payment-circumvention than to bot-detection
 evasion, with real legal exposure of its own.
 
-**Policy:** OptOutOS never attempts to bypass a genuine payment paywall by
-default. A user may opt in globally via `OPTOUTOS_ALLOW_PAYWALL_BYPASS=1`,
+**Policy:** Abrogare never attempts to bypass a genuine payment paywall by
+default. A user may opt in globally via `ABROGARE_ALLOW_PAYWALL_BYPASS=1`,
 which permits (but does not itself implement) an adapter's optional
 `paywallSearch()` fallback — see `docs/DESIGN.md` decision 11 for the full
 mechanism. Adapters must never implement `paywallSearch()` by simulating a
@@ -150,27 +150,27 @@ independently verified data path qualifies.
 ## Model Context Protocol (MCP) Server Trust Boundary (Spec 004)
 (2026-12-16)
 
-Connecting an AI assistant to OptOutOS via MCP introduces a distinct exfiltration
+Connecting an AI assistant to Abrogare via MCP introduces a distinct exfiltration
 and confused-deputy surface: an external LLM provider or prompt-injected tool
 output must never receive household PII or gain permission to submit opt-outs or
 send emails on the user's behalf.
 
-- **Tier 1 strictly PII-free surface:** OptOutOS exposes only six read-only /
-  dry-run / reply-triage MCP tools (`optoutos_list_brokers`,
-  `optoutos_get_system_status`, `optoutos_get_dashboard_summary`,
-  `optoutos_get_audit_log`, `optoutos_run_due_checks`, and
-  `optoutos_sync_email_replies`). Household members are mapped strictly to opaque
+- **Tier 1 strictly PII-free surface:** Abrogare exposes only six read-only /
+  dry-run / reply-triage MCP tools (`abrogare_list_brokers`,
+  `abrogare_get_system_status`, `abrogare_get_dashboard_summary`,
+  `abrogare_get_audit_log`, `abrogare_run_due_checks`, and
+  `abrogare_sync_email_replies`). Household members are mapped strictly to opaque
   keys (`person_1`, `person_2`, ...), email metadata (`replyAlias`, `messageId`,
-  `brokerTicketId`) is stripped, `optoutos_run_due_checks` hardcodes
+  `brokerTicketId`) is stripped, `abrogare_run_due_checks` hardcodes
   `dryRun: true`, and `assertNoPiiInMcpOutput()` fails closed if any household
   PII token, vault credential, or non-broker email address appears in a
   serialized response.
 - **No Tier 2 actions over MCP:** Match review, opt-out submission, removal email
   dispatch, and household/credential mutations remain Web UI only.
-- **Transport hardening:** Local `stdio` (`optoutos-mcp`) opens zero network
+- **Transport hardening:** Local `stdio` (`abrogare-mcp`) opens zero network
   ports and rejects secret CLI flags. Optional HTTPS Streamable HTTP (`POST /mcp`)
   is **off by default** (`404`), requires a `>= 32`-character
-  `OPTOUTOS_MCP_TOKEN` verified via constant-time SHA-256 digest comparison (never
+  `ABROGARE_MCP_TOKEN` verified via constant-time SHA-256 digest comparison (never
   Web UI cookies), enforces a `64 KiB` body cap (`413`), uses
   `@modelcontextprotocol/server >= 2.5.0` with `maxToolInputElements: 1000`, and
   instantiates a fresh stateless `McpServer` + transport per request. See
@@ -179,10 +179,10 @@ send emails on the user's behalf.
 ## Trust boundaries by deployment mode
 
 - **Local-first (default):** trust boundary is the user's own machine. No PII crosses
-  a boundary to any party controlled by the OptOutOS project.
+  a boundary to any party controlled by the Abrogare project.
 - **Self-hosted cloud (opt-in):** trust boundary extends to the user's own AWS account
-  only. The OptOutOS project never operates shared infrastructure that would see any
-  user's PII — there is no "OptOutOS cloud" to breach.
+  only. The Abrogare project never operates shared infrastructure that would see any
+  user's PII — there is no "Abrogare cloud" to breach.
 
 ## Open questions (revisit as the project matures)
 

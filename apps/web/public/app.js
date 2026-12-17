@@ -1,4 +1,4 @@
-// OptOutOS Local Privacy Command Center — vanilla JS, zero external network dependencies.
+// Abrogare — Privacy as a Right. Local Privacy Command Center — vanilla JS, zero external network dependencies.
 // Talks strictly to same-origin /api/* routes on 127.0.0.1.
 // SECURITY: Zero raw HTML injection — all dynamic strings use textContent / replaceChildren(),
 // and all icons use safe SVG DOM creation via createElementNS().
@@ -117,7 +117,8 @@ const appThemeToggle = el("app-theme-toggle");
 
 function getTheme() {
   try {
-    return localStorage.getItem("optoutos-theme") === "light" ? "light" : "dark";
+    const saved = localStorage.getItem("abrogare-theme") ?? localStorage.getItem("optoutos-theme");
+    return saved === "light" ? "light" : "dark";
   } catch {
     return "dark";
   }
@@ -126,7 +127,7 @@ function getTheme() {
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   try {
-    localStorage.setItem("optoutos-theme", theme);
+    localStorage.setItem("abrogare-theme", theme);
   } catch {
     // ignore storage restriction
   }
@@ -2998,11 +2999,11 @@ function renderReviewModal() {
         cp.className = "callout-body";
         cp.textContent = preview && preview.reason
           ? preview.reason
-          : "OptOutOS will run this broker's opt-out step targeting only this record.";
+          : "Abrogare will run this broker's opt-out step targeting only this record.";
 
         const previewTitle = document.createElement("div");
         previewTitle.className = "disclosure-card-title";
-        previewTitle.textContent = "Fields OptOutOS would transmit during opt-out:";
+        previewTitle.textContent = "Fields Abrogare would transmit during opt-out:";
 
         const previewKv = buildKeyValueList(
           preview ? preview.valuesWouldSend : {},
@@ -3739,7 +3740,7 @@ if (exportLogsJsonButton) {
       const a = document.createElement("a");
       const safePrefix = String(currentPersonId).replace(/[^a-zA-Z0-9-]/g, "").slice(0, 12) || "person";
       a.href = url;
-      a.download = `optoutos-audit-${safePrefix}.json`;
+      a.download = `abrogare-audit-${safePrefix}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();

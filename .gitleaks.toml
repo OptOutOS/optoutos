@@ -1,4 +1,4 @@
-title = "OptOutOS Gitleaks Configuration"
+title = "Abrogare Gitleaks Configuration"
 
 [extend]
 useDefault = true

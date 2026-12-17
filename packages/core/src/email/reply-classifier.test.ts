@@ -170,7 +170,7 @@ describe("classifyBrokerReply", () => {
     expect(classifyBrokerReply("Reference number: XY-778").brokerTicketId).toBe("XY-778");
   });
 
-  it("does not mistake an OptOutOS req-hex reference for a broker ticket", () => {
+  it("does not mistake an Abrogare req-hex reference for a broker ticket", () => {
     expect(classifyBrokerReply("We have received request req-deadbeef.").brokerTicketId).toBeUndefined();
   });
 

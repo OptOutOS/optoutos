@@ -1,12 +1,12 @@
-# OptOutOS — Agent & Contributor Guide
+# Abrogare — Agent & Contributor Guide
 
 > **Source-of-truth precedence:** Verified code and passing tests take
 > precedence over prose in this file or archived specs. If you find a conflict
 > between a document and working code, follow the verified code and flag or fix
 > the stale doc — never overwrite working code to match stale prose.
 
-OptOutOS is a FOSS (AGPL-3.0), local-first, privacy-first TypeScript monorepo
-(`packages/core`, `apps/web`) that removes personal data from online
+Abrogare (*"Privacy as a Right."*) is a FOSS (AGPL-3.0), local-first TypeScript
+monorepo (`packages/core`, `apps/web`) that removes personal data from online
 data brokers without any central service holding user PII.
 
 ## Where to Look (Progressive Disclosure)
@@ -15,7 +15,7 @@ Read the canonical document for your area instead of guessing:
 
 - **AI SDLC, risk lanes, & SDD workflow:** `docs/AI_SDLC.md`, `specs/README.md`, `CONTRIBUTING.md`
 - **Architecture & decision log:** `docs/DESIGN.md`, `docs/REQUIREMENTS.md`
-- **Current status & priorities:** `docs/ROADMAP.md` (and `optoutos.wiki` after merge)
+- **Current status & priorities:** `docs/ROADMAP.md` (and GitHub wiki after merge)
 - **Threat model & anti-bot/paywall policy:** `THREAT_MODEL.md`, `SECURITY.md`
 - **Broker adapters & live posture:** `docs/ADAPTER_GUIDE.md`, `docs/BROKER_STATUS.md`, `docs/FLARESOLVERR.md`
 - **Encrypted store, scheduling, & Docker/HTTPS:** `docs/PEOPLE_STORE.md`, `docs/SCHEDULING.md`, `docs/DOCKER.md`, `docs/SECURITY_BENCHMARKS.md`
@@ -47,7 +47,7 @@ Always obey these rules; never weaken or bypass them:
 5. **Protect Web GUI & transport boundaries (`apps/web`).**
    Always gate routes touching household data, encrypted settings, or live
    `?probe=1` checks behind an unlocked session (`apps/web/src/server.ts`).
-   Keep HTTPS default (`OPTOUTOS_TLS=auto`), loopback default publish, strict
+   Keep HTTPS default (`ABROGARE_TLS=auto`), loopback default publish, strict
    Origin/CSP/no-store headers, and vault-only App Password storage (masked in
    API/UI responses).
 6. **Keep Rslint configs per-package and CI in sync.**

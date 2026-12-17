@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import { readAppEnv } from "../env.js";
 import { pickPiiFields, type PiiField, type PiiProfile } from "../pii.js";
 import type { DismissedCandidate } from "../people/types.js";
 import {
@@ -113,7 +114,7 @@ function buildRequestDisclosure(
 export function readAllowPaywallBypassFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-  const raw = env.OPTOUTOS_ALLOW_PAYWALL_BYPASS?.trim().toLowerCase();
+  const raw = readAppEnv("ALLOW_PAYWALL_BYPASS", env)?.trim().toLowerCase();
   return raw === "1" || raw === "true";
 }
 

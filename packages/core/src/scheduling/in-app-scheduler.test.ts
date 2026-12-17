@@ -76,7 +76,7 @@ describe("InAppScheduler (Spec 006 AC-4, AC-5)", () => {
   let storePath: string;
 
   beforeEach(() => {
-    tempDir = mkdtempSync(join(tmpdir(), "optoutos-inapp-sched-"));
+    tempDir = mkdtempSync(join(tmpdir(), "abrogare-inapp-sched-"));
     storePath = join(tempDir, "household.enc.json");
   });
 

@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security or privacy vulnerability in OptOutOS — especially anything that could leak personal information (PII), weaken encryption at rest or in transit, bypass the search-first privacy-minimization gate, or expose credentials — **please do not open a public GitHub issue**.
+If you discover a security or privacy vulnerability in Abrogare — especially anything that could leak personal information (PII), weaken encryption at rest or in transit, bypass the search-first privacy-minimization gate, or expose credentials — **please do not open a public GitHub issue**.
 
 Instead, report it privately via **GitHub Private Vulnerability Reporting** (under this repository's **Security → Advisories** tab).
 
@@ -10,7 +10,7 @@ Include as much detail as you safely can without attaching real personal data: a
 
 ## Scope
 
-The entire OptOutOS codebase is in scope, with highest priority on:
+The entire Abrogare codebase is in scope, with highest priority on:
 
 - `packages/core` — household PII store encryption (`AES-256-GCM` + `scrypt`), Bitwarden Secrets Manager (`bws`) integration, search-first privacy-minimization gate (`engine.ts`), candidate matcher, built-in `patchright` solver SSRF & isolation controls, SMTP/IMAPS email deletion engine, and non-PII `.runs.jsonl` log scrubber.
 - `apps/web` — HTTPS/TLS auto-provisioning, session cookie & inactivity auto-lock lifecycle, CSRF/Origin/CSP headers, brute-force unlock throttling, and vault settings masking.
@@ -20,7 +20,7 @@ See [THREAT_MODEL.md](./THREAT_MODEL.md) and [docs/SECURITY_BENCHMARKS.md](./doc
 
 ## Out of Scope
 
-- Anti-bot / CAPTCHA defenses operated by third-party data brokers themselves (brokers actively block automation; OptOutOS intentionally fails closed on unresolved challenges and never uses paid third-party CAPTCHA-solving APIs).
+- Anti-bot / CAPTCHA defenses operated by third-party data brokers themselves (brokers actively block automation; Abrogare intentionally fails closed on unresolved challenges and never uses paid third-party CAPTCHA-solving APIs).
 - Denial of service against third-party broker websites (please never test against real broker endpoints in ways that exceed normal single-user traffic).
 - Compromise of the host machine where the user stores their own passphrase, `BWS_ACCESS_TOKEN`, or unlocked browser session.
 
@@ -39,10 +39,10 @@ Every pull request and push to `main` is gated by:
 
 ```bash
 # Option 1: Verify GitHub SLSA build provenance attestation
-gh attestation verify oci://ghcr.io/optoutos/optoutos:latest --owner OptOutOS
+gh attestation verify oci://ghcr.io/abrogare/abrogare:latest --owner abrogare
 
 # Option 2: Verify keyless Sigstore Cosign signature (OIDC + Rekor)
-cosign verify ghcr.io/optoutos/optoutos:latest \
-  --certificate-identity-regexp='^https://github\.com/OptOutOS/optoutos/\.github/workflows/publish-ghcr\.yml@refs/(heads/main|tags/v.*)$' \
+cosign verify ghcr.io/abrogare/abrogare:latest \
+  --certificate-identity-regexp='^https://github\.com/abrogare/abrogare/\.github/workflows/publish-ghcr\.yml@refs/(heads/main|tags/v.*)$' \
   --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
 ```

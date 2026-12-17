@@ -1,8 +1,8 @@
 {
-  "name": "@optoutos/monorepo",
+  "name": "@abrogare/monorepo",
   "private": true,
   "type": "module",
-  "description": "FOSS, local-first engine for removing personal data from online data brokers.",
+  "description": "Abrogare — Privacy as a Right. FOSS, local-first engine for removing personal data from online data brokers.",
   "license": "AGPL-3.0-only",
   "workspaces": [
     "packages/*",
@@ -18,7 +18,7 @@
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "verify": "npm run build && npm run lint && npm run typecheck && npm test && node --check apps/web/public/app.js && node --check apps/web/public/directory.js",
-    "web": "npm run start --workspace=@optoutos/web"
+    "web": "npm run start --workspace=@abrogare/web"
   },
   "devDependencies": {
     "@rslint/core": "^0.11.0",

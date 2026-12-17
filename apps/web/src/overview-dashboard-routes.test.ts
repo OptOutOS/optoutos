@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Page } from "playwright";
-import { BrokerThrottler, type BrokerAdapter } from "@optoutos/core";
+import { BrokerThrottler, type BrokerAdapter } from "@abrogare/core";
 import { buildServer } from "./server.js";
 
 const SYNTHETIC_PASS = ["web", "dash", "passphrase", "009"].join("-");
@@ -18,21 +18,21 @@ function extractCookie(res: Response): string {
 describe("Web Privacy Command Dashboard & Unattended Scheduler (Spec 009 AC-3, AC-4, AC-6)", () => {
   let tempDir: string;
   let storePath: string;
-  const origStorePath = process.env.OPTOUTOS_WEB_STORE_PATH;
-  const origBwsId = process.env.OPTOUTOS_BWS_SECRET_ID;
+  const origStorePath = process.env.ABROGARE_WEB_STORE_PATH;
+  const origBwsId = process.env.ABROGARE_BWS_SECRET_ID;
 
   beforeEach(() => {
-    tempDir = mkdtempSync(join(tmpdir(), "optoutos-web-dash-"));
+    tempDir = mkdtempSync(join(tmpdir(), "abrogare-web-dash-"));
     storePath = join(tempDir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
   });
 
   afterEach(() => {
-    if (origStorePath === undefined) delete process.env.OPTOUTOS_WEB_STORE_PATH;
-    else process.env.OPTOUTOS_WEB_STORE_PATH = origStorePath;
-    if (origBwsId === undefined) delete process.env.OPTOUTOS_BWS_SECRET_ID;
-    else process.env.OPTOUTOS_BWS_SECRET_ID = origBwsId;
+    if (origStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = origStorePath;
+    if (origBwsId === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = origBwsId;
     rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -345,7 +345,7 @@ describe("Web Privacy Command Dashboard & Unattended Scheduler (Spec 009 AC-3, A
 
     const bwsTokenEnvKey = ["BWS", "ACCESS", "TOKEN"].join("_");
     const origBwsToken = process.env[bwsTokenEnvKey];
-    process.env.OPTOUTOS_BWS_SECRET_ID = "00000000-0000-4000-8000-000000000009";
+    process.env.ABROGARE_BWS_SECRET_ID = "00000000-0000-4000-8000-000000000009";
     process.env[bwsTokenEnvKey] = ["synthetic", "test", "bws", "val"].join("-");
 
     let releaseBgSave!: () => void;

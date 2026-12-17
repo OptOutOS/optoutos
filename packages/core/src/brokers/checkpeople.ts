@@ -108,7 +108,7 @@ export class CheckPeopleAdapter implements BrokerAdapter {
 
     // Commercial /name/ pages are paywall teasers; the real free record lookup
     // lives at /do-not-sell-info behind hCaptcha and a Cloudflare VPN/ASN ban
-    // (Error 1005). Fail closed so OptOutOS never claims "no_match_found".
+    // (Error 1005). Fail closed so Abrogare never claims "no_match_found".
     throw new SearchBlockedError(
       "ASN_OR_CAPTCHA_BLOCKED",
       "CheckPeople's real free record search at /do-not-sell-info is gated by hCaptcha and Cloudflare Error 1005 on VPN ASNs — did not send PII; open Opt-Out ↗ off-VPN.",

@@ -105,12 +105,12 @@ describe("buildBeenVerifiedSearchUrl", () => {
 describe("BeenVerifiedAdapter.search", () => {
   const prevFs = process.env.FLARESOLVERR_URL;
   const prevTs = process.env.TURNSTILE_SOLVER_URL;
-  const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
+  const prevBuiltin = process.env.ABROGARE_BUILTIN_SOLVER;
 
   beforeEach(() => {
     delete process.env.FLARESOLVERR_URL;
     delete process.env.TURNSTILE_SOLVER_URL;
-    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    process.env.ABROGARE_BUILTIN_SOLVER = "0";
     setBuiltinSolverExecutorForTesting(null);
     solveTurnstileOnPageMock.mockReset();
     flareSolveMock.mockReset();
@@ -122,8 +122,8 @@ describe("BeenVerifiedAdapter.search", () => {
     else process.env.FLARESOLVERR_URL = prevFs;
     if (prevTs === undefined) delete process.env.TURNSTILE_SOLVER_URL;
     else process.env.TURNSTILE_SOLVER_URL = prevTs;
-    if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
-    else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+    if (prevBuiltin === undefined) delete process.env.ABROGARE_BUILTIN_SOLVER;
+    else process.env.ABROGARE_BUILTIN_SOLVER = prevBuiltin;
   });
 
   it("returns [] when required name fields are missing", async () => {
@@ -216,7 +216,7 @@ describe("BeenVerifiedAdapter.search", () => {
   });
 
   it("uses built-in patchright solver out of the box when /people/ hits Cloudflare 403 and FLARESOLVERR_URL is unset (AC-4)", async () => {
-    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    delete process.env.ABROGARE_BUILTIN_SOLVER;
     delete process.env.FLARESOLVERR_URL;
     const fixture = loadFixture();
     const builtinPage = vi.fn(async (url: string) => ({

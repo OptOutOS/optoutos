@@ -1,6 +1,6 @@
 # Roadmap
 
-Where OptOutOS actually stands, and what's next. Updated 2026-12-17
+Where Abrogare actually stands, and what's next. Updated 2026-12-17
 (PRs #62–#94 + Specs `005`–`007` — SAST/Gitleaks/Trivy/CodeQL `security-extended`
 hardening, automated TLS SMTP/IMAPS email transport, built-in `patchright`
 Cloudflare & Turnstile solver, per-broker request throttling and cooldowns,
@@ -57,14 +57,14 @@ submission is a bonus, not a v0.1 release blocker. Concretely:
       — ✅ Docker / Rancher Desktop container shipped (2026-12-14):
       multi-stage `Dockerfile` (`mcr.microsoft.com/playwright:v1.66.0-noble`,
       non-root `pwuser`, SHA-256-verified `bws` CLI v2.1.0), configurable
-      `compose.yml` (`OPTOUTOS_PUBLISH_HOST` + `OPTOUTOS_WEB_PORT` defaulting
+      `compose.yml` (`ABROGARE_PUBLISH_HOST` + `ABROGARE_WEB_PORT` defaulting
       to `127.0.0.1:4173`, plus optional internal-only `--profile flaresolverr`
       and `--profile cli` (`schedule-run`) services), **HTTPS by default**
-      (`OPTOUTOS_TLS=auto`: persisted ECDSA P-256 self-signed cert in
+      (`ABROGARE_TLS=auto`: persisted ECDSA P-256 self-signed cert in
       `/data/tls` with automatic SAN extraction, bring-your-own Let's Encrypt /
-      CA cert via `OPTOUTOS_TLS_CERT`/`OPTOUTOS_TLS_KEY`, or `OPTOUTOS_TLS=off`
-      for loopback reverse-proxy termination), opt-in `OPTOUTOS_WEB_HOST` +
-      exact-origin `OPTOUTOS_ALLOWED_ORIGIN`, and `docs/DOCKER.md`. (Native
+      CA cert via `ABROGARE_TLS_CERT`/`ABROGARE_TLS_KEY`, or `ABROGARE_TLS=off`
+      for loopback reverse-proxy termination), opt-in `ABROGARE_WEB_HOST` +
+      exact-origin `ABROGARE_ALLOWED_ORIGIN`, and `docs/DOCKER.md`. (Native
       desktop installer still deferred.)
 
 **Current honest status: working spike / pre-alpha with a hardened core.**
@@ -117,13 +117,13 @@ end-to-end verified removals on most brokers still remain ahead.
   configurable inactivity auto-lock (which also cancels in-flight browser
   runs), strict CSP/clickjacking/Origin guards, BWS and passphrase unlock
   with exponential brute-force/scrypt-DoS backoff and fail-closed LAN BWS
-  unlock guard (`OPTOUTOS_WEB_UNLOCK_SECRET`), authenticated
+  unlock guard (`ABROGARE_WEB_UNLOCK_SECRET`), authenticated
   `/api/system/status` probes, encrypted **Settings** modal, household and
   relationship CRUD, per-person broker dashboard, search-only-by-default
   run control, Review & Request Transparency modal, automated SMTP/IMAPS
   email deletion, and non-PII audit log viewer + Copy Summary / Export JSON.
-  *(The standalone `apps/cli` wrapper was retired so OptOutOS ships one
-  cohesive Web UI surface backed by `@optoutos/core`.)*
+  *(The standalone `apps/cli` wrapper was retired so Abrogare ships one
+  cohesive Web UI surface backed by `@abrogare/core`.)*
 - **Tooling**: linting on **Rslint** (`@rslint/core`) with TypeScript 7.0
   native `.ts` config loading on Node 22.
 - CI/security: GitHub Actions CI (`Security` [npm audit, Gitleaks, Semgrep],
@@ -223,16 +223,16 @@ was decided against.
 ## Process gaps worth closing (not code, but real risk)
 
 Tracked as GitHub issues (label: `backlog`) rather than left as prose here —
-see https://github.com/OptOutOS/optoutos/issues?q=is%3Aopen+label%3Abacklog
+see https://github.com/abrogare/abrogare/issues?q=is%3Aopen+label%3Abacklog
 for the current live list. Snapshot (updated 2026-12-15):
 
-- [#7](https://github.com/OptOutOS/optoutos/issues/7) Recheck Spokeo
+- [#7](https://github.com/abrogare/abrogare/issues/7) Recheck Spokeo
   `/optout` reachability (`candidateId` threading already shipped).
-- [#8](https://github.com/OptOutOS/optoutos/issues/8) First real, verified
+- [#8](https://github.com/abrogare/abrogare/issues/8) First real, verified
   end-to-end broker removal submission.
-- ~~[#9](https://github.com/OptOutOS/optoutos/issues/9) Email-based removal
+- ~~[#9](https://github.com/abrogare/abrogare/issues/9) Email-based removal
   path~~ — ✅ closed (shipped Round 15 + PR `#63`).
-- [#12](https://github.com/OptOutOS/optoutos/issues/12) Evaluate
+- [#12](https://github.com/abrogare/abrogare/issues/12) Evaluate
   self-hosted reCAPTCHA v2 solver for Advanced Background Checks /
   US Phone Book opt-out.
 

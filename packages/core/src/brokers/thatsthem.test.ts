@@ -206,8 +206,8 @@ describe("ThatsThemAdapter.search", () => {
   });
 
   it("fails closed with TURNSTILE_CHALLENGE when Confirm you're human appears without solver", async () => {
-    const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
-    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    const prevBuiltin = process.env.ABROGARE_BUILTIN_SOLVER;
+    process.env.ABROGARE_BUILTIN_SOLVER = "0";
     try {
       const adapter = new ThatsThemAdapter();
       const page = {
@@ -231,15 +231,15 @@ describe("ThatsThemAdapter.search", () => {
         code: "TURNSTILE_CHALLENGE",
       });
     } finally {
-      if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
-      else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+      if (prevBuiltin === undefined) delete process.env.ABROGARE_BUILTIN_SOLVER;
+      else process.env.ABROGARE_BUILTIN_SOLVER = prevBuiltin;
     }
   });
 
   it("uses built-in solver out of the box to clear Sentinel Turnstile and parse results directly (AC-4)", async () => {
-    const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
+    const prevBuiltin = process.env.ABROGARE_BUILTIN_SOLVER;
     const prevTs = process.env.TURNSTILE_SOLVER_URL;
-    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    delete process.env.ABROGARE_BUILTIN_SOLVER;
     delete process.env.TURNSTILE_SOLVER_URL;
     const builtinPage = vi.fn(async (url: string) => ({
       url,
@@ -276,8 +276,8 @@ describe("ThatsThemAdapter.search", () => {
       expect(results[0]?.observedName).toBe("John Smith");
     } finally {
       setBuiltinSolverExecutorForTesting(null);
-      if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
-      else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+      if (prevBuiltin === undefined) delete process.env.ABROGARE_BUILTIN_SOLVER;
+      else process.env.ABROGARE_BUILTIN_SOLVER = prevBuiltin;
       if (prevTs === undefined) delete process.env.TURNSTILE_SOLVER_URL;
       else process.env.TURNSTILE_SOLVER_URL = prevTs;
     }

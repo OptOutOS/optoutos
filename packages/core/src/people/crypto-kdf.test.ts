@@ -18,7 +18,7 @@ describe("Encryption-at-rest KDF hardening (OWASP / DISA ASD STIG V-222543)", ()
     expect(DEFAULT_SCRYPT_PARAMS.r).toBe(8);
     expect(DEFAULT_SCRYPT_PARAMS.p).toBe(1);
 
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-kdf-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-kdf-"));
     try {
       const file = join(dir, "household.enc.json");
       const store = new LocalEncryptedFileStore(file, "strong-passphrase-test");
@@ -44,7 +44,7 @@ describe("Encryption-at-rest KDF hardening (OWASP / DISA ASD STIG V-222543)", ()
   });
 
   it("decrypts legacy v1 stores without kdf metadata (N=16384) and upgrades transparently on next save", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-kdf-legacy-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-kdf-legacy-"));
     try {
       const file = join(dir, "legacy.enc.json");
       const passphrase = "legacy-passphrase-test";

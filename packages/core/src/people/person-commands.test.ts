@@ -223,7 +223,7 @@ describe("personToPiiProfile", () => {
     const { join } = await import("node:path");
     const { LocalEncryptedFileStore } = await import("./local-file-store.js");
 
-    const dir = await mkdtemp(join(tmpdir(), "optoutos-former-names-"));
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-former-names-"));
     try {
       const store = new LocalEncryptedFileStore(join(dir, "vault.enc"), "test-passphrase-123");
       const created = await addPerson(store, {

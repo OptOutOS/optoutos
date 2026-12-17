@@ -13,14 +13,14 @@ describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-s
   const savedEnv = { ...process.env };
 
   beforeEach(async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "optoutos-web-settings-"));
+    tempDir = await mkdtemp(join(tmpdir(), "abrogare-web-settings-"));
     storePath = join(tempDir, "household.enc.json");
-    process.env.OPTOUTOS_WEB_STORE_PATH = storePath;
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
     delete process.env.BWS_ACCESS_TOKEN;
-    delete process.env.OPTOUTOS_BWS_SECRET_ID;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
     delete process.env.FLARESOLVERR_URL;
     delete process.env.TURNSTILE_SOLVER_URL;
-    delete process.env.OPTOUTOS_ALLOW_PAYWALL_BYPASS;
+    delete process.env.ABROGARE_ALLOW_PAYWALL_BYPASS;
   });
 
   afterEach(async () => {

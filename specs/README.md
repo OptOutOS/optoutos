@@ -1,6 +1,6 @@
-# OptOutOS Change Specifications (`specs/`)
+# Abrogare Change Specifications (`specs/`)
 
-Lightweight, zero-dependency Spec-First SDD for OptOutOS. See `docs/AI_SDLC.md`
+Lightweight, zero-dependency Spec-First SDD for Abrogare. See `docs/AI_SDLC.md`
 for the full lifecycle, risk-tiered lanes, and empirical rationale.
 
 ## Active vs. Archived Specs

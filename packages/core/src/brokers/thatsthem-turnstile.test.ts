@@ -39,18 +39,18 @@ const validProfile = {
 };
 
 describe("ThatsThemAdapter.optOut — Turnstile solver integration", () => {
-  const prevBuiltin = process.env.OPTOUTOS_BUILTIN_SOLVER;
+  const prevBuiltin = process.env.ABROGARE_BUILTIN_SOLVER;
 
   beforeEach(() => {
     solveTurnstileOnPageMock.mockReset();
     delete process.env.TURNSTILE_SOLVER_URL;
-    process.env.OPTOUTOS_BUILTIN_SOLVER = "0";
+    process.env.ABROGARE_BUILTIN_SOLVER = "0";
   });
 
   afterEach(() => {
     delete process.env.TURNSTILE_SOLVER_URL;
-    if (prevBuiltin === undefined) delete process.env.OPTOUTOS_BUILTIN_SOLVER;
-    else process.env.OPTOUTOS_BUILTIN_SOLVER = prevBuiltin;
+    if (prevBuiltin === undefined) delete process.env.ABROGARE_BUILTIN_SOLVER;
+    else process.env.ABROGARE_BUILTIN_SOLVER = prevBuiltin;
   });
 
   it("falls back to requires_manual_verification when no solver is configured (unchanged behavior)", async () => {
@@ -65,7 +65,7 @@ describe("ThatsThemAdapter.optOut — Turnstile solver integration", () => {
   });
 
   it("uses the built-in Turnstile solver out of the box when TURNSTILE_SOLVER_URL is unset", async () => {
-    delete process.env.OPTOUTOS_BUILTIN_SOLVER;
+    delete process.env.ABROGARE_BUILTIN_SOLVER;
     solveTurnstileOnPageMock.mockResolvedValue({ token: "0.builtin_solved", elapsedSeconds: 3 });
     const adapter = new ThatsThemAdapter();
     const page = makeMockPage(true);
