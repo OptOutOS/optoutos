@@ -126,4 +126,23 @@ describe("LocalEncryptedFileStore", () => {
     const loaded = await store.load();
     expect(loaded.people[0].firstName).toBe("Updated");
   });
+
+  it("aborts before rename when AbortSignal fires, preserving previous ciphertext with zero leftover .tmp files", async () => {
+    const { readdir } = await import("node:fs/promises");
+    const store = new LocalEncryptedFileStore(filePath, "test-passphrase");
+    await store.save({ people: [personA], relationships: [] });
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      store.save({ people: [{ ...personA, firstName: "ShouldNotCommit" }], relationships: [] }, {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("Vault save aborted before commit.");
+
+    const files = await readdir(dir);
+    expect(files).toEqual(["household.enc.json"]);
+    const loaded = await store.load();
+    expect(loaded.people[0].firstName).toBe(personA.firstName);
+  });
 });

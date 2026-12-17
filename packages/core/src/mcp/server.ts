@@ -34,6 +34,7 @@ import type { PeopleStore } from "../people/store.js";
 import type { Household, PersonRecord } from "../people/types.js";
 import { countDueBrokerPairs, getRecheckIntervalDays, isDue } from "../scheduling/scheduler.js";
 import { summarizeHouseholdCompliance } from "../email/cppa-compliance.js";
+import { buildHouseholdDashboard } from "../dashboard/summary.js";
 import {
   McpPiiBoundaryError,
   assertNoPiiInMcpOutput,
@@ -417,6 +418,11 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
           }
         : household;
       const compliance = summarizeHouseholdCompliance(filteredHousehold, now);
+      const dashboard = buildHouseholdDashboard(filteredHousehold, {
+        tierABrokerIds: brokerIds,
+        recheckIntervalDays: effective.scheduler.recheckIntervalDays,
+        now,
+      });
 
       return safePayloadResult(
         {
@@ -425,12 +431,19 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
           brokerCount: brokerIds.length,
           totalDueChecks,
           overdueEmailRequests,
+          pipeline: dashboard.pipeline,
+          needsYou: {
+            total: dashboard.totals.needsYou,
+            bySeverity: dashboard.needsYouBySeverity,
+            byCategory: dashboard.needsYouByCategory,
+          },
           compliance,
           scheduler: {
             enabled: effective.scheduler.enabled,
             tickIntervalMinutes: effective.scheduler.tickIntervalMinutes,
             recheckIntervalDays: effective.scheduler.recheckIntervalDays,
             syncImapReplies: effective.scheduler.syncImapReplies,
+            keepRunningWhenLocked: effective.scheduler.keepRunningWhenLocked,
             duePairsCount,
           },
           people: peopleSummaries,

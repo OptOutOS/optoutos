@@ -439,6 +439,14 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
         const text = (dash.content as Array<{ text: string }>)[0].text;
         expect(text).not.toContain("MaidenSecretZebra");
         expect(text).not.toContain("Quasar");
+        // Spec 009 AC-5: Tier 1 MCP dashboard exposes non-PII pipeline and needsYou aggregate metrics
+        const parsed = JSON.parse(text);
+        expect(parsed.pipeline).toBeDefined();
+        expect(typeof parsed.pipeline.totalTrackedPairs).toBe("number");
+        expect(parsed.needsYou).toBeDefined();
+        expect(typeof parsed.needsYou.total).toBe("number");
+        expect(parsed.needsYou.bySeverity).toBeDefined();
+        expect(parsed.needsYou.byCategory).toBeDefined();
 
         const { assertNoPiiInMcpOutput } = await import("./pii-boundary.js");
         const loaded = await store.load();

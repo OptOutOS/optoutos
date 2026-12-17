@@ -64,6 +64,7 @@ export interface EffectiveSchedulerSettings {
   tickIntervalMinutes: number;
   recheckIntervalDays: number;
   syncImapReplies: boolean;
+  keepRunningWhenLocked: boolean;
   includeBrokerIds: string[];
   source: SettingSource;
 }
@@ -96,6 +97,7 @@ export interface SchedulerSettingsPatch {
   tickIntervalMinutes?: number | null;
   recheckIntervalDays?: number | null;
   syncImapReplies?: boolean | null;
+  keepRunningWhenLocked?: boolean | null;
   includeBrokerIds?: string[] | null;
 }
 
@@ -501,6 +503,13 @@ export async function updateHouseholdSettings(
           mergedScheduler.syncImapReplies = sPatch.syncImapReplies;
         }
       }
+      if ("keepRunningWhenLocked" in sPatch) {
+        if (sPatch.keepRunningWhenLocked === null || sPatch.keepRunningWhenLocked === undefined) {
+          delete mergedScheduler.keepRunningWhenLocked;
+        } else {
+          mergedScheduler.keepRunningWhenLocked = sPatch.keepRunningWhenLocked;
+        }
+      }
       if ("includeBrokerIds" in sPatch) {
         if (sPatch.includeBrokerIds === null || sPatch.includeBrokerIds === undefined) {
           delete mergedScheduler.includeBrokerIds;
@@ -756,6 +765,7 @@ export function resolveEffectiveSettings(
     recheckIntervalDays:
       savedScheduler?.recheckIntervalDays ?? envSchedRecheck ?? DEFAULT_RECHECK_INTERVAL_DAYS,
     syncImapReplies: savedScheduler?.syncImapReplies ?? true,
+    keepRunningWhenLocked: savedScheduler?.keepRunningWhenLocked ?? true,
     includeBrokerIds: savedScheduler?.includeBrokerIds ?? [],
     source: schedulerSource,
   };

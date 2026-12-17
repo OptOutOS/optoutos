@@ -290,6 +290,8 @@ export const SchedulerSettingsSchema = z.object({
   recheckIntervalDays: z.number().int().min(7).max(365).optional(),
   /** Also sync IMAPS broker email replies during scheduled ticks when IMAPS is configured. */
   syncImapReplies: z.boolean().optional(),
+  /** Keep unattended search-only scheduled scans running after UI idle auto-lock (manual Lock still stops all scans; default: true). */
+  keepRunningWhenLocked: z.boolean().optional(),
   /** Optional allowlist of Tier A broker IDs; empty/omitted checks all non-excluded live adapters. */
   includeBrokerIds: z.array(z.string().trim().min(1).max(80)).max(64).optional(),
 });

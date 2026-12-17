@@ -104,6 +104,7 @@ import {
   type PersonRecord,
   BrokerThrottler,
   InAppScheduler,
+  buildHouseholdDashboard,
   countDueBrokerPairs,
   getBrokerAdapter,
   runBrokersForPerson,
@@ -113,6 +114,7 @@ import {
   getRecheckIntervalDays,
   type BrokerAdapter,
   type BrokerRunResult,
+  type SchedulerTimerHandle,
   type PeopleStore,
   type PersonFieldsInput,
   type RelationshipType,
@@ -226,6 +228,9 @@ export interface WebServerOptions {
   throttler?: BrokerThrottler;
   /** Optional MCP Streamable HTTP endpoint configuration override (defaults to env; OFF by default). */
   mcp?: Partial<McpHttpConfig>;
+  /** Optional timer injection for deterministic scheduler tests. */
+  schedulerSetTimer?: (fn: () => void, ms: number) => SchedulerTimerHandle;
+  schedulerClearTimer?: (handle: SchedulerTimerHandle) => void;
   /** Internal lifecycle hook invoked with a shutdown callback to stop background timers cleanly. */
   onRegisterCleanup?: (cleanup: () => void) => void;
 }
@@ -372,6 +377,55 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       ? Math.round(sessionIdleTimeoutMs / 60_000)
       : 0;
 
+  let backgroundSchedulerGeneration = 0;
+  let backgroundSchedulerPassphrase: string | null = null;
+  let backgroundSchedulerBwsSecretId: string | null = null;
+  let backgroundSchedulerArmed = false;
+  let backgroundSchedulerAbortController: AbortController | null = null;
+
+  function disarmBackgroundScheduler(): void {
+    backgroundSchedulerAbortController?.abort();
+    backgroundSchedulerAbortController = null;
+    backgroundSchedulerGeneration += 1;
+    backgroundSchedulerPassphrase = null;
+    backgroundSchedulerBwsSecretId = null;
+    backgroundSchedulerArmed = false;
+  }
+
+  function syncBackgroundSchedulerAccess(effectiveScheduler: {
+    enabled: boolean;
+    keepRunningWhenLocked: boolean;
+  }): void {
+    if (
+      !isSessionUnlocked() ||
+      !effectiveScheduler.enabled ||
+      !effectiveScheduler.keepRunningWhenLocked
+    ) {
+      disarmBackgroundScheduler();
+      return;
+    }
+    const source = resolveUnlockSource();
+    if (source.kind === "bws" && bwsUnlocked) {
+      backgroundSchedulerPassphrase = null;
+      backgroundSchedulerBwsSecretId = source.secretId;
+      backgroundSchedulerArmed = true;
+      if (!backgroundSchedulerAbortController || backgroundSchedulerAbortController.signal.aborted) {
+        backgroundSchedulerAbortController = new AbortController();
+      }
+      return;
+    }
+    if (source.kind !== "bws" && passphraseSession.hasPassphrase()) {
+      backgroundSchedulerPassphrase = passphraseSession.getPassphrase();
+      backgroundSchedulerBwsSecretId = null;
+      backgroundSchedulerArmed = true;
+      if (!backgroundSchedulerAbortController || backgroundSchedulerAbortController.signal.aborted) {
+        backgroundSchedulerAbortController = new AbortController();
+      }
+      return;
+    }
+    disarmBackgroundScheduler();
+  }
+
   function applyRuntimeSettings(
     nextSaved: HouseholdSettings | undefined,
     expectedGeneration?: number,
@@ -422,8 +476,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       brokerThrottler.updateConfig(effective.brokerThrottle);
     }
     if (unlocked) {
+      syncBackgroundSchedulerAccess(effective.scheduler);
       inAppScheduler.configure(effective.scheduler);
-    } else {
+    } else if (!backgroundSchedulerArmed) {
       inAppScheduler.stop();
     }
   }
@@ -436,24 +491,44 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   function lockSession(reason: "manual" | "idle_timeout"): void {
     const wasUnlocked = isSessionUnlocked();
     const expiredMinutes = idleTimeoutMinutes || DEFAULT_SESSION_IDLE_MINUTES;
+    const keepBackground = reason === "idle_timeout" && backgroundSchedulerArmed;
     unlockGeneration += 1;
-    inAppScheduler.stop();
-    activeRunController?.abort();
-    activeRunController = null;
-    if (activeRunId !== "scheduler") {
-      activeRunId = null;
-    }
     passphraseSession.lock();
     bwsUnlocked = false;
     sessionToken = null;
     lastActivityAt = null;
+    // Always scrub savedSettings (including any SMTP/IMAP credentials) from server RAM on lock,
+    // including UI idle auto-lock; background ticks load only what they need on demand from the encrypted store.
+    savedSettings = undefined;
     runJobs.clear();
-    applyRuntimeSettings(undefined);
+    if (!keepBackground) {
+      disarmBackgroundScheduler();
+      inAppScheduler.stop();
+      activeRunController?.abort();
+      activeRunController = null;
+      if (activeRunId !== "scheduler") {
+        activeRunId = null;
+      }
+      applyRuntimeSettings(undefined);
+    } else {
+      // UI auto-lock terminates any interactive browser-triggered run while preserving unattended search ticks.
+      if (activeRunId !== "scheduler") {
+        activeRunController?.abort();
+        activeRunController = null;
+        activeRunId = null;
+      }
+    }
     if (reason === "idle_timeout" && wasUnlocked) {
       // DISA ASD STIG V-222445: non-PII session timeout audit notice.
-      console.warn(
-        `[optoutos] Session auto-locked after ${expiredMinutes}m of inactivity.`,
-      );
+      if (keepBackground) {
+        console.warn(
+          `[optoutos] UI session auto-locked after ${expiredMinutes}m of inactivity; unattended search-only scheduler remains active.`,
+        );
+      } else {
+        console.warn(
+          `[optoutos] Session auto-locked after ${expiredMinutes}m of inactivity.`,
+        );
+      }
     }
   }
 
@@ -500,11 +575,63 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     options.allowedOrigin ?? process.env.OPTOUTOS_ALLOWED_ORIGIN,
   );
 
-  const inAppScheduler = new InAppScheduler({
-    getContext: () => {
-      checkIdleTimeout({ isBackgroundCheck: true });
+  function resolveSchedulerContext(): { store: PeopleStore; logPath: string } | null {
+    checkIdleTimeout({ isBackgroundCheck: true });
+    if (isSessionUnlocked()) {
       return resolveHouseholdContext();
-    },
+    }
+    if (!backgroundSchedulerArmed) {
+      return null;
+    }
+    const boundBgGeneration = backgroundSchedulerGeneration;
+    const bgSignal = backgroundSchedulerAbortController?.signal;
+    const wrapBackgroundStore = (inner: PeopleStore): PeopleStore => {
+      const assertActive = () => {
+        if (
+          !backgroundSchedulerArmed ||
+          boundBgGeneration !== backgroundSchedulerGeneration ||
+          bgSignal?.aborted
+        ) {
+          throw new Error("Vault was manually locked while background scheduled scan was in progress.");
+        }
+      };
+      return {
+        name: inner.name,
+        async load() {
+          assertActive();
+          const household = await inner.load();
+          assertActive();
+          return household;
+        },
+        async save(household) {
+          assertActive();
+          await inner.save(household, bgSignal ? { signal: bgSignal } : undefined);
+          assertActive();
+        },
+      };
+    };
+    const source = resolveUnlockSource();
+    if (source.kind === "bws" && backgroundSchedulerBwsSecretId) {
+      return {
+        store: wrapBackgroundStore(createBwsStore(backgroundSchedulerBwsSecretId)),
+        logPath: runLogPathFor({ kind: "bws", secretId: backgroundSchedulerBwsSecretId }),
+      };
+    }
+    if (source.kind !== "bws" && backgroundSchedulerPassphrase) {
+      const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
+      if (!storePath) return null;
+      return {
+        store: wrapBackgroundStore(
+          new LocalEncryptedFileStore(storePath, backgroundSchedulerPassphrase),
+        ),
+        logPath: runLogPathFor({ kind: "local-file", path: storePath }),
+      };
+    }
+    return null;
+  }
+
+  const inAppScheduler = new InAppScheduler({
+    getContext: () => resolveSchedulerContext(),
     isRunBusy: () => activeRunId !== null,
     onRunStart: () => {
       if (activeRunId === null) activeRunId = "scheduler";
@@ -523,9 +650,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     throttler: brokerThrottler,
     defaultIdleMinutes,
     fetchImapRepliesFn: options.fetchImapRepliesFn,
+    ...(options.schedulerSetTimer ? { setTimer: options.schedulerSetTimer } : {}),
+    ...(options.schedulerClearTimer ? { clearTimer: options.schedulerClearTimer } : {}),
     now: () => new Date(now()),
   });
   options.onRegisterCleanup?.(() => {
+    disarmBackgroundScheduler();
     inAppScheduler.stop();
   });
 
@@ -678,9 +808,14 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   );
 
   app.get("/api/system/status", async (c) => {
-    const effective = resolveEffectiveSettings(savedSettings, process.env, defaultIdleMinutes);
+    const unlocked = isSessionUnlocked();
+    const effective = resolveEffectiveSettings(
+      unlocked ? savedSettings : undefined,
+      process.env,
+      defaultIdleMinutes,
+    );
     const shouldProbe = c.req.query("probe") === "1";
-    if (shouldProbe && !isSessionUnlocked()) {
+    if (shouldProbe && !unlocked) {
       return c.json(
         { error: "Household store is locked. Unlock OptOutOS before probing solver endpoints." },
         423,
@@ -699,7 +834,6 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const builtinSolverUnavailableReason = getBuiltinSolverUnavailableReason() ?? null;
     const builtinSolverAvailable = builtinSolverUnavailableReason === null;
 
-    const unlocked = isSessionUnlocked();
     const schedState = inAppScheduler.getState();
 
     return c.json({
@@ -722,6 +856,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         ? {
             enabled: schedState.enabled,
             running: schedState.running,
+            backgroundActive: false,
+            keepRunningWhenLocked: effective.scheduler.keepRunningWhenLocked,
             tickIntervalMinutes: schedState.tickIntervalMinutes,
             recheckIntervalDays: schedState.recheckIntervalDays,
             syncImapReplies: schedState.syncImapReplies,
@@ -732,6 +868,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         : {
             enabled: false,
             running: false,
+            backgroundActive: backgroundSchedulerArmed,
+            keepRunningWhenLocked: effective.scheduler.keepRunningWhenLocked,
             tickIntervalMinutes: effective.scheduler.tickIntervalMinutes,
             recheckIntervalDays: effective.scheduler.recheckIntervalDays,
             syncImapReplies: effective.scheduler.syncImapReplies,
@@ -739,6 +877,131 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             lastOutcome: null,
             lastCompletedAt: null,
           },
+    });
+  });
+
+  app.get("/api/dashboard", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+    let household: Household;
+    try {
+      household = await ctx.store.load();
+    } catch {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    const effective = resolveEffectiveSettings(household.settings, process.env, defaultIdleMinutes);
+    const nowDate = new Date(now());
+    const dashboard = buildHouseholdDashboard(household, {
+      recheckIntervalDays: effective.scheduler.recheckIntervalDays,
+      now: nowDate,
+    });
+    const peopleById = new Map(
+      household.people.map((p) => [
+        p.id,
+        [p.firstName, p.middleName, p.lastName].filter(Boolean).join(" "),
+      ]),
+    );
+    const logger = new JsonlRunLogger(ctx.logPath);
+    const rawLogs = await logger.readAll();
+    // Re-verify session generation after all async I/O so manual Lock mid-request never leaks PII.
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    const recentActivity = rawLogs
+      .slice()
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .slice(0, 12)
+      .map((entry) => ({
+        timestamp: entry.timestamp,
+        personId: entry.personId,
+        personName: peopleById.get(entry.personId) ?? "Unknown member",
+        brokerId: entry.broker,
+        brokerName: resolveBrokerTarget(entry.broker, household)?.brokerName ?? entry.broker,
+        status: entry.status,
+        dryRun: entry.evidence?.dryRun === true,
+        message: entry.error ?? null,
+      }));
+    const schedState = inAppScheduler.getState();
+    const duePairsCount = countDueBrokerPairs(
+      household,
+      effective.scheduler.includeBrokerIds.length > 0
+        ? effective.scheduler.includeBrokerIds
+        : listBrokerIds(),
+      nowDate,
+      effective.scheduler.recheckIntervalDays,
+    );
+    const brokers = listBrokerIds().map((brokerId) => {
+      const adapter = resolveAdapter(brokerId);
+      return {
+        brokerId,
+        brokerName: adapter?.brokerName ?? brokerId,
+        complianceEmail: adapter?.complianceEmail ?? null,
+        legalEntityName: adapter?.legalEntityName ?? null,
+        complianceSource: adapter?.complianceSource ?? null,
+        sharedPortalFamily: adapter?.sharedPortalFamily ?? null,
+      };
+    });
+    const summaryByPersonId = new Map(dashboard.people.map((p) => [p.personId, p]));
+    const unifiedPeople = household.people.map((person) => {
+      const summary = summaryByPersonId.get(person.id);
+      return {
+        ...(summary ?? {}),
+        id: person.id,
+        firstName: person.firstName,
+        lastName: person.lastName,
+        dropTracking: person.dropTracking ?? null,
+        brokers: listBrokerIds().map((brokerId) => {
+          const history = person.brokerRunHistory[brokerId];
+          return {
+            brokerId,
+            lastRunAt: history?.lastRunAt ?? null,
+            lastStatus: history?.lastStatus ?? null,
+            emailRequest: history?.emailRequest ?? null,
+            statutoryDeadlines: history?.emailRequest
+              ? computeStatutoryDeadlines({
+                  sentAt: history.emailRequest.sentAt,
+                  jurisdictionId: history.emailRequest.jurisdictionId,
+                  addresses: person.addresses,
+                  state: history.emailRequest.state,
+                  now: nowDate,
+                })
+              : null,
+            isDue: isDue(person, brokerId, nowDate),
+            recheckIntervalDays: getRecheckIntervalDays(brokerId),
+          };
+        }),
+      };
+    });
+    const compliance = summarizeHouseholdCompliance(household, nowDate);
+    return c.json({
+      ...dashboard,
+      people: unifiedPeople,
+      brokers,
+      compliance,
+      jurisdictions: listJurisdictions(),
+      recentActivity,
+      emailTransport: {
+        smtpConfigured: Boolean(
+          effective.emailTransport.smtpHost &&
+            effective.emailTransport.username &&
+            effective.emailTransport.hasPassword,
+        ),
+        imapConfigured: Boolean(
+          effective.emailTransport.imapHost &&
+            effective.emailTransport.username &&
+            (effective.emailTransport.hasImapPassword || effective.emailTransport.hasPassword),
+        ),
+      },
+      scheduler: {
+        ...schedState,
+        keepRunningWhenLocked: effective.scheduler.keepRunningWhenLocked,
+        duePairsCount,
+        sessionIdleMinutes: effective.sessionIdleMinutes,
+      },
     });
   });
 
@@ -782,6 +1045,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   });
 
   app.post("/api/scheduler/run-now", (c) => {
+    if (!isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
     const result = inAppScheduler.startManualRun();
     if (!result.started) {
       if (result.reason === "locked") {
@@ -1027,6 +1293,18 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             return c.json({ error: "scheduler.syncImapReplies must be a boolean or null." }, 400);
           }
           sPatch.syncImapReplies = sc.syncImapReplies;
+        }
+        if ("keepRunningWhenLocked" in sc) {
+          if (
+            sc.keepRunningWhenLocked !== null &&
+            typeof sc.keepRunningWhenLocked !== "boolean"
+          ) {
+            return c.json(
+              { error: "scheduler.keepRunningWhenLocked must be a boolean or null." },
+              400,
+            );
+          }
+          sPatch.keepRunningWhenLocked = sc.keepRunningWhenLocked;
         }
         if ("includeBrokerIds" in sc) {
           if (sc.includeBrokerIds === null) {
@@ -2020,53 +2298,6 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         400,
       );
     }
-  });
-
-  app.get("/api/dashboard", async (c) => {
-    const ctx = resolveHouseholdContext();
-    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
-
-    const household = await ctx.store.load();
-    const now = new Date();
-    const brokers = listBrokerIds().map((brokerId) => {
-      const adapter = resolveAdapter(brokerId);
-      return {
-        brokerId,
-        brokerName: adapter?.brokerName ?? brokerId,
-        complianceEmail: adapter?.complianceEmail ?? null,
-        legalEntityName: adapter?.legalEntityName ?? null,
-        complianceSource: adapter?.complianceSource ?? null,
-        sharedPortalFamily: adapter?.sharedPortalFamily ?? null,
-      };
-    });
-    const people = household.people.map((person) => ({
-      id: person.id,
-      firstName: person.firstName,
-      lastName: person.lastName,
-      dropTracking: person.dropTracking ?? null,
-      brokers: listBrokerIds().map((brokerId) => {
-        const history = person.brokerRunHistory[brokerId];
-        return {
-          brokerId,
-          lastRunAt: history?.lastRunAt ?? null,
-          lastStatus: history?.lastStatus ?? null,
-          emailRequest: history?.emailRequest ?? null,
-          statutoryDeadlines: history?.emailRequest
-            ? computeStatutoryDeadlines({
-                sentAt: history.emailRequest.sentAt,
-                jurisdictionId: history.emailRequest.jurisdictionId,
-                addresses: person.addresses,
-                state: history.emailRequest.state,
-                now,
-              })
-            : null,
-          isDue: isDue(person, brokerId, now),
-          recheckIntervalDays: getRecheckIntervalDays(brokerId),
-        };
-      }),
-    }));
-    const compliance = summarizeHouseholdCompliance(household, now);
-    return c.json({ brokers, people, compliance, jurisdictions: listJurisdictions() });
   });
 
   app.get("/api/people/:id/dashboard", async (c) => {

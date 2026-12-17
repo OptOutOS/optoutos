@@ -80,8 +80,10 @@ host `cron` or Windows Task Scheduler.
 Open **Settings → Automatic Recurring Re-Scans (Built-in Scheduler)** in the Web
 UI to configure:
 
-- **Enable automatic background re-scans while unlocked** (off by default —
-  explicit opt-in)
+- **Enable automatic background re-scans** (off by default — explicit opt-in)
+- **Keep background scans running when the browser UI auto-locks for inactivity**
+  (`keepRunningWhenLocked`, enabled by default — lets the browser tab auto-lock
+  after idle timeout while unattended search-only checks keep running)
 - **Check Frequency** (`15`–`10080` minutes; presets: 1h, 6h recommended, 12h,
   Daily, Weekly)
 - **Broker Re-Check Cadence** (`7`–`365` days; default `100` days; supports
@@ -100,10 +102,20 @@ UI to configure:
   human review.
 - Excluded brokers (direct or linked via Tier A ↔ Tier B alias) are skipped
   automatically.
-- Locking the vault (`POST /api/lock` or idle auto-lock) immediately aborts any
-  in-flight scheduled pass, clears timers, and scrubs in-memory tick history.
-  For unattended background scans, set **Session Idle Auto-Lock** to `0`
-  (disabled) or back the vault with Bitwarden Secrets Manager.
+- **Decoupled UI idle auto-lock vs. manual Lock (Spec 009):**
+  - When **Session Idle Auto-Lock** fires (default 15 minutes), OptOutOS locks
+    the interactive browser session immediately (all `/api/people`,
+    `/api/dashboard`, `/api/settings`, `/api/scheduler/run-now`, and email/run
+    routes fail closed with `423 Locked` so a walk-up viewer on your browser tab
+    cannot read PII). When `keepRunningWhenLocked` is `true` (default), the
+    server keeps only the scheduled search-only tick loop armed in RAM so
+    unattended re-scans continue without disabling UI auto-lock.
+  - Clicking **Lock** (`POST /api/lock`) is always a hard security stop: it
+    immediately aborts any in-flight scheduled pass, clears timers, zeroes the
+    background credential reference, and scrubs in-memory tick history.
+  - Users who require strict idle RAM zeroing can uncheck
+    `keepRunningWhenLocked` in Settings so idle auto-lock behaves identically to
+    manual Lock.
 - Single-flight concurrency: a scheduled tick will never overlap a manual run or
   another tick (`409 Conflict` / `skipped_busy`).
 - Scheduled entries written to `.runs.jsonl` are tagged `evidence.scheduled: true`
@@ -112,10 +124,12 @@ UI to configure:
   `OPTOUTOS_SCHEDULER_TICK_MINUTES`, and `OPTOUTOS_SCHEDULER_RECHECK_DAYS`
   (vault settings take precedence over env vars).
 - Web API endpoints (require unlocked authenticated session; `423` when locked):
-  `GET /api/scheduler`, `POST /api/scheduler/run-now`, and `scheduler` fields on
-  `GET`/`PUT /api/settings` plus non-PII summary in `GET /api/system/status`.
+  `GET /api/dashboard`, `GET /api/scheduler`, `POST /api/scheduler/run-now`, and
+  `scheduler` fields on `GET`/`PUT /api/settings` plus non-PII summary in
+  `GET /api/system/status`.
 - Tier 1 MCP visibility: `optoutos_get_dashboard_summary` includes non-PII
-  `scheduler` settings and `duePairsCount`.
+  `pipeline`, `needsYou` counts (zero PII), `scheduler` settings, and
+  `duePairsCount`.
 
 ### 2. Programmatic Core API
 
