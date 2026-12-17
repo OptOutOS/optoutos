@@ -33,6 +33,16 @@ import {
   getTurnstileSolverClientFromEnv,
   type TurnstileSolveResult,
 } from "./turnstile-solver.js";
+import {
+  RecaptchaSolverError,
+  getRecaptchaSolverClientFromEnv,
+  type RecaptchaSolveResult,
+  type RecaptchaSolver,
+} from "./recaptcha-solver.js";
+import {
+  detectRecaptchaV2OnPage,
+  solveRecaptchaV2InPage,
+} from "./recaptcha-page-helper.js";
 import { readAppEnv } from "./env.js";
 
 export class BuiltinSolverError extends Error {}
@@ -40,6 +50,7 @@ export class BuiltinSolverError extends Error {}
 export interface BuiltinSolverExecutor {
   solvePage(url: string, maxTimeoutMs: number): Promise<FlareSolverrSolution>;
   solveTurnstile(sitekey: string, siteurl: string, timeoutSeconds: number): Promise<TurnstileSolveResult>;
+  solveRecaptcha?(sitekey: string, siteurl: string, timeoutSeconds: number): Promise<RecaptchaSolveResult>;
 }
 
 export interface ChallengePageSolver {
@@ -51,6 +62,10 @@ export interface ChallengePageSolver {
 export interface TurnstileChallengeSolver {
   readonly kind: "builtin" | "external" | "external_with_builtin_fallback";
   solve(sitekey: string, siteurl: string, timeoutSeconds?: number): Promise<TurnstileSolveResult>;
+}
+
+export interface RecaptchaChallengeSolver extends RecaptchaSolver {
+  readonly kind: "builtin" | "external" | "external_with_builtin_fallback";
 }
 
 export const DEFAULT_BUILTIN_SOLVER_TIMEOUT_MS = 45_000;
@@ -583,6 +598,7 @@ const defaultPatchrightExecutor: BuiltinSolverExecutor = {
           (status === 403 || status === 503 || isUnresolvedChallengePage(title, html))
         ) {
           const deadline = Date.now() + Math.max(8_000, maxTimeoutMs - 5_000);
+          let attemptedRecaptcha = false;
           while (Date.now() < deadline) {
             const stillChallenged =
               (status === 403 || status === 503) && !title.trim()
@@ -590,6 +606,18 @@ const defaultPatchrightExecutor: BuiltinSolverExecutor = {
                 : isUnresolvedChallengePage(title, html);
             if (!stillChallenged) {
               break;
+            }
+            if (!attemptedRecaptcha) {
+              const recaptchaDetection = await detectRecaptchaV2OnPage(
+                page as unknown as import("playwright").Page,
+              ).catch(() => ({ present: false }));
+              if (recaptchaDetection.present) {
+                attemptedRecaptcha = true;
+                const remainingMs = Math.max(15_000, deadline - Date.now());
+                await solveRecaptchaV2InPage(page as unknown as import("playwright").Page, {
+                  timeoutMs: remainingMs,
+                }).catch(() => {});
+              }
             }
             await clickCloudflareFrames(page);
             await page.waitForTimeout(1500);
@@ -714,6 +742,63 @@ const defaultPatchrightExecutor: BuiltinSolverExecutor = {
       }
     });
   },
+
+  async solveRecaptcha(
+    sitekey: string,
+    siteurl: string,
+    timeoutSeconds: number,
+  ): Promise<RecaptchaSolveResult> {
+    const kernelError = getLinuxKernelCompatibilityError();
+    if (kernelError) {
+      throw new BuiltinSolverError(`Built-in reCAPTCHA solver unavailable: ${kernelError}`);
+    }
+    const executablePath = findPlaywrightChromiumExecutable();
+    await assertPublicDnsResolution(siteurl);
+    const { chromium } = await import("patchright");
+    const timeoutMs = Math.max(15_000, timeoutSeconds * 1000);
+
+    return withVirtualDisplay(async (displayEnv) => {
+      const browser = await chromium.launch({
+        headless: false,
+        executablePath,
+        env: displayEnv as Record<string, string>,
+      });
+
+      try {
+        const context = await browser.newContext({ viewport: null, locale: "en-US" });
+        const page = await context.newPage();
+
+        await page.route(siteurl, async (route) => {
+          if (route.request().resourceType() === "document") {
+            await route.fulfill({
+              status: 200,
+              contentType: "text/html; charset=utf-8",
+              body: `<!doctype html><html><head><meta charset="utf-8"></head><body><form><div class="g-recaptcha" data-sitekey="${sitekey}"></div></form></body></html>`,
+            });
+          } else {
+            await route.continue();
+          }
+        });
+
+        await page.goto(siteurl, { waitUntil: "domcontentloaded", timeout: Math.min(20_000, timeoutMs) });
+        await page.addScriptTag({ url: "https://www.google.com/recaptcha/api.js?hl=en" });
+
+        const solved = await solveRecaptchaV2InPage(
+          page as unknown as import("playwright").Page,
+          { timeoutMs },
+        );
+        if (solved.solved && solved.token) {
+          return { token: solved.token, elapsedSeconds: solved.elapsedSeconds };
+        }
+        throw new BuiltinSolverError(
+          solved.reason ??
+            `Built-in reCAPTCHA v2 solver failed for ${safeHostForError(siteurl)}.`,
+        );
+      } finally {
+        await browser.close();
+      }
+    });
+  },
 };
 
 export class BuiltinBrowserSolver {
@@ -784,6 +869,42 @@ export class BuiltinBrowserSolver {
         if (err instanceof BuiltinSolverError) throw err;
         throw new BuiltinSolverError(
           `Built-in Turnstile solver failed for ${targetHost}.`,
+          { cause: err },
+        );
+      }
+    });
+  }
+
+  async solveRecaptcha(
+    sitekey: string,
+    siteurl: string,
+    timeoutSeconds = 90,
+  ): Promise<RecaptchaSolveResult> {
+    const cleanKey = sitekey?.trim();
+    if (!cleanKey || !SITEKEY_PATTERN.test(cleanKey)) {
+      throw new BuiltinSolverError("Invalid reCAPTCHA v2 sitekey.");
+    }
+    const checked = validateSolverTargetUrl(siteurl);
+    if (!checked.ok) {
+      throw new BuiltinSolverError(checked.error);
+    }
+    const targetHost = safeHostForError(checked.url);
+    const executor = testExecutorOverride ?? defaultPatchrightExecutor;
+    const execRecaptcha = executor.solveRecaptcha ?? defaultPatchrightExecutor.solveRecaptcha!;
+
+    return runExclusive(async () => {
+      try {
+        const result = await execRecaptcha(cleanKey, checked.url, timeoutSeconds);
+        if (!result.token || result.token.length < 20) {
+          throw new BuiltinSolverError(
+            `Built-in reCAPTCHA v2 solver returned an empty token for ${targetHost}.`,
+          );
+        }
+        return result;
+      } catch (err) {
+        if (err instanceof BuiltinSolverError) throw err;
+        throw new BuiltinSolverError(
+          `Built-in reCAPTCHA v2 solver failed for ${targetHost}.`,
           { cause: err },
         );
       }
@@ -920,6 +1041,67 @@ export function resolveTurnstileSolver(
       kind: "builtin",
       solve: (sitekey, siteurl, timeoutSeconds) =>
         builtin.solveTurnstile(sitekey, siteurl, timeoutSeconds),
+    };
+  }
+
+  return undefined;
+}
+
+/**
+ * Resolves the active reCAPTCHA v2 solver:
+ * 1. External self-hosted FOSS sidecar (`ABROGARE_RECAPTCHA_SOLVER_URL`) if configured
+ *    (falling back to the built-in local ONNX solver when enabled and external fails).
+ * 2. Built-in local `patchright` + `onnxruntime-node` solver out of the box when enabled.
+ * 3. `undefined` when both are unconfigured/disabled (callers fail closed).
+ */
+export function resolveRecaptchaSolver(
+  env: NodeJS.ProcessEnv = process.env,
+  probe?: BuiltinSolverEnvProbe,
+): RecaptchaChallengeSolver | undefined {
+  const builtinEnabled =
+    isBuiltinSolverEnabled(env) && !getLinuxKernelCompatibilityError(probe);
+  // Always fail loudly on invalid or forbidden commercial CAPTCHA solver URLs
+  // rather than silently swallowing policy violations.
+  const external = getRecaptchaSolverClientFromEnv(env);
+
+  if (external && builtinEnabled) {
+    const builtin = new BuiltinBrowserSolver();
+    return {
+      kind: "external_with_builtin_fallback",
+      transport: "recaptcha-sidecar",
+      async solve(sitekey: string, siteurl: string, timeoutSeconds = 90) {
+        try {
+          return await external.solve(sitekey, siteurl, timeoutSeconds);
+        } catch {
+          try {
+            return await builtin.solveRecaptcha(sitekey, siteurl, timeoutSeconds);
+          } catch (builtinErr) {
+            const targetHost = safeHostForError(siteurl);
+            throw new RecaptchaSolverError(
+              `External reCAPTCHA sidecar and built-in local ONNX solver both failed for ${targetHost}.`,
+              { cause: builtinErr },
+            );
+          }
+        }
+      },
+    };
+  }
+
+  if (external) {
+    return {
+      kind: "external",
+      transport: "recaptcha-sidecar",
+      solve: (sitekey, siteurl, timeoutSeconds) => external.solve(sitekey, siteurl, timeoutSeconds),
+    };
+  }
+
+  if (builtinEnabled) {
+    const builtin = new BuiltinBrowserSolver();
+    return {
+      kind: "builtin",
+      transport: "builtin",
+      solve: (sitekey, siteurl, timeoutSeconds) =>
+        builtin.solveRecaptcha(sitekey, siteurl, timeoutSeconds),
     };
   }
 

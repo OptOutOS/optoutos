@@ -728,6 +728,8 @@ const ALLOWED_SMTP_SEND_CALLERS = new Set([
 const ALLOWED_NETWORK_EGRESS_FILES = new Set([
   "packages/core/src/flaresolverr.ts",
   "packages/core/src/turnstile-solver.ts",
+  "packages/core/src/recaptcha-onnx.ts",
+  "packages/core/src/recaptcha-solver.ts",
   "packages/core/src/email/smtp-transport.ts",
   "packages/core/src/email/imap-transport.ts",
   "apps/web/src/server.ts",
