@@ -212,6 +212,14 @@
             <span class="status-name">Adapters</span>
             <span class="status-val">16 live · 625 dir</span>
           </div>
+          <div id="status-scheduler" class="status-row">
+            <span class="status-dot dot-muted"></span>
+            <span class="status-name">
+              Scheduler
+              <button type="button" class="info-tip" aria-label="About Built-in Scheduler" data-tooltip="Opt-in in-app recurring search-only re-scans and read-only IMAPS reply syncs. Never auto-submits opt-outs or sends emails.">?</button>
+            </span>
+            <span class="status-val">Off</span>
+          </div>
         </div>
       </div>
 
@@ -863,6 +871,53 @@
               <div class="settings-number-row">
                 <input id="setting-idle-minutes" type="number" min="0" max="1440" step="1" placeholder="15">
                 <span class="settings-unit">minutes (0 disables)</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <div class="field-label-row">
+              <h3 class="settings-section-title">Automatic Recurring Re-Scans (Built-in Scheduler)</h3>
+              <span id="setting-source-scheduler" class="badge badge-xs badge-muted">default</span>
+            </div>
+            <p class="field-hint">
+              Runs <strong>search-only</strong> due broker re-checks and read-only IMAPS reply syncs automatically while OptOutOS is unlocked. Never auto-submits opt-outs or sends emails without your review. For unattended scans, set Session Idle Auto-Lock to 0.
+            </p>
+            <div class="field">
+              <label class="checkbox-label">
+                <input id="setting-scheduler-enabled" type="checkbox">
+                <span>Enable automatic background re-scans while unlocked</span>
+              </label>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="setting-scheduler-interval">Check Frequency</label>
+                <select id="setting-scheduler-interval">
+                  <option value="60">Every 1 hour</option>
+                  <option value="360">Every 6 hours (Recommended)</option>
+                  <option value="720">Every 12 hours</option>
+                  <option value="1440">Daily (24 hours)</option>
+                  <option value="10080">Weekly (7 days)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setting-scheduler-recheck-days">Broker Re-Check Cadence</label>
+                <div class="settings-number-row">
+                  <input id="setting-scheduler-recheck-days" type="number" min="7" max="365" step="1" placeholder="100">
+                  <span class="settings-unit">days (7–365)</span>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label class="checkbox-label">
+                <input id="setting-scheduler-sync-imap" type="checkbox" checked>
+                <span>Also check IMAPS inbox for broker deletion replies when mail is configured</span>
+              </label>
+            </div>
+            <div class="field">
+              <div class="field-label-row">
+                <span id="setting-scheduler-status-text" class="field-hint">Scheduler is off.</span>
+                <button type="button" id="btn-scheduler-run-now" class="btn btn-secondary btn-xs">Run Due Checks Now</button>
               </div>
             </div>
           </section>

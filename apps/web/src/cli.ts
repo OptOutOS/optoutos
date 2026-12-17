@@ -67,9 +67,16 @@ if (unlockSource.kind === "passphrase-prompt" && parsed.storePath) {
   process.env.OPTOUTOS_WEB_STORE_PATH = parsed.storePath;
 }
 
+let cleanupServer: (() => void) | undefined;
 const server = start(
   parsed.port,
-  { allowedOrigin, sessionIdleTimeoutMs: parsed.sessionIdleMinutes * 60_000 },
+  {
+    allowedOrigin,
+    sessionIdleTimeoutMs: parsed.sessionIdleMinutes * 60_000,
+    onRegisterCleanup: (fn) => {
+      cleanupServer = fn;
+    },
+  },
   parsed.host,
   tlsMaterial,
 );
@@ -133,6 +140,7 @@ console.log("Press Ctrl+C to stop.");
 
 function shutdown(signal: string): void {
   console.log(`\nReceived ${signal}; shutting down OptOutOS Web UI...`);
+  cleanupServer?.();
   server.close(() => {
     process.exit(0);
   });
