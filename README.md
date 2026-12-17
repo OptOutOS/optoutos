@@ -12,22 +12,20 @@ We chose **Abrogare** as a statement of principle: **privacy should be a right, 
 
 ---
 
-## Why Abrogare is different — avoiding accidental broker data enrichment
+## Why Abrogare is different
 
-Most commercial data-removal services collect a complete, user-verified profile (addresses, phone numbers, emails, relatives, and aliases) and send broad removal requests across their broker list. Even when done in good faith, mass-sending full, truthful profiles creates an unintended side effect: brokers receive **fresh, user-verified data** — including for people they did not previously list, or for records that were stale or inaccurate. A broker may unlist the profile for a while, only for it to reappear later with **more accurate data** as a byproduct of the removal request itself.
+Most commercial data-removal services collect a complete, user-verified profile (addresses, phone numbers, emails, relatives, and aliases) and send broad removal requests across their broker list. Even when done in good faith, mass-sending full profiles creates an unintended side effect: brokers can receive fresh, user-verified data for people they did not previously list or for records that were stale or inaccurate.
 
-**Abrogare takes a different approach:**
+**Abrogare takes a local-first, search-first approach:**
 
-1. **We never send your info to a data broker that does not have you listed.** Every searchable broker is queried first with minimal fields. If no on-device match clears the confidence and evidence gates (`MATCH_CONFIDENCE_THRESHOLD = 0.6`, `MIN_EVIDENCE_WEIGHT = 0.85`), Abrogare fails closed and submits **nothing**. *(For non-public registry or custom brokers with no search interface, Abrogare never sends anything automatically — each request requires explicit user review and transmits strictly minimized name, city/state, and reply-alias fields.)*
-2. **We never send more data than the broker already has.** Searches use minimal `searchFields` only, and removal requests disclose strictly what is required to identify and delete the matched listing — never your full address history, extra phone numbers, relatives, or unused aliases.
-3. **We never correct a broker's inaccurate or incomplete data.** If a broker holds an outdated address, misspelled name, or partial profile, Abrogare does not supply fresh, verified details that could inadvertently fix or enrich their record as a byproduct of opting out.
-4. **Zero central PII server.** Your household's personal data stays in your own local encrypted vault (`AES-256-GCM` + `scrypt`) — never uploaded to a removal vendor's servers.
+1. **No removal request to a searchable broker that does not have you listed.** Every searchable Tier A broker is queried first using minimal `searchFields` (name, plus city/state where the site requires it). If no on-device match clears the confidence and evidence gates (`MATCH_CONFIDENCE_THRESHOLD = 0.6`, `MIN_EVIDENCE_WEIGHT = 0.85`), Abrogare fails closed and submits **no removal request**. *(For non-public registry or custom brokers with no public search interface, Abrogare never sends anything automatically — each request requires explicit per-broker user review and acknowledgement.)*
+2. **Minimized deletion disclosures (never a full-profile dump).** Deletion emails omit street addresses, ZIP codes, dates of birth, phone numbers, middle names, relatives, and unused former names, and show an exact preview of fields included vs. withheld before sending. *(Strict observed-only payload enforcement so removal requests never supply newer city/state or legal names than what a broker's listing actually displayed is tracked next in Spec 011.)*
+3. **Zero central PII server.** Your household's personal data stays in your own local encrypted vault (`AES-256-GCM` + `scrypt`) — never uploaded to a removal vendor's servers, with zero telemetry or analytics.
 
 | Practice | Typical commercial removal services | Abrogare |
 |---|---|---|
-| **Brokers that don't list you** | Often included in broad removal sweeps | **Never contacted** unless an on-device match clears the gate (or you explicitly opt in for a non-public broker) |
-| **Data sent per request** | Often a broad, user-verified profile (addresses, phones, emails, aliases) | **Strictly minimal** — never more than the broker already has or requires to delete the matched record |
-| **Side-effect enrichment of stale or wrong records** | Can happen as a byproduct of sending full, truthful removal requests | **Avoided by design** — never sends extra or corrected personal details |
+| **Brokers that don't list you** | Often included in broad removal sweeps | **No removal request sent** unless an on-device match clears the gate (or you explicitly opt in for a non-public broker) |
+| **Data sent per removal email** | Often a broad, user-verified profile (addresses, phones, emails, aliases) | **Minimized by default** — street, ZIP, DOB, phones, middle name, relatives, and unused former names are withheld |
 | **Where your household PII lives** | Vendor's central servers (recurring subscription) | **Your own local encrypted vault** (FOSS, local-first, AGPL-3.0) |
 
 ---
@@ -35,7 +33,7 @@ Most commercial data-removal services collect a complete, user-verified profile 
 ## Key principles
 
 1. **Zero central PII server.** Your household store is encrypted locally in your vault with AES-256-GCM + `scrypt` (`N=32768`, 32 MiB/derivation).
-2. **Search-first, anti-enrichment privacy minimization.** Minimal `searchFields` only, local scoring against your household profile, strict fail-closed confidence (`0.6`) and evidence (`0.85`) gates, and zero disclosure of unused former names or extra household details.
+2. **Search-first privacy minimization.** Minimal `searchFields` only, local scoring against your household profile, strict fail-closed confidence (`0.6`) and evidence (`0.85`) gates, and withheld sensitive profile fields on deletion emails.
 3. **Built-in out-of-the-box challenge handling — zero paid CAPTCHA APIs.** An on-demand, locally run `patchright` browser solver (headed Chromium under ephemeral `Xvfb` with strict SSRF validation and zero access to household vault data) handles Cloudflare JS and Turnstile challenges out of the box on Linux kernels `>= 3.17`, macOS, and Windows. Older NAS kernels (`< 3.17`, such as Synology DS916+) are auto-detected and can use the optional internal FlareSolverr sidecar. Paid third-party CAPTCHA APIs (2Captcha, CapSolver, etc.) are permanently banned.
 4. **Hardened by default.** The Web UI defaults to HTTPS (`ABROGARE_TLS=auto` with persisted ECDSA P-256 self-signed cert), loopback binding (`127.0.0.1:4173`), `HttpOnly; SameSite=Strict; Secure` session cookies, 15-minute sliding inactivity auto-lock, strict CSP/Origin guards, and CIS-hardened Docker containers (`USER pwuser`, `cap_drop: [ALL]`, `read_only: true`, `no-new-privileges:true`).
 5. **PII-free audit logs.** Run logs (`.runs.jsonl`) and one-click **Copy Summary / Export JSON** exports store only UUIDs, broker slugs, statuses, timestamps, candidate counts, and scores — never names, addresses, phones, emails, or profile URLs.
