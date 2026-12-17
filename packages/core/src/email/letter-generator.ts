@@ -23,6 +23,32 @@ export class MatchThresholdError extends Error {
   }
 }
 
+export class NonPublicBrokerAcknowledgementError extends Error {
+  constructor() {
+    super(
+      "Explicit acknowledgement (acknowledgeNonPublicBroker: true) is required before drafting a deletion request to a non-public registry or custom broker.",
+    );
+    this.name = "NonPublicBrokerAcknowledgementError";
+  }
+}
+
+export interface DraftRegistryDeletionEmailInput {
+  brokerId: string;
+  brokerName: string;
+  legalEntityName?: string;
+  complianceEmail: string;
+  person: PiiProfile;
+  /** Must be explicitly true; fails closed to prevent accidental blind emailing. */
+  acknowledgeNonPublicBroker: boolean;
+  /** Optional CalPrivacy Data Broker Registry ID for Tier B citations. */
+  cppaBrokerId?: string;
+  jurisdictionId?: string;
+  referenceId?: string;
+  authorizationRole?: AuthorizationRole;
+  writtenPermissionOnFile?: boolean;
+  replyToEmail?: string;
+}
+
 export interface DraftRemovalEmailInput {
   brokerId: string;
   brokerName: string;
@@ -324,6 +350,59 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
     "Any details supplied in this request may be used solely to locate and delete or suppress the identified record. They must not be used to create, enrich, or sell a profile, or for any other purpose.",
     "",
     `Please provide written confirmation of deletion or suppression within ${jurisdiction.responseDeadlineDays} days, referencing [${referenceId}].`,
+    "",
+    `Request reference: [${referenceId}]`,
+  ].join("\n");
+
+  return commonDraft(referenceId, to, subject, body, jurisdiction, disclosure, auth.capacityNote);
+}
+
+/**
+ * Draft a strictly privacy-minimized deletion and opt-out request for a
+ * non-public state-registered (Tier B) or user-added custom broker that does
+ * not expose a public searchable directory.
+ *
+ * Requires explicit `acknowledgeNonPublicBroker: true` and never includes DOB,
+ * street address, phone, or relatives.
+ */
+export function draftRegistryDeletionEmail(
+  input: DraftRegistryDeletionEmailInput,
+): EmailLetterDraft {
+  if (input.acknowledgeNonPublicBroker !== true) {
+    throw new NonPublicBrokerAcknowledgementError();
+  }
+
+  const to = validateComplianceEmail(input.complianceEmail);
+  const replyEmail = validateReplyEmail(input.person, input.replyToEmail);
+  const referenceId =
+    input.referenceId === undefined
+      ? generateReferenceId()
+      : validateReferenceId(input.referenceId);
+  const jurisdiction = resolveJurisdiction(input.jurisdictionId, input.person.addresses);
+  const disclosure = buildDisclosure(input.person, replyEmail, undefined);
+  const location = hasLocation(input.person.addresses[0])
+    ? ` City/state for identification is ${locationText(input.person.addresses[0]!)}.`
+    : "";
+  const entityName = input.legalEntityName ?? input.brokerName;
+  const registryNote = input.cppaBrokerId
+    ? ` (California Data Broker Registry ID ${input.cppaBrokerId.trim()})`
+    : "";
+  const auth = authorizationFraming(
+    input.person,
+    input.authorizationRole,
+    input.writtenPermissionOnFile,
+  );
+  const subject = `Data Deletion and Do-Not-Sell/Share Request [${referenceId}]`;
+  const body = [
+    `To the ${entityName} Privacy / Compliance Team,`,
+    "",
+    `I am submitting a request ${auth.initialClause}under ${jurisdiction.statuteName} (${jurisdiction.citation}) regarding any personal information held, sold, or shared by ${entityName}${registryNote}. ${jurisdiction.legalDemandText}`,
+    "",
+    `Please delete all personal information associated with ${input.person.firstName} ${input.person.lastName} and add this individual to your suppression / do-not-sell-or-share list, using ${replyEmail} as the reply-to contact.${location}`,
+    "",
+    "If you hold no records for this individual, please confirm that in writing and do not create, retain, enrich, or sell any profile from the information in this request.",
+    "",
+    `Please provide written confirmation within ${jurisdiction.responseDeadlineDays} days, referencing [${referenceId}].`,
     "",
     `Request reference: [${referenceId}]`,
   ].join("\n");

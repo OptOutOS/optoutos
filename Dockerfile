@@ -50,6 +50,7 @@ RUN npm ci --no-audit --no-fund --maxsockets=4
 
 COPY packages/core/tsconfig.json ./packages/core/
 COPY packages/core/src ./packages/core/src
+COPY packages/core/data ./packages/core/data
 COPY apps/web/tsconfig.json ./apps/web/
 COPY apps/web/src ./apps/web/src
 COPY apps/web/public ./apps/web/public
@@ -85,6 +86,7 @@ COPY --from=deps-prod --chown=pwuser:pwuser /app/node_modules ./node_modules
 COPY --from=deps-prod --chown=pwuser:pwuser /app/packages/core/package.json ./packages/core/
 COPY --from=deps-prod --chown=pwuser:pwuser /app/apps/web/package.json ./apps/web/
 COPY --from=builder --chown=pwuser:pwuser /app/packages/core/dist ./packages/core/dist
+COPY --from=builder --chown=pwuser:pwuser /app/packages/core/data ./packages/core/data
 COPY --from=builder --chown=pwuser:pwuser /app/apps/web/dist ./apps/web/dist
 COPY --from=builder --chown=pwuser:pwuser /app/apps/web/public ./apps/web/public
 

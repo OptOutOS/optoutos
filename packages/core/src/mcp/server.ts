@@ -6,6 +6,8 @@ import {
   getBrokerAdapter,
   listBrokerIds,
 } from "../brokers/registry.js";
+import { resolveActiveTierBCatalog } from "../brokers/catalog.js";
+import { isBrokerExcluded } from "../people/catalog-commands.js";
 import { runRemoval } from "../brokers/engine.js";
 import { BrokerThrottler } from "../brokers/throttler.js";
 import type { BrokerAdapter } from "../brokers/types.js";
@@ -199,6 +201,9 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
       },
     },
     async () => {
+      const ctx = deps.getUnlockedContext();
+      const household = ctx ? await ctx.store.load() : null;
+      const tierBCatalog = resolveActiveTierBCatalog(household);
       const brokers = listBrokerIds().map((brokerId) => {
         const adapter = resolveAdapter(brokerId);
         return {
@@ -213,7 +218,15 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
           recheckIntervalDays: getRecheckIntervalDays(brokerId),
         };
       });
-      return safePayloadResult({ count: brokers.length, brokers }, null);
+      const catalogSummary = {
+        tierACount: brokers.length,
+        tierBCount: tierBCatalog.recordCount,
+        tierBEmailableCount: tierBCatalog.entries.filter((e) => Boolean(e.complianceEmail)).length,
+        tierBLastModified: tierBCatalog.lastModified,
+        customBrokerCount: household ? (household.customBrokers?.length ?? 0) : null,
+        excludedBrokerCount: household ? (household.excludedBrokers?.length ?? 0) : null,
+      };
+      return safePayloadResult({ count: brokers.length, brokers, catalogSummary }, household);
     },
   );
 
@@ -333,12 +346,48 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
           };
         });
 
+        const tierASet = new Set(brokerIds);
+        let tierBTracked = 0;
+        let customTracked = 0;
+        let registryPending = 0;
+        let registryDone = 0;
+        let registryOverdue = 0;
+        for (const [trackedId, history] of Object.entries(person.brokerRunHistory)) {
+          if (tierASet.has(trackedId) || !history.emailRequest) continue;
+          const sanitized = sanitizeEmailRequestForMcp(history.emailRequest, now);
+          if (trackedId.startsWith("custom-")) {
+            customTracked += 1;
+          } else {
+            tierBTracked += 1;
+          }
+          if (
+            sanitized.state === "done_claimed" ||
+            sanitized.state === "no_record"
+          ) {
+            registryDone += 1;
+          } else {
+            registryPending += 1;
+          }
+          if (sanitized.isOverdue) {
+            registryOverdue += 1;
+            overdueEmailRequests += 1;
+          }
+        }
+
         peopleSummaries.push({
           personKey: opaque.personKey,
           personRef: opaque.personRef,
           dueBrokersCount,
           statusCounts,
           brokers,
+          registryRequests: {
+            totalTracked: tierBTracked + customTracked,
+            tierBTracked,
+            customTracked,
+            pendingCount: registryPending,
+            doneCount: registryDone,
+            overdueCount: registryOverdue,
+          },
         });
       }
 
@@ -397,18 +446,29 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
         personMap = buildOpaquePersonMap(household);
       }
 
+      if (brokerId && brokerId.startsWith("custom-")) {
+        return errorResult(
+          "invalid_broker_id",
+          "Filtering by individual custom broker IDs is prohibited on Tier 1 MCP; use 'custom_broker' instead.",
+        );
+      }
+
       const logger = new JsonlRunLogger(logPath);
       const allEntries = await logger.readAll();
+      const normalized = allEntries.map((entry) => ({
+        entry,
+        safeBroker: entry.broker.startsWith("custom-") ? "custom_broker" : entry.broker,
+      }));
       const filtered = brokerId
-        ? allEntries.filter((e) => e.broker === brokerId)
-        : allEntries;
+        ? normalized.filter((item) => item.safeBroker === brokerId)
+        : normalized;
       const sliced = filtered.slice(-limit).reverse();
 
-      const entries = sliced.map((entry) => {
+      const entries = sliced.map(({ entry, safeBroker }) => {
         const mapped = personMap.get(entry.personId);
         return {
           personKey: mapped?.personKey ?? `ref_${entry.personId.slice(0, 8)}`,
-          broker: entry.broker,
+          broker: safeBroker,
           status: entry.status,
           timestamp: entry.timestamp,
           evidence: sanitizeAuditEvidenceForMcp(entry.evidence),
@@ -495,6 +555,19 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
           for (const brokerId of targetBrokerIds) {
             const adapter = resolveAdapter(brokerId);
             if (!adapter) continue;
+
+            if (isBrokerExcluded(household, brokerId)) {
+              results.push({
+                personKey: opaque.personKey,
+                brokerId,
+                status: "skipped_excluded",
+                candidatesFound: 0,
+                eligibleMatchCount: 0,
+                bestScoreBand: "none",
+                skippedDueReason: "excluded",
+              });
+              continue;
+            }
 
             if (!force && !isDue(person, brokerId, now)) {
               results.push({
