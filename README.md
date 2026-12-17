@@ -6,7 +6,7 @@ Free, open-source (AGPL-3.0), local-first personal data-broker removal platform.
 
 ### Why the name "Abrogare"?
 
-***Abrogare*** *(Latin: to repeal, annul, or revoke — the root of the English word "abrogate").*
+***Abrogare*** *(Latin: to formally repeal, annul, or revoke by right or law — the root of the English word "abrogate").*
 
 We chose **Abrogare** as a statement of principle: **privacy should be a right, not a favor you ask brokers for or a subscription you rent from a third party.** In practice, outside a few jurisdictions (such as California), most US data brokers face little legal recourse if they relist you later — removals are often temporary until laws change, which is why Abrogare includes scheduled re-checks. The goal is to keep pulling your listings down on your own machine without handing brokers or removal vendors more of your personal data in the process.
 
