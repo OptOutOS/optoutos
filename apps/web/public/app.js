@@ -825,6 +825,7 @@ function statusTone(status) {
     case "dry_run_match_found":
       return "sky";
     case "requires_manual_verification":
+    case "requires_extra_data_approval":
     case "pending":
       return "amber";
     case "failed":
@@ -843,6 +844,7 @@ const STATUS_LABEL_OVERRIDES = {
   done_claimed: "Done (Broker Claim)",
   no_record: "No Record Claimed",
   final_notice_sent: "Final Notice Sent",
+  requires_extra_data_approval: "Blocked: Extra PII Demanded",
 };
 
 const EMAIL_FIELD_LABELS = {
@@ -3295,7 +3297,12 @@ function renderBrokerDetails(col, result, row) {
       cand.textContent = `${c.observedName || "Candidate"}${loc ? ` · ${loc}` : ""}`;
       col.appendChild(cand);
     }
-  } else if (result.status === "requires_manual_verification" && result.evidence && result.evidence.reason) {
+  } else if (
+    (result.status === "requires_manual_verification" ||
+      result.status === "requires_extra_data_approval") &&
+    result.evidence &&
+    result.evidence.reason
+  ) {
     const reasonEl = document.createElement("div");
     reasonEl.className = "broker-sub-detail";
     reasonEl.textContent = String(result.evidence.reason);
@@ -3952,6 +3959,7 @@ const settingFlaresolverrUrl = document.getElementById("setting-flaresolverr-url
 const settingFlaresolverrTimeout = document.getElementById("setting-flaresolverr-timeout");
 const settingTurnstileUrl = document.getElementById("setting-turnstile-url");
 const settingPaywallBypass = document.getElementById("setting-paywall-bypass");
+const settingStrictNameOnly = document.getElementById("setting-strict-name-only");
 const settingIdleMinutes = document.getElementById("setting-idle-minutes");
 const settingThrottleMinDelayS = document.getElementById("setting-throttle-min-delay-s");
 const settingThrottleJitterS = document.getElementById("setting-throttle-jitter-s");
@@ -4032,6 +4040,9 @@ function populateSettingsForm(data) {
   settingFlaresolverrTimeout.value = String(Math.round((eff.flaresolverrTimeoutMs || 90000) / 1000));
   settingTurnstileUrl.value = eff.turnstileSolverUrl || "";
   settingPaywallBypass.checked = Boolean(eff.allowPaywallBypass);
+  if (settingStrictNameOnly) {
+    settingStrictNameOnly.checked = Boolean(eff.strictNameOnlySearch);
+  }
   settingIdleMinutes.value = String(eff.sessionIdleMinutes ?? 15);
 
   setSourceBadge("setting-source-builtin-solver", src.builtinSolverEnabled);
@@ -4039,6 +4050,7 @@ function populateSettingsForm(data) {
   setSourceBadge("setting-source-timeout", src.flaresolverrTimeoutMs);
   setSourceBadge("setting-source-turnstile", src.turnstileSolverUrl);
   setSourceBadge("setting-source-paywall", src.allowPaywallBypass);
+  setSourceBadge("setting-source-strict-name-only", src.strictNameOnlySearch);
   setSourceBadge("setting-source-idle", src.sessionIdleMinutes);
   setSourceBadge("setting-source-scheduler", src.scheduler);
   setSourceBadge("setting-source-throttle", src.brokerThrottle);
@@ -4305,6 +4317,7 @@ if (settingsResetButton) {
           flaresolverrTimeoutMs: null,
           turnstileSolverUrl: null,
           allowPaywallBypass: null,
+          strictNameOnlySearch: null,
           sessionIdleMinutes: null,
           brokerThrottle: null,
           scheduler: null,
@@ -4413,6 +4426,7 @@ if (settingsForm) {
           flaresolverrTimeoutMs: Math.round(timeoutSec * 1000),
           turnstileSolverUrl: settingTurnstileUrl.value.trim() || null,
           allowPaywallBypass: Boolean(settingPaywallBypass.checked),
+          strictNameOnlySearch: Boolean(settingStrictNameOnly && settingStrictNameOnly.checked),
           sessionIdleMinutes: Math.round(idleMin),
           brokerThrottle: {
             minDelayMs: Math.round(minDelaySec * 1000),

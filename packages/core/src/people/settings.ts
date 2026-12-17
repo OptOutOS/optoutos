@@ -9,7 +9,10 @@ import {
 import { DEFAULT_RECHECK_INTERVAL_DAYS } from "../scheduling/scheduler.js";
 import { DEFAULT_FLARESOLVERR_TIMEOUT_MS, getFlareSolverrTimeoutFromEnv } from "../flaresolverr.js";
 import { isBuiltinSolverEnabled } from "../builtin-solver.js";
-import { readAllowPaywallBypassFromEnv } from "../brokers/engine.js";
+import {
+  readAllowPaywallBypassFromEnv,
+  readStrictNameOnlySearchFromEnv,
+} from "../brokers/engine.js";
 import { readAppEnv } from "../env.js";
 import {
   DEFAULT_BROKER_JITTER_MS,
@@ -76,6 +79,7 @@ export interface EffectiveSettings {
   flaresolverrTimeoutMs: number;
   turnstileSolverUrl: string | null;
   allowPaywallBypass: boolean;
+  strictNameOnlySearch: boolean;
   sessionIdleMinutes: number;
   emailTransport: EffectiveEmailTransportSettings;
   brokerThrottle: EffectiveBrokerThrottleSettings;
@@ -86,6 +90,7 @@ export interface EffectiveSettings {
     flaresolverrTimeoutMs: SettingSource;
     turnstileSolverUrl: SettingSource;
     allowPaywallBypass: SettingSource;
+    strictNameOnlySearch: SettingSource;
     sessionIdleMinutes: SettingSource;
     emailTransport: SettingSource;
     brokerThrottle: SettingSource;
@@ -132,6 +137,7 @@ export interface HouseholdSettingsPatch {
   flaresolverrTimeoutMs?: number | null;
   turnstileSolverUrl?: string | null;
   allowPaywallBypass?: boolean | null;
+  strictNameOnlySearch?: boolean | null;
   sessionIdleMinutes?: number | null;
   emailTransport?: EmailTransportSettingsPatch | null;
   brokerThrottle?: BrokerThrottleSettingsPatch | null;
@@ -435,6 +441,12 @@ export async function updateHouseholdSettings(
     else next.allowPaywallBypass = val;
   }
 
+  if ("strictNameOnlySearch" in patch) {
+    const val = patch.strictNameOnlySearch;
+    if (val === null || val === undefined) delete next.strictNameOnlySearch;
+    else next.strictNameOnlySearch = val;
+  }
+
   if ("sessionIdleMinutes" in patch) {
     const val = patch.sessionIdleMinutes;
     if (val === null || val === undefined) delete next.sessionIdleMinutes;
@@ -657,6 +669,16 @@ export function resolveEffectiveSettings(
         ? "env"
         : "default";
 
+  const envStrictNameOnlyRaw = readAppEnv("STRICT_NAME_ONLY_SEARCH", env)?.trim();
+  const strictNameOnlySearch =
+    saved?.strictNameOnlySearch ?? readStrictNameOnlySearchFromEnv(env);
+  const strictNameOnlySearchSource: SettingSource =
+    saved?.strictNameOnlySearch !== undefined
+      ? "vault"
+      : envStrictNameOnlyRaw
+        ? "env"
+        : "default";
+
   const envIdleRaw = readAppEnv("SESSION_IDLE_MINUTES", env)?.trim();
   const envIdleParsed =
     envIdleRaw !== undefined && /^\d+$/.test(envIdleRaw) ? Number(envIdleRaw) : undefined;
@@ -778,6 +800,7 @@ export function resolveEffectiveSettings(
     flaresolverrTimeoutMs,
     turnstileSolverUrl,
     allowPaywallBypass,
+    strictNameOnlySearch,
     sessionIdleMinutes,
     emailTransport,
     brokerThrottle,
@@ -788,6 +811,7 @@ export function resolveEffectiveSettings(
       flaresolverrTimeoutMs: flaresolverrTimeoutSource,
       turnstileSolverUrl: turnstileSolverSource,
       allowPaywallBypass: allowPaywallBypassSource,
+      strictNameOnlySearch: strictNameOnlySearchSource,
       sessionIdleMinutes: sessionIdleSource,
       emailTransport: emailTransportSource,
       brokerThrottle: brokerThrottleSource,

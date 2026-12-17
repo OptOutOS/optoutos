@@ -24,11 +24,16 @@ Read the canonical document for your area instead of guessing:
 
 Always obey these rules; never weaken or bypass them:
 
-1. **Preserve the privacy-minimization gate (`packages/core/src/brokers/engine.ts`).**
+1. **Preserve the privacy-minimization & anti-enrichment gate (`packages/core/src/brokers/engine.ts`, `packages/core/src/brokers/anti-enrichment.ts`).**
    Never submit a web form or email deletion letter unless an on-device match
    cleared `MATCH_CONFIDENCE_THRESHOLD` (`0.6`) and `MIN_EVIDENCE_WEIGHT`
-   (`0.85`). Send only minimal `searchFields` during search. Keep
-   `RATE_LIMIT_COOLDOWN` failing closed with `transport: "none"` and zero PII sent.
+   (`0.85`). Enforce `SEARCH_FIELDS_ALLOWLIST` during search (former-name
+   queries are always name-only). Construct Tier A removal payloads strictly
+   from broker-observed fields via `ObservedRemovalTarget` +
+   `assertAntiEnrichmentBoundary()` (never correct typos, leak current
+   city/state or married surnames, or fill unobserved web-form fields without
+   explicit approval). Keep `RATE_LIMIT_COOLDOWN` failing closed with
+   `transport: "none"` and zero PII sent.
 2. **Never commit or log real PII or secrets.**
    Always use synthetic identities (`@example.com`, John Smith, Zaphod
    Beeblebrox) in tests and sanitized fixtures. Never write PII-shaped URLs,

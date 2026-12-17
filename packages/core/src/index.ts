@@ -6,6 +6,7 @@ export * from "./turnstile-solver.js";
 export * from "./builtin-solver.js";
 export * from "./turnstile-page-helper.js";
 export * from "./brokers/types.js";
+export * from "./brokers/anti-enrichment.js";
 export * from "./brokers/us-states.js";
 export * from "./brokers/matching.js";
 export * from "./brokers/detection.js";

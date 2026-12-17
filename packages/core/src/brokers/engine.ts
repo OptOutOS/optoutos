@@ -19,6 +19,13 @@ import {
   type MatchScoreResult,
 } from "./matching.js";
 import type { BrokerThrottler } from "./throttler.js";
+import {
+  buildMinimizedSearchProfile,
+  buildObservedFormProfile,
+  computeUnobservedRequiredFields,
+  toBrokerReplyContact,
+  validateSearchFieldsAllowlist,
+} from "./anti-enrichment.js";
 
 const ALL_PII_FIELDS: readonly PiiField[] = [
   "firstName",
@@ -119,6 +126,17 @@ export function readAllowPaywallBypassFromEnv(
 }
 
 /**
+ * Reads the global strict name-only search toggle from the environment
+ * (`ABROGARE_STRICT_NAME_ONLY_SEARCH=1` or `true`). Defaults to false.
+ */
+export function readStrictNameOnlySearchFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = readAppEnv("STRICT_NAME_ONLY_SEARCH", env)?.trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+/**
  * The single required entry point for running a removal against a broker.
  *
  * PRIVACY-MINIMIZATION RULE (see types.ts docstring on BrokerAdapter):
@@ -199,6 +217,21 @@ export interface RunRemovalOptions {
 
   /** Optional AbortSignal to cancel mid-throttle sleeps immediately. */
   signal?: AbortSignal;
+
+  /**
+   * When true, omits `addresses` (city/state) from primary Tier A search
+   * queries as well, sending strictly name-only search queries on every
+   * name-searchable adapter (Spec 011 AC-5). Defaults to false.
+   */
+  strictNameOnlySearch?: boolean;
+
+  /**
+   * Explicit per-request approval to run an adapter's web-form `optOut()` even
+   * when `adapter.requiredFields` demands PII fields not visibly observed on
+   * the matched `SearchCandidate` (Spec 011 AC-4). Defaults to false (fail
+   * closed with `status: "requires_extra_data_approval"` and 0 bytes sent).
+   */
+  allowExtraFields?: boolean;
 }
 
 export async function runRemoval(
@@ -214,6 +247,8 @@ export async function runRemoval(
     dismissedCandidates,
     throttler,
     signal,
+    strictNameOnlySearch = false,
+    allowExtraFields = false,
   } = options;
   const timestamp = new Date().toISOString();
 
@@ -235,8 +270,19 @@ export async function runRemoval(
     };
   }
 
-  const searchFields = adapter.searchFields ?? DEFAULT_SEARCH_FIELDS;
-  const minimalProfile = pickPiiFields(fullProfile, searchFields);
+  const declaredSearchFields = adapter.searchFields ?? DEFAULT_SEARCH_FIELDS;
+  const allowedSearchFields = validateSearchFieldsAllowlist(
+    adapter.brokerId,
+    declaredSearchFields,
+  );
+  const searchFields =
+    strictNameOnlySearch && allowedSearchFields.includes("lastName")
+      ? allowedSearchFields.filter((field) => field !== "addresses")
+      : allowedSearchFields;
+  // Strip street and ZIP from addresses before calling adapter.search() so no
+  // search adapter can ever accidentally read home street or ZIP even when
+  // "addresses" (city/state) is in searchFields.
+  const minimalProfile = buildMinimizedSearchProfile(fullProfile, searchFields);
   const requestDisclosure = buildRequestDisclosure(
     adapter,
     fullProfile,
@@ -331,8 +377,9 @@ export async function runRemoval(
 
     for (const variant of secondaryVariants) {
       if (signal?.aborted) break;
+      // Anti-enrichment (Spec 011 AC-5): secondary former/maiden-name queries
+      // are strictly name-only — never pair a maiden name with current city/state.
       const variantMinimal: Partial<PiiProfile> = {
-        ...minimalProfile,
         ...(searchFields.includes("firstName") ? { firstName: variant.firstName } : {}),
         lastName: variant.lastName,
       };
@@ -486,7 +533,51 @@ export async function runRemoval(
   }
 
   const removalFields = adapter.requiredFields;
-  const removalProfile = pickPiiFields(fullProfile, removalFields);
+  const unobservedFields = computeUnobservedRequiredFields(removalFields, selected.candidate);
+  const extraFieldsExplicitlyBound = allowExtraFields && Boolean(candidateId?.trim());
+  if (unobservedFields.length > 0 && !extraFieldsExplicitlyBound) {
+    const blockedDisclosure = buildRequestDisclosure(
+      adapter,
+      fullProfile,
+      {},
+      [],
+      "opt_out",
+      { transport: "none", targetUrl: adapter.optOutUrl },
+    );
+    const approvalHint =
+      allowExtraFields && !candidateId?.trim()
+        ? " Extra-field approval requires targeting an explicit candidateId (single listing)."
+        : "";
+    return {
+      broker: adapter.brokerId,
+      status: "requires_extra_data_approval",
+      timestamp,
+      evidence: {
+        unobservedFieldsDemanded: unobservedFields.join(","),
+        ...(adapter.complianceEmail ? { complianceEmail: adapter.complianceEmail } : {}),
+        reason:
+          `Web opt-out form requires field(s) not displayed on the broker's listing (${unobservedFields.join(", ")}). ` +
+          `Refused to enrich broker data (0 opt-out bytes transmitted). Use the observed-only compliance email or explicitly approve extra fields for this specific listing.${approvalHint}`,
+      },
+      matchDetails: selected,
+      scoredCandidates: scored,
+      requestDisclosure: {
+        ...blockedDisclosure,
+        transport: "none",
+        fieldsSent: [],
+        valuesSent: {},
+      },
+    };
+  }
+
+  // Anti-enrichment (Spec 011 AC-4): when running without explicit single-listing
+  // allowExtraFields approval, build the form payload strictly from broker-observed
+  // fields + reply contact — NEVER pass vault current street/ZIP/phone/name values!
+  const replyEmail = fullProfile.emails[0]?.trim();
+  const safeReplyContact = replyEmail ? toBrokerReplyContact(replyEmail) : undefined;
+  const removalProfile = extraFieldsExplicitlyBound
+    ? pickPiiFields(fullProfile, removalFields)
+    : buildObservedFormProfile(selected.candidate, safeReplyContact);
   const optOutDisclosure = buildRequestDisclosure(
     adapter,
     fullProfile,
@@ -497,10 +588,19 @@ export async function runRemoval(
   );
 
   const result = await adapter.optOut(page, removalProfile, selected.candidate);
+  const finalDisclosure =
+    result.status === "requires_extra_data_approval"
+      ? {
+          ...optOutDisclosure,
+          transport: "none" as const,
+          fieldsSent: [] as PiiField[],
+          valuesSent: {},
+        }
+      : optOutDisclosure;
   return {
     ...result,
     matchDetails: selected,
     scoredCandidates: scored,
-    requestDisclosure: optOutDisclosure,
+    requestDisclosure: finalDisclosure,
   };
 }

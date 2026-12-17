@@ -1,16 +1,21 @@
 # Roadmap
 
 Where Abrogare actually stands, and what's next. Updated 2026-12-17
-(PRs #62–#94 + Specs `005`–`007` — SAST/Gitleaks/Trivy/CodeQL `security-extended`
-hardening, automated TLS SMTP/IMAPS email transport, built-in `patchright`
-Cloudflare & Turnstile solver, per-broker request throttling and cooldowns,
-Tier 1 PII-free MCP server (`stdio` + opt-in TLS Streamable HTTP, Spec
-`004`), Two-Tier Broker Catalog with 625 official CalPrivacy Data Broker
-Registry entries + encrypted custom brokers & exclusions (Spec `005`),
-built-in opt-in recurring scheduler (Spec `006`), first-class CalPrivacy /
-CPPA & California Delete Act compliance (`docs/PRIVACY_COMPLIANCE.md`, Spec
-`007`), 15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`), and
-repo-native AI SDLC / Spec-First SDD harness).
+(PRs #62–#98 + Specs `005`–`011` — SAST/Gitleaks/Trivy/CodeQL
+`security-extended` hardening, automated TLS SMTP/IMAPS email transport,
+built-in `patchright` Cloudflare & Turnstile solver, per-broker request
+throttling and cooldowns, Tier 1 PII-free MCP server (`stdio` + opt-in TLS
+Streamable HTTP, Spec `004`), Two-Tier Broker Catalog with 625 official
+CalPrivacy Data Broker Registry entries + encrypted custom brokers &
+exclusions (Spec `005`), built-in opt-in recurring scheduler (Spec `006`),
+first-class CalPrivacy / CPPA & California Delete Act compliance
+(`docs/PRIVACY_COMPLIANCE.md`, Spec `007`), former/maiden-name aliases
+(Spec `008`), Privacy Command Dashboard & Needs You Inbox (Spec `009`),
+rebrand to Abrogare (Spec `010`), Anti-Enrichment & Observed-Only Disclosure
+Gate (Spec `011`), 15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`),
+and repo-native AI SDLC / Spec-First SDD harness; **Spec `012` — Built-In
+Local ONNX reCAPTCHA v2 Solver + Optional FOSS Sidecar for `search()` and
+`optOut()` — queued next on Issue #12**).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for what still separates pre-alpha from a v0.1 release.
 

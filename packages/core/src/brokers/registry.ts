@@ -58,3 +58,7 @@ export function listBrokerIds(): string[] {
 export function getBrokerAdapter(brokerId: string): BrokerAdapter | undefined {
   return registry.get(brokerId)?.();
 }
+
+export function listBrokerAdapters(): BrokerAdapter[] {
+  return listBrokerIds().map((id) => registry.get(id)!());
+}

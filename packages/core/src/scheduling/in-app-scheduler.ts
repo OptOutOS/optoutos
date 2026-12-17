@@ -377,6 +377,7 @@ export class InAppScheduler {
                 page,
                 dryRun: true, // HARDCODED: In-app scheduler NEVER submits opt-outs automatically.
                 allowPaywallBypass: effective.allowPaywallBypass,
+                strictNameOnlySearch: effective.strictNameOnlySearch,
                 recheckIntervalDays: this.config.recheckIntervalDays,
                 signal: controller.signal,
                 serializeSave: this.options.serializeSave,

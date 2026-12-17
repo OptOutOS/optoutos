@@ -402,7 +402,11 @@ export class ThatsThemAdapter implements BrokerAdapter {
     }
   }
 
-  async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
+  async optOut(
+    page: Page,
+    profile: Partial<PiiProfile>,
+    candidate?: SearchCandidate,
+  ): Promise<RemovalResult> {
     const timestamp = new Date().toISOString();
 
     if (!profile.firstName || !profile.lastName) {
@@ -460,9 +464,10 @@ export class ThatsThemAdapter implements BrokerAdapter {
       );
     }
 
-    const fullName = [profile.firstName, profile.middleName, profile.lastName]
-      .filter(Boolean)
-      .join(" ");
+    const observedName = candidate?.observedName?.trim();
+    const fullName =
+      observedName ||
+      [profile.firstName, profile.lastName].filter(Boolean).join(" ");
 
     await nameField.fill(fullName);
     await page.locator("#street").fill(address.street);
