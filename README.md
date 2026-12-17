@@ -4,14 +4,38 @@
 
 Free, open-source (AGPL-3.0), local-first personal data-broker removal platform. *(Formerly **OptOutOS** — existing `OPTOUTOS_*` environment variables and `~/.optoutos` encrypted vaults remain supported automatically.)*
 
-Commercial data-removal services charge recurring subscriptions and require handing your most sensitive personal information to a central cloud server. Abrogare flips that model: your household's personal data stays encrypted on your own device (or in your own Bitwarden Secrets Manager vault), broker searches send only the minimum fields needed to check whether a listing exists, and **no removal request is ever sent unless an on-device match clears the confidence gate**.
+### Why the name "Abrogare"?
+
+***Abrogare*** *(Latin: to formally repeal, annul, or revoke by right or law — the root of the English word "abrogate").*
+
+We chose **Abrogare** because getting your personal information off data brokers should not mean begging for favors, handing a third-party SaaS company your family's entire identity, or paying an endless subscription for temporary suppression. **Privacy is a right** — you are formally revoking a broker's claim to your personal data, on your own machine, under your own control.
+
+---
+
+## Why Abrogare is different — no broker data enrichment
+
+Most commercial data-removal services collect a complete, user-verified dossier (every address, phone number, email, relative, and alias) and blast it out to every broker on their list. That hands brokers **verified, truthful data** they can use to create new profiles, link records, or correct stale and inaccurate entries. A broker may temporarily unlist you, only to relist you later with **better, cleaner data** because the removal service handed them the truth.
+
+**Abrogare rejects that model completely:**
+
+1. **We never send your info to a data broker that does not have you listed.** Every searchable broker is queried first with minimal fields. If no on-device match clears the confidence and evidence gates (`MATCH_CONFIDENCE_THRESHOLD = 0.6`, `MIN_EVIDENCE_WEIGHT = 0.85`), Abrogare fails closed and submits **nothing**. *(For non-public registry or custom brokers with no search interface, Abrogare never sends anything automatically — each request requires explicit user review and transmits strictly minimized name, city/state, and reply-alias fields.)*
+2. **We never send more data than the broker already has.** Searches use minimal `searchFields` only, and removal requests disclose strictly what is required to delete the matched listing — never your full address history, extra phone numbers, relatives, or unused aliases.
+3. **We never correct or enrich a broker's database.** If a broker has outdated, misspelled, or incomplete information about you, Abrogare never "fixes" their record with fresh, verified personal details.
+4. **Zero central PII server.** Your household's personal data never leaves your control — it stays encrypted on your own device (AES-256-GCM + `scrypt`) or in your own Bitwarden Secrets Manager vault, never on a removal vendor's cloud servers.
+
+| Practice | Typical commercial removal services | Abrogare |
+|---|---|---|
+| **Brokers that don't list you** | Often sent your full profile anyway to "pre-emptively opt out" | **Never contacted** unless an on-device match clears the gate (or you explicitly opt in for a non-public broker) |
+| **Data disclosed per request** | Broad, user-verified dossier (addresses, phones, emails, aliases) | **Strictly minimal** — never more than the broker already has or requires to delete the matched record |
+| **Stale or wrong broker records** | Corrected and enriched with fresh, truthful user data | **Never corrected or enriched** |
+| **Where your household PII lives** | Vendor's centralized cloud servers (recurring subscription) | **Your own device or BWS vault** (FOSS, local-first, AGPL-3.0) |
 
 ---
 
 ## Key principles
 
 1. **Zero central PII server.** Your household store is encrypted locally with AES-256-GCM + `scrypt` (`N=32768`, 32 MiB/derivation) or stored in your own Bitwarden Secrets Manager vault.
-2. **Search-first privacy minimization.** Abrogare never proactively sends your full personal information to a broker that does not list you. Searches use minimal `searchFields` only, score candidates locally against your household profile, and **fail closed** below the 60% confidence threshold (`MIN_EVIDENCE_WEIGHT = 0.85`).
+2. **Search-first, anti-enrichment privacy minimization.** Minimal `searchFields` only, local scoring against your household profile, strict fail-closed confidence (`0.6`) and evidence (`0.85`) gates, and zero disclosure of unused former names or extra household details.
 3. **Built-in out-of-the-box challenge handling — zero paid CAPTCHA APIs.** An on-demand, locally run `patchright` browser solver (headed Chromium under ephemeral `Xvfb` with strict SSRF validation and zero access to household vault data) handles Cloudflare JS and Turnstile challenges out of the box on Linux kernels `>= 3.17`, macOS, and Windows. Older NAS kernels (`< 3.17`, such as Synology DS916+) are auto-detected and can use the optional internal FlareSolverr sidecar. Paid third-party CAPTCHA APIs (2Captcha, CapSolver, etc.) are permanently banned.
 4. **Hardened by default.** The Web UI defaults to HTTPS (`ABROGARE_TLS=auto` with persisted ECDSA P-256 self-signed cert), loopback binding (`127.0.0.1:4173`), `HttpOnly; SameSite=Strict; Secure` session cookies, 15-minute sliding inactivity auto-lock, strict CSP/Origin guards, and CIS-hardened Docker containers (`USER pwuser`, `cap_drop: [ALL]`, `read_only: true`, `no-new-privileges:true`).
 5. **PII-free audit logs.** Run logs (`.runs.jsonl`) and one-click **Copy Summary / Export JSON** exports store only UUIDs, broker slugs, statuses, timestamps, candidate counts, and scores — never names, addresses, phones, emails, or profile URLs.
