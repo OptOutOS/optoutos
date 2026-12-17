@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import {
   MATCH_CONFIDENCE_THRESHOLD,
+  parseNameVariants,
+  scoreCandidate,
   type MatchScoreResult,
 } from "../brokers/matching.js";
 import type { TierBBrokerDisclosures } from "../brokers/catalog-schema.js";
@@ -51,6 +53,12 @@ export interface DraftRegistryDeletionEmailInput {
   replyToEmail?: string;
   /** Optional CPPA Data Broker Registry disclosures; when targeting CA, auto-invokes § 1798.121 Sensitive PI limits. */
   brokerDisclosures?: Partial<TierBBrokerDisclosures>;
+  /**
+   * Explicitly opt in to listing the member's stored former/maiden names in a
+   * non-public Tier B registry deletion letter. Defaults to false (omitted for
+   * strict PII minimization).
+   */
+  includeFormerNames?: boolean;
 }
 
 export interface DraftRemovalEmailInput {
@@ -122,6 +130,7 @@ const ALL_PII_FIELDS: readonly PiiField[] = [
   "firstName",
   "middleName",
   "lastName",
+  "formerNames",
   "dateOfBirth",
   "emails",
   "phones",
@@ -221,16 +230,30 @@ function buildDisclosure(
   person: PiiProfile,
   replyEmail: string,
   profileUrl?: string,
+  formerNameOptions?: {
+    matchedFormerName?: string;
+    includedFormerNames?: readonly string[];
+  },
 ): Pick<EmailLetterDraft, "fieldsIncluded" | "valuesIncluded" | "fieldsWithheld"> {
   const address = person.addresses[0];
   const includeLocation = hasLocation(address);
   const fieldsIncluded: PiiField[] = ["firstName", "lastName", "emails"];
   if (includeLocation) fieldsIncluded.push("addresses");
+  const matchedFormerName = formerNameOptions?.matchedFormerName;
+  const includedFormerNames = formerNameOptions?.includedFormerNames;
+  const disclosesFormerNames = Boolean(
+    matchedFormerName || (includedFormerNames && includedFormerNames.length > 0),
+  );
+  if (disclosesFormerNames) fieldsIncluded.push("formerNames");
 
   const valuesIncluded: Record<string, string> = {
     firstName: person.firstName,
     lastName: person.lastName,
     email: replyEmail,
+    ...(matchedFormerName ? { matchedFormerName } : {}),
+    ...(!matchedFormerName && includedFormerNames?.length
+      ? { formerNames: includedFormerNames.join(", ") }
+      : {}),
     ...(includeLocation && address
       ? { location: `${locationText(address)} (city/state only — street and ZIP withheld)` }
       : {}),
@@ -239,6 +262,7 @@ function buildDisclosure(
 
   const withheld = new Set<PiiField>();
   if (populated(person.middleName)) withheld.add("middleName");
+  if (!disclosesFormerNames && (person.formerNames ?? []).length > 0) withheld.add("formerNames");
   if (populated(person.dateOfBirth)) withheld.add("dateOfBirth");
   if (person.phones.length > 0) withheld.add("phones");
   if (person.relatives.length > 0) withheld.add("relatives");
@@ -357,7 +381,28 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
     : validateReferenceId(input.referenceId);
   const jurisdiction = resolveJurisdiction(input.jurisdictionId, input.person.addresses);
   const profileUrl = safeHttpsUrl(input.match.candidate.profileUrl, input.allowedProfileHosts);
-  const disclosure = buildDisclosure(input.person, replyEmail, profileUrl);
+  // Never blindly trust caller-supplied `match.matchedName` at the drafting boundary:
+  // only disclose a former/maiden name when it is (a) a stored non-primary variant on
+  // `input.person` and (b) verified against `input.match.candidate.observedName` via scoring.
+  const rawMatchedName = input.match.matchedName?.trim();
+  let matchedFormerName: string | undefined;
+  if (rawMatchedName && !hasControlCharacter(rawMatchedName)) {
+    const allowedFormerLabels = new Set(
+      parseNameVariants(input.person)
+        .filter((v) => !v.isPrimary)
+        .map((v) => v.label.toLowerCase()),
+    );
+    const verifiedMatch = scoreCandidate(input.match.candidate, input.person);
+    if (
+      allowedFormerLabels.has(rawMatchedName.toLowerCase()) &&
+      verifiedMatch.matchedName?.toLowerCase() === rawMatchedName.toLowerCase()
+    ) {
+      matchedFormerName = verifiedMatch.matchedName;
+    }
+  }
+  const disclosure = buildDisclosure(input.person, replyEmail, profileUrl, {
+    ...(matchedFormerName ? { matchedFormerName } : {}),
+  });
   const location = hasLocation(input.person.addresses[0])
     ? ` Their city/state is ${locationText(input.person.addresses[0]!)}.`
     : "";
@@ -369,13 +414,14 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
   );
   const sensitivePi = buildSensitivePiClause(jurisdiction.id, input.person, input.brokerDisclosures);
   const subject = `Data Deletion and Opt-Out Request [${referenceId}]`;
+  const listedAsClause = matchedFormerName ? ` (listed on your site as ${matchedFormerName})` : "";
   const body = [
     `To the ${entityName} Privacy / Compliance Team,`,
     "",
     `I am submitting a request ${auth.initialClause}under ${jurisdiction.statuteName} (${jurisdiction.citation}). ${jurisdiction.legalDemandText}`,
     ...(sensitivePi.paragraph ? ["", sensitivePi.paragraph] : []),
     "",
-    `Please locate and delete or suppress ${listingReference(profileUrl, input.match.candidate.candidateId)} for ${input.person.firstName} ${input.person.lastName}, using ${replyEmail} as the reply-to contact.${location}`,
+    `Please locate and delete or suppress ${listingReference(profileUrl, input.match.candidate.candidateId)} for ${input.person.firstName} ${input.person.lastName}${listedAsClause}, using ${replyEmail} as the reply-to contact.${location}`,
     "",
     "Any details supplied in this request may be used solely to locate and delete or suppress the identified record. They must not be used to create, enrich, or sell a profile, or for any other purpose.",
     "",
@@ -418,7 +464,15 @@ export function draftRegistryDeletionEmail(
       ? generateReferenceId()
       : validateReferenceId(input.referenceId);
   const jurisdiction = resolveJurisdiction(input.jurisdictionId, input.person.addresses);
-  const disclosure = buildDisclosure(input.person, replyEmail, undefined);
+  const includedFormerNames =
+    input.includeFormerNames === true
+      ? (input.person.formerNames ?? [])
+          .map((n) => n.trim())
+          .filter((n) => n.length > 0 && !hasControlCharacter(n))
+      : [];
+  const disclosure = buildDisclosure(input.person, replyEmail, undefined, {
+    ...(includedFormerNames.length > 0 ? { includedFormerNames } : {}),
+  });
   const location = hasLocation(input.person.addresses[0])
     ? ` City/state for identification is ${locationText(input.person.addresses[0]!)}.`
     : "";
@@ -433,13 +487,17 @@ export function draftRegistryDeletionEmail(
   );
   const sensitivePi = buildSensitivePiClause(jurisdiction.id, input.person, input.brokerDisclosures);
   const subject = `Data Deletion and Do-Not-Sell/Share Request [${referenceId}]`;
+  const formerNamesClause =
+    includedFormerNames.length > 0
+      ? ` (also formerly known as ${includedFormerNames.join(", ")})`
+      : "";
   const body = [
     `To the ${entityName} Privacy / Compliance Team,`,
     "",
     `I am submitting a request ${auth.initialClause}under ${jurisdiction.statuteName} (${jurisdiction.citation}) regarding any personal information held, sold, or shared by ${entityName}${registryNote}. ${jurisdiction.legalDemandText}`,
     ...(sensitivePi.paragraph ? ["", sensitivePi.paragraph] : []),
     "",
-    `Please delete all personal information associated with ${input.person.firstName} ${input.person.lastName} and add this individual to your suppression / do-not-sell-or-share list, using ${replyEmail} as the reply-to contact.${location}`,
+    `Please delete all personal information associated with ${input.person.firstName} ${input.person.lastName}${formerNamesClause} and add this individual to your suppression / do-not-sell-or-share list, using ${replyEmail} as the reply-to contact.${location}`,
     "",
     "If you hold no records for this individual, please confirm that in writing and do not create, retain, enrich, or sell any profile from the information in this request.",
     "",

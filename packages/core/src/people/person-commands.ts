@@ -4,6 +4,8 @@ import type { PiiProfile } from "../pii.js";
 import type { PeopleStore } from "./store.js";
 import {
   DropStatusSchema,
+  MAX_FORMER_NAMES,
+  MAX_FORMER_NAME_LENGTH,
   type AuthorizationRole,
   type BrokerEmailRequest,
   type DismissedCandidate,
@@ -27,6 +29,7 @@ export interface PersonFieldsInput {
   firstName?: string;
   lastName?: string;
   middleName?: string | null;
+  formerNames?: string[];
   emails?: string[];
   phones?: string[];
   addresses?: { street: string; city: string; state: string; zip: string }[];
@@ -72,6 +75,55 @@ function normalizeOptionalString(value: string | null | undefined): string | und
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/**
+ * Validation error thrown when `formerNames` violates bounds, type, or control-character checks.
+ * Always uses fixed messages that never echo raw input.
+ */
+export class FormerNameValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FormerNameValidationError";
+  }
+}
+
+/**
+ * Validates, trims, collapses whitespace, and case-insensitively deduplicates
+ * `formerNames`. Validation errors use fixed messages that never echo raw input.
+ */
+export function normalizeFormerNames(values: readonly string[] | undefined): string[] {
+  if (values === undefined) return [];
+  if (!Array.isArray(values)) {
+    throw new FormerNameValidationError("Former names must be a list of text strings.");
+  }
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of values) {
+    if (typeof raw !== "string") {
+      throw new FormerNameValidationError("Former names must be text strings.");
+    }
+    if (DROP_NOTES_CONTROL_CHAR_RE.test(raw)) {
+      throw new FormerNameValidationError("Former names must not contain control characters.");
+    }
+    const cleaned = raw.replace(/\s+/g, " ").trim();
+    if (!cleaned) continue;
+    if (cleaned.length > MAX_FORMER_NAME_LENGTH) {
+      throw new FormerNameValidationError(
+        `Former name entry exceeds maximum length (${MAX_FORMER_NAME_LENGTH} characters).`,
+      );
+    }
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(cleaned);
+    if (deduped.length > MAX_FORMER_NAMES) {
+      throw new FormerNameValidationError(
+        `At most ${MAX_FORMER_NAMES} former names may be stored per person.`,
+      );
+    }
+  }
+  return deduped;
+}
+
 export async function addPerson(
   store: PeopleStore,
   fields: PersonFieldsInput & { firstName: string; lastName: string },
@@ -83,6 +135,7 @@ export async function addPerson(
     firstName: fields.firstName,
     lastName: fields.lastName,
     middleName: normalizeOptionalString(fields.middleName),
+    formerNames: normalizeFormerNames(fields.formerNames),
     emails: fields.emails ?? [],
     phones: fields.phones ?? [],
     addresses: fields.addresses?.map((a) => ({ ...a, country: "US" })) ?? [],
@@ -129,6 +182,9 @@ export async function editPerson(
     ...(fields.lastName !== undefined && { lastName: fields.lastName }),
     ...(fields.middleName !== undefined && {
       middleName: normalizeOptionalString(fields.middleName),
+    }),
+    ...(fields.formerNames !== undefined && {
+      formerNames: normalizeFormerNames(fields.formerNames),
     }),
     ...(fields.emails !== undefined && { emails: fields.emails }),
     ...(fields.phones !== undefined && { phones: fields.phones }),
@@ -467,6 +523,9 @@ export function personToPiiProfile(person: PersonRecord, household?: Household):
     firstName: person.firstName,
     lastName: person.lastName,
     middleName: person.middleName,
+    ...(person.formerNames && person.formerNames.length > 0
+      ? { formerNames: person.formerNames }
+      : {}),
     dateOfBirth: person.dateOfBirth,
     emails: person.emails,
     phones: person.phones,

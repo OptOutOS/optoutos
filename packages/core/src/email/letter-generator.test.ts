@@ -410,4 +410,87 @@ describe("letter generator", () => {
     expect(explicitCaForWa.sensitivePiCategoriesInvoked).toEqual([]);
     expect(explicitCaForWa.body).not.toMatch(/Right to Limit the Use and Disclosure of Sensitive Personal Information/i);
   });
+
+  it("AC-4: enforces strict zero-leak minimization for formerNames on Tier A and Tier B letters", () => {
+    const personWithMaiden: PiiProfile = {
+      ...person,
+      firstName: "Jane",
+      lastName: "Doe",
+      formerNames: ["Reyes", "Jenny Carter"],
+    };
+
+    // Tier A matched on PRIMARY name -> MUST NOT mention any formerNames
+    const baseMatch = makeMatch(0.75);
+    const primaryMatchDraft = draftRemovalEmail(
+      removalInput({
+        person: personWithMaiden,
+        match: {
+          ...baseMatch,
+          candidate: { ...baseMatch.candidate, observedName: "Jane Doe" },
+          matchedName: undefined,
+        },
+      }),
+    );
+    expect(primaryMatchDraft.body).not.toContain("Reyes");
+    expect(primaryMatchDraft.body).not.toContain("Carter");
+    expect(primaryMatchDraft.fieldsWithheld).toContain("formerNames");
+
+    // Tier A matched on FORMER name -> mentions ONLY that specific matchedName, never unrelated aliases
+    const maidenMatchDraft = draftRemovalEmail(
+      removalInput({
+        person: personWithMaiden,
+        match: {
+          ...baseMatch,
+          candidate: { ...baseMatch.candidate, observedName: "Jane Reyes" },
+          matchedName: "Jane Reyes",
+        },
+      }),
+    );
+    expect(maidenMatchDraft.body).toContain("listed on your site as Jane Reyes");
+    expect(maidenMatchDraft.body).not.toContain("Jenny Carter");
+    expect(maidenMatchDraft.fieldsIncluded).toContain("formerNames");
+    expect(maidenMatchDraft.valuesIncluded.matchedFormerName).toBe("Jane Reyes");
+
+    // Forged caller-supplied matchedName (not in person.formerNames or not matching candidate.observedName)
+    // MUST be ignored at the drafting boundary and NEVER disclosed in the letter.
+    const forgedCallerDraft = draftRemovalEmail(
+      removalInput({
+        person: personWithMaiden,
+        match: {
+          ...baseMatch,
+          candidate: { ...baseMatch.candidate, observedName: "Jane Doe" },
+          matchedName: "Injected Alias",
+        },
+      }),
+    );
+    expect(forgedCallerDraft.body).not.toContain("Injected Alias");
+    expect(forgedCallerDraft.body).not.toContain("Reyes");
+    expect(forgedCallerDraft.fieldsIncluded).not.toContain("formerNames");
+    expect(forgedCallerDraft.fieldsWithheld).toContain("formerNames");
+
+    // Tier B registry default -> omits formerNames unless explicitly opted in
+    const tierBDefault = draftRegistryDeletionEmail({
+      brokerId: "tier-b-demo",
+      brokerName: "Registry Broker Inc",
+      complianceEmail: "privacy@example.com",
+      person: personWithMaiden,
+      acknowledgeNonPublicBroker: true,
+    });
+    expect(tierBDefault.body).not.toContain("Reyes");
+    expect(tierBDefault.body).not.toContain("Carter");
+    expect(tierBDefault.fieldsWithheld).toContain("formerNames");
+
+    // Tier B with explicit includeFormerNames: true -> includes them and discloses them
+    const tierBOptIn = draftRegistryDeletionEmail({
+      brokerId: "tier-b-demo",
+      brokerName: "Registry Broker Inc",
+      complianceEmail: "privacy@example.com",
+      person: personWithMaiden,
+      acknowledgeNonPublicBroker: true,
+      includeFormerNames: true,
+    });
+    expect(tierBOptIn.body).toContain("Reyes");
+    expect(tierBOptIn.body).toContain("Jenny Carter");
+    expect(tierBOptIn.fieldsIncluded).toContain("formerNames");
+  });
 });

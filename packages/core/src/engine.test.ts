@@ -407,6 +407,126 @@ describe("runRemoval", () => {
       expect(adapter.optOut).toHaveBeenCalledWith(fakePage, expect.any(Object), second);
     });
   });
+
+  describe("AC-3: bounded minimal secondary searches for formerNames", () => {
+    const profileWithFormerNames: PiiProfile = {
+      ...fullProfile,
+      firstName: "Jane",
+      lastName: "Doe",
+      formerNames: ["Reyes", "Jenny Carter", "Miller", "ExtraFourthIgnored"],
+    };
+
+    it("queries primary + at most 3 former-name variants with minimal searchFields, deduplicates candidates, and respects throttler", async () => {
+      const seenQueries: Array<Partial<PiiProfile>> = [];
+      const searchMock = vi.fn(async (_page: unknown, query: Partial<PiiProfile>) => {
+        seenQueries.push(query);
+        if (query.lastName === "Reyes") {
+          return [
+            {
+              candidateId: "maiden-hit",
+              profileUrl: "https://example.com/jane-reyes",
+              observedName: "Jane Reyes",
+              observedCity: "Seattle",
+              observedState: "WA",
+              observedZip: "98101",
+            },
+          ];
+        }
+        if (query.lastName === "Doe") {
+          return [
+            {
+              candidateId: "maiden-hit",
+              profileUrl: "https://example.com/jane-reyes",
+              observedName: "Jane Reyes",
+              observedCity: "Seattle",
+              observedState: "WA",
+              observedZip: "98101",
+            },
+          ];
+        }
+        return [];
+      });
+
+      const beforeRequest = vi.fn(async () => {});
+      const recordOutcome = vi.fn();
+      const fakeThrottler = {
+        beforeRequest,
+        recordOutcome,
+        checkCooldown: vi.fn(() => undefined),
+      } as unknown as import("./brokers/throttler.js").BrokerThrottler;
+
+      const adapter = makeAdapter({
+        searchFields: ["firstName", "lastName"],
+        search: searchMock,
+      });
+
+      const result = await runRemoval(adapter, fakePage, profileWithFormerNames, {
+        dryRun: true,
+        throttler: fakeThrottler,
+      });
+
+      // 1 primary + 3 capped secondary searches = 4 calls total
+      expect(searchMock).toHaveBeenCalledTimes(4);
+      expect(beforeRequest).toHaveBeenCalledTimes(4);
+      // Every query contains ONLY firstName + lastName (zero emails/phones/formerNames/DOB)
+      for (const q of seenQueries) {
+        expect(Object.keys(q).sort()).toEqual(["firstName", "lastName"]);
+        expect(q).not.toHaveProperty("formerNames");
+        expect(q).not.toHaveProperty("emails");
+      }
+      expect(seenQueries.map((q) => `${q.firstName} ${q.lastName}`)).toEqual([
+        "Jane Doe",
+        "Jane Reyes",
+        "Jenny Carter",
+        "Jane Miller",
+      ]);
+      // Deduplicated to 1 unique candidate and matched via former name
+      expect(result.status).toBe("dry_run_match_found");
+      expect(result.scoredCandidates).toHaveLength(1);
+      expect(result.matchDetails?.matchedName).toBe("Jane Reyes");
+      // Truthful disclosure reflects the queried former names
+      expect(result.requestDisclosure?.valuesSent.formerNamesQueried).toContain("Jane Reyes");
+    });
+
+    it("stops remaining secondary queries on SearchBlockedError while preserving already-collected primary candidates", async () => {
+      let calls = 0;
+      const adapter = makeAdapter({
+        searchFields: ["firstName", "lastName"],
+        search: vi.fn(async () => {
+          calls += 1;
+          if (calls === 1) {
+            return [
+              {
+                candidateId: "primary-hit",
+                observedName: "Jane Doe",
+                observedCity: "Seattle",
+                observedState: "WA",
+                observedZip: "98101",
+              },
+            ];
+          }
+          throw new SearchBlockedError("WAF_RATE_LIMITED", "429 Too Many Requests");
+        }),
+      });
+
+      const result = await runRemoval(adapter, fakePage, profileWithFormerNames, { dryRun: true });
+      // Stopped right after the first secondary search hit 429 (2 calls total, not 4)
+      expect(calls).toBe(2);
+      expect(result.status).toBe("dry_run_match_found");
+      expect(result.matchDetails?.candidate.candidateId).toBe("primary-hit");
+    });
+
+    it("runs ZERO secondary searches for non-name adapters (e.g. phone-only searchFields)", async () => {
+      const searchMock = vi.fn(async () => []);
+      const adapter = makeAdapter({
+        searchFields: ["phones"],
+        search: searchMock,
+      });
+
+      await runRemoval(adapter, fakePage, profileWithFormerNames, { dryRun: true });
+      expect(searchMock).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 describe("readAllowPaywallBypassFromEnv", () => {

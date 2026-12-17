@@ -21,6 +21,7 @@ function createSyntheticHousehold(): Household {
         id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         firstName: "Aurelia",
         lastName: "Kowalski",
+        formerNames: [],
         dateOfBirth: "1984-07-19",
         emails: ["aurelia.kowalski@example.com"],
         phones: ["512-555-0194"],
@@ -416,5 +417,38 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
+
+  it("AC-5: never leaks formerNames through Tier 1 MCP tools or pii-boundary", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "optoutos-mcp-former-"));
+    try {
+      const store = new LocalEncryptedFileStore(join(dir, "vault.enc"), "test-passphrase-123");
+      const base = createSyntheticHousehold();
+      base.people[0]!.formerNames = ["MaidenSecretZebra", "FormerFull Quasar"];
+      await store.save(base);
+
+      const { client, close } = await connectInMemory({
+        getUnlockedContext: () => ({ store, logPath: join(dir, ".runs.jsonl") }),
+      });
+      try {
+        const dash = await client.callTool({
+          name: "optoutos_get_dashboard_summary",
+          arguments: {},
+        });
+        expect(dash.isError).not.toBe(true);
+        const text = (dash.content as Array<{ text: string }>)[0].text;
+        expect(text).not.toContain("MaidenSecretZebra");
+        expect(text).not.toContain("Quasar");
+
+        const { assertNoPiiInMcpOutput } = await import("./pii-boundary.js");
+        const loaded = await store.load();
+        expect(() => assertNoPiiInMcpOutput({ leaked: "MaidenSecretZebra" }, loaded)).toThrow();
+        expect(() => assertNoPiiInMcpOutput({ leaked: "Quasar" }, loaded)).toThrow();
+      } finally {
+        await close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
 });
