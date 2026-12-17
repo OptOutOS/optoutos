@@ -1,16 +1,21 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { PiiProfile } from "../pii.js";
 import type { PeopleStore } from "./store.js";
-import type {
-  AuthorizationRole,
-  BrokerEmailRequest,
-  DismissedCandidate,
-  Household,
-  PersonRecord,
-  RelationshipEdge,
-  RelationshipType,
+import {
+  DropStatusSchema,
+  type AuthorizationRole,
+  type BrokerEmailRequest,
+  type DismissedCandidate,
+  type DropStatus,
+  type DropTracking,
+  type Household,
+  type PersonRecord,
+  type RelationshipEdge,
+  type RelationshipType,
 } from "./types.js";
 import { normalizeProfileUrlForDismissal } from "../brokers/matching.js";
+import { computeDropAmendUnlockAt } from "../email/cppa-compliance.js";
 
 /**
  * Fields accepted for creating/editing a PersonRecord — shared by both the
@@ -29,7 +34,37 @@ export interface PersonFieldsInput {
   notes?: string | null;
   authorizationRole?: AuthorizationRole | null;
   writtenPermissionOnFile?: boolean | null;
+  authorizedAgentName?: string | null;
+  authorizedAgentEmail?: string | null;
+  authorizedAgentTradeName?: string | null;
+  writtenPermissionSignedAt?: string | null;
 }
+
+export interface DropTrackingPatchInput {
+  submittedAt?: string | null;
+  residencyVerified?: boolean;
+  lastDropStatus?: DropStatus | null;
+  authorizedAgentDisclosed?: boolean;
+  notes?: string | null;
+}
+
+// eslint-disable-next-line no-control-regex
+const DROP_NOTES_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+const DropTrackingPatchSchema = z
+  .object({
+    submittedAt: z.string().datetime().nullable().optional(),
+    residencyVerified: z.boolean().optional(),
+    lastDropStatus: DropStatusSchema.nullable().optional(),
+    authorizedAgentDisclosed: z.boolean().optional(),
+    notes: z
+      .string()
+      .max(500)
+      .refine((v) => !DROP_NOTES_CONTROL_CHAR_RE.test(v), "Notes must not contain control characters")
+      .nullable()
+      .optional(),
+  })
+  .strict();
 
 function normalizeOptionalString(value: string | null | undefined): string | undefined {
   if (value === null || value === undefined) return undefined;
@@ -56,6 +91,18 @@ export async function addPerson(
     ...(fields.authorizationRole ? { authorizationRole: fields.authorizationRole } : {}),
     ...(typeof fields.writtenPermissionOnFile === "boolean"
       ? { writtenPermissionOnFile: fields.writtenPermissionOnFile }
+      : {}),
+    ...(normalizeOptionalString(fields.authorizedAgentName)
+      ? { authorizedAgentName: normalizeOptionalString(fields.authorizedAgentName) }
+      : {}),
+    ...(normalizeOptionalString(fields.authorizedAgentEmail)
+      ? { authorizedAgentEmail: normalizeOptionalString(fields.authorizedAgentEmail) }
+      : {}),
+    ...(normalizeOptionalString(fields.authorizedAgentTradeName)
+      ? { authorizedAgentTradeName: normalizeOptionalString(fields.authorizedAgentTradeName) }
+      : {}),
+    ...(normalizeOptionalString(fields.writtenPermissionSignedAt)
+      ? { writtenPermissionSignedAt: normalizeOptionalString(fields.writtenPermissionSignedAt) }
       : {}),
     brokerRunHistory: {},
     dismissedCandidates: [],
@@ -101,9 +148,78 @@ export async function editPerson(
           ? fields.writtenPermissionOnFile
           : undefined,
     }),
+    ...(fields.authorizedAgentName !== undefined && {
+      authorizedAgentName: normalizeOptionalString(fields.authorizedAgentName),
+    }),
+    ...(fields.authorizedAgentEmail !== undefined && {
+      authorizedAgentEmail: normalizeOptionalString(fields.authorizedAgentEmail),
+    }),
+    ...(fields.authorizedAgentTradeName !== undefined && {
+      authorizedAgentTradeName: normalizeOptionalString(fields.authorizedAgentTradeName),
+    }),
+    ...(fields.writtenPermissionSignedAt !== undefined && {
+      writtenPermissionSignedAt: normalizeOptionalString(fields.writtenPermissionSignedAt),
+    }),
   };
 
   const people = household.people.map((p) => (p.id === id ? updated : p));
+  await store.save({ ...household, people });
+  return updated;
+}
+
+/**
+ * Updates a household member's California Delete Act DROP tracking record
+ * inside the encrypted vault, validating official 11 CCR § 7614(b)(2) status
+ * codes and automatically computing the 45-day amend/cancel unlock date
+ * (11 CCR § 7620(d)).
+ */
+export async function updatePersonDropTracking(
+  store: PeopleStore,
+  personId: string,
+  patch: DropTrackingPatchInput,
+): Promise<PersonRecord> {
+  const validated = DropTrackingPatchSchema.parse(patch);
+  const household = await store.load();
+  const existing = household.people.find((p) => p.id === personId);
+  if (!existing) {
+    throw new Error(`Person not found: ${personId}`);
+  }
+
+  const prev = existing.dropTracking;
+  const submittedAt =
+    validated.submittedAt === undefined
+      ? prev?.submittedAt
+      : validated.submittedAt === null
+        ? undefined
+        : validated.submittedAt;
+  const lastDropStatus =
+    validated.lastDropStatus === undefined
+      ? prev?.lastDropStatus ?? (submittedAt ? "submitted" : undefined)
+      : validated.lastDropStatus === null
+        ? undefined
+        : validated.lastDropStatus;
+  const notes =
+    validated.notes === undefined
+      ? prev?.notes
+      : normalizeOptionalString(validated.notes);
+
+  const nextTracking: DropTracking = {
+    ...(submittedAt ? { submittedAt } : {}),
+    residencyVerified: validated.residencyVerified ?? prev?.residencyVerified ?? false,
+    ...(submittedAt ? { canAmendOrCancelAt: computeDropAmendUnlockAt(submittedAt) } : {}),
+    ...(lastDropStatus ? { lastDropStatus } : {}),
+    authorizedAgentDisclosed:
+      validated.authorizedAgentDisclosed ?? prev?.authorizedAgentDisclosed ?? false,
+    ...(notes ? { notes } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const updated: PersonRecord = {
+    ...existing,
+    dropTracking: nextTracking,
+  };
+
+  const people = household.people.map((p) => (p.id === personId ? updated : p));
   await store.save({ ...household, people });
   return updated;
 }

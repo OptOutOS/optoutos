@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MatchScoreResult } from "../brokers/matching.js";
+import { loadBundledTierBCatalog } from "../brokers/catalog.js";
 import type { PiiProfile } from "../pii.js";
 import {
   MAX_MAILTO_URL_LENGTH,
@@ -320,5 +321,93 @@ describe("letter generator", () => {
     expect(draft.fieldsWithheld).toEqual(
       expect.arrayContaining(["middleName", "dateOfBirth", "phones", "relatives"]),
     );
+  });
+
+  it("AC-1 & AC-2: California letters cite Delete Act (SB 362 / 11 CCR §§ 7612-7621) and auto-invoke § 1798.121 Sensitive PI limits for flagged CPPA registry brokers without expanding PII", () => {
+    const caPerson: PiiProfile = {
+      ...person,
+      addresses: [
+        {
+          street: "123 Confidential Street",
+          city: "Sacramento",
+          state: "CA",
+          zip: "95814",
+          country: "US",
+        },
+      ],
+    };
+
+    // Independent oracle: use a REAL bundled CPPA Tier B entry that discloses sensitive PI categories
+    const bundled = loadBundledTierBCatalog();
+    const flaggedEntry = bundled.entries.find(
+      (entry) =>
+        entry.complianceEmail &&
+        (entry.disclosures.preciseGeolocation ||
+          entry.disclosures.reproductiveHealth ||
+          entry.disclosures.biometrics ||
+          entry.disclosures.minors),
+    );
+    expect(flaggedEntry).toBeDefined();
+
+    // AC-1: California Tier A letter includes Delete Act citations, inferences, service-provider cascade, and ongoing suppression
+    const caTierA = draftRemovalEmail(
+      removalInput({
+        person: caPerson,
+        brokerDisclosures: flaggedEntry!.disclosures,
+      }),
+    );
+    expect(caTierA.jurisdictionId).toBe("us-ca");
+    expect(caTierA.body).toMatch(/1798\.99\.80/);
+    expect(caTierA.body).toMatch(/11 CCR §§ .*7612-7621/);
+    expect(caTierA.body).toMatch(/inferences/i);
+    expect(caTierA.body).toMatch(/service providers and contractors/i);
+    expect(caTierA.body).toMatch(/suppress|re-sale|re-shar/i);
+    // AC-2: § 1798.121 Sensitive PI limit clause auto-included with disclosed categories
+    expect(caTierA.body).toMatch(/1798\.121/);
+    expect(caTierA.body).toMatch(/7027/);
+    expect(caTierA.sensitivePiCategoriesInvoked.length).toBeGreaterThan(0);
+    // Must NEVER expand disclosed user PII
+    expect(caTierA.body).not.toContain("1988-04-03");
+    expect(caTierA.body).not.toContain("123 Confidential Street");
+    expect(caTierA.body).not.toContain("+1-206-555-0198");
+
+    // AC-1 & AC-2 on Tier B registry letter
+    const caTierB = draftRegistryDeletionEmail({
+      brokerId: flaggedEntry!.id,
+      brokerName: flaggedEntry!.name,
+      complianceEmail: "privacy@example.com",
+      cppaBrokerId: flaggedEntry!.cppaBrokerId,
+      person: caPerson,
+      acknowledgeNonPublicBroker: true,
+      brokerDisclosures: flaggedEntry!.disclosures,
+    });
+    expect(caTierB.body).toMatch(/1798\.99\.80/);
+    expect(caTierB.body).toMatch(/1798\.121/);
+    expect(caTierB.sensitivePiCategoriesInvoked.length).toBeGreaterThan(0);
+
+    // Non-California residents MUST NOT falsely trigger California § 1798.121 / Delete Act clauses
+    const waDraft = draftRemovalEmail(
+      removalInput({
+        person, // Seattle, WA
+        jurisdictionId: undefined,
+        brokerDisclosures: flaggedEntry!.disclosures,
+      }),
+    );
+    expect(waDraft.jurisdictionId).toBe("us-general");
+    expect(waDraft.body).not.toMatch(/1798\.121/);
+    expect(waDraft.body).not.toMatch(/1798\.99\.80/);
+    expect(waDraft.sensitivePiCategoriesInvoked).toEqual([]);
+    // Even if a non-CA resident explicitly passes jurisdictionId: "us-ca", § 1798.121 must NOT fire
+    const explicitCaForWa = draftRegistryDeletionEmail({
+      brokerId: flaggedEntry!.id,
+      brokerName: flaggedEntry!.name,
+      complianceEmail: "privacy@example.com",
+      person, // Seattle, WA
+      acknowledgeNonPublicBroker: true,
+      jurisdictionId: "us-ca",
+      brokerDisclosures: flaggedEntry!.disclosures,
+    });
+    expect(explicitCaForWa.sensitivePiCategoriesInvoked).toEqual([]);
+    expect(explicitCaForWa.body).not.toMatch(/Right to Limit the Use and Disclosure of Sensitive Personal Information/i);
   });
 });

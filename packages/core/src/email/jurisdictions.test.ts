@@ -48,11 +48,15 @@ describe("jurisdiction registry", () => {
     const byId = new Map(listJurisdictions().map((entry) => [entry.id, entry]));
 
     expect(byId.get("us-ca")).toMatchObject({
-      statuteName: "California Consumer Privacy Act (CCPA / CPRA)",
-      citation: "Cal. Civ. Code §§ 1798.105, 1798.120, 1798.130(a)(7); 11 CCR § 7026",
+      statuteName: "California Consumer Privacy Act (CCPA / CPRA) & Delete Act",
+      citation:
+        "Cal. Civ. Code §§ 1798.105, 1798.120, 1798.121, 1798.130, 1798.99.80-89; 11 CCR §§ 7021, 7026, 7027, 7612-7621",
       responseDeadlineDays: 45,
+      confirmReceiptBusinessDays: 10,
+      optOutBusinessDays: 15,
+      extendedDeadlineDays: 90,
       regulatorUrl: "https://cppa.ca.gov/webapplications/complaint",
-      extraPortalNote: expect.stringContaining("https://privacy.ca.gov/drop/"),
+      extraPortalNote: "California DROP: https://privacy.ca.gov/drop/",
     });
     expect(byId.get("us-co")).toMatchObject({
       citation: "C.R.S. § 6-1-1306",

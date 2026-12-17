@@ -3,9 +3,11 @@ import {
   MATCH_CONFIDENCE_THRESHOLD,
   type MatchScoreResult,
 } from "../brokers/matching.js";
+import type { TierBBrokerDisclosures } from "../brokers/catalog-schema.js";
 import type { PiiField, PiiProfile } from "../pii.js";
 import type { AuthorizationRole } from "../people/types.js";
 import { resolveJurisdiction } from "./jurisdictions.js";
+import { extractSensitivePiCategories, isCaliforniaResident } from "./cppa-compliance.js";
 
 export const MAX_MAILTO_URL_LENGTH = 1800;
 
@@ -47,6 +49,8 @@ export interface DraftRegistryDeletionEmailInput {
   authorizationRole?: AuthorizationRole;
   writtenPermissionOnFile?: boolean;
   replyToEmail?: string;
+  /** Optional CPPA Data Broker Registry disclosures; when targeting CA, auto-invokes § 1798.121 Sensitive PI limits. */
+  brokerDisclosures?: Partial<TierBBrokerDisclosures>;
 }
 
 export interface DraftRemovalEmailInput {
@@ -66,6 +70,8 @@ export interface DraftRemovalEmailInput {
   writtenPermissionOnFile?: boolean;
   /** Optional override for the reply-to email (e.g. per-broker alias); defaults to person.emails[0]. */
   replyToEmail?: string;
+  /** Optional CPPA Data Broker Registry disclosures; when targeting CA, auto-invokes § 1798.121 Sensitive PI limits. */
+  brokerDisclosures?: Partial<TierBBrokerDisclosures>;
 }
 
 export interface DraftFollowUpEmailInput {
@@ -104,6 +110,8 @@ export interface EmailLetterDraft {
   readonly extraPortalNote?: string;
   /** Optional guidance note shown in the UI when acting for a minor child or authorized adult. */
   readonly authorizationCapacityNote?: string;
+  /** California Sensitive PI categories automatically cited under Cal. Civ. Code § 1798.121 / 11 CCR § 7027. */
+  readonly sensitivePiCategoriesInvoked: readonly string[];
   /** Exact transparency disclosure mirroring OutboundRequestDisclosure. */
   readonly fieldsIncluded: PiiField[];
   readonly valuesIncluded: Record<string, string>;
@@ -275,6 +283,24 @@ function authorizationFraming(
   return { initialClause: "", followUpPrefix: "" };
 }
 
+function buildSensitivePiClause(
+  jurisdictionId: string,
+  person: PiiProfile,
+  disclosures?: Partial<TierBBrokerDisclosures>,
+): { categories: string[]; paragraph: string | null } {
+  if (jurisdictionId !== "us-ca" || !isCaliforniaResident(person.addresses)) {
+    return { categories: [], paragraph: null };
+  }
+  const categories = extractSensitivePiCategories(disclosures);
+  if (categories.length === 0) {
+    return { categories: [], paragraph: null };
+  }
+  return {
+    categories,
+    paragraph: `In addition, pursuant to Cal. Civ. Code § 1798.121 and 11 CCR § 7027, I exercise my Right to Limit the Use and Disclosure of Sensitive Personal Information—including categories disclosed in your California Data Broker Registry filing (${categories.join(", ")})—strictly to uses permitted by statute.`,
+  };
+}
+
 function commonDraft(
   referenceId: string,
   to: string,
@@ -283,6 +309,7 @@ function commonDraft(
   jurisdiction: ReturnType<typeof resolveJurisdiction>,
   disclosure: Pick<EmailLetterDraft, "fieldsIncluded" | "valuesIncluded" | "fieldsWithheld">,
   authorizationCapacityNote?: string,
+  sensitivePiCategoriesInvoked: readonly string[] = [],
 ): EmailLetterDraft {
   return {
     referenceId,
@@ -298,6 +325,7 @@ function commonDraft(
     regulatorUrl: jurisdiction.regulatorUrl,
     ...(jurisdiction.extraPortalNote ? { extraPortalNote: jurisdiction.extraPortalNote } : {}),
     ...(authorizationCapacityNote ? { authorizationCapacityNote } : {}),
+    sensitivePiCategoriesInvoked,
     ...disclosure,
   };
 }
@@ -339,11 +367,13 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
     input.authorizationRole,
     input.writtenPermissionOnFile,
   );
+  const sensitivePi = buildSensitivePiClause(jurisdiction.id, input.person, input.brokerDisclosures);
   const subject = `Data Deletion and Opt-Out Request [${referenceId}]`;
   const body = [
     `To the ${entityName} Privacy / Compliance Team,`,
     "",
     `I am submitting a request ${auth.initialClause}under ${jurisdiction.statuteName} (${jurisdiction.citation}). ${jurisdiction.legalDemandText}`,
+    ...(sensitivePi.paragraph ? ["", sensitivePi.paragraph] : []),
     "",
     `Please locate and delete or suppress ${listingReference(profileUrl, input.match.candidate.candidateId)} for ${input.person.firstName} ${input.person.lastName}, using ${replyEmail} as the reply-to contact.${location}`,
     "",
@@ -354,7 +384,16 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
     `Request reference: [${referenceId}]`,
   ].join("\n");
 
-  return commonDraft(referenceId, to, subject, body, jurisdiction, disclosure, auth.capacityNote);
+  return commonDraft(
+    referenceId,
+    to,
+    subject,
+    body,
+    jurisdiction,
+    disclosure,
+    auth.capacityNote,
+    sensitivePi.categories,
+  );
 }
 
 /**
@@ -392,11 +431,13 @@ export function draftRegistryDeletionEmail(
     input.authorizationRole,
     input.writtenPermissionOnFile,
   );
+  const sensitivePi = buildSensitivePiClause(jurisdiction.id, input.person, input.brokerDisclosures);
   const subject = `Data Deletion and Do-Not-Sell/Share Request [${referenceId}]`;
   const body = [
     `To the ${entityName} Privacy / Compliance Team,`,
     "",
     `I am submitting a request ${auth.initialClause}under ${jurisdiction.statuteName} (${jurisdiction.citation}) regarding any personal information held, sold, or shared by ${entityName}${registryNote}. ${jurisdiction.legalDemandText}`,
+    ...(sensitivePi.paragraph ? ["", sensitivePi.paragraph] : []),
     "",
     `Please delete all personal information associated with ${input.person.firstName} ${input.person.lastName} and add this individual to your suppression / do-not-sell-or-share list, using ${replyEmail} as the reply-to contact.${location}`,
     "",
@@ -407,7 +448,16 @@ export function draftRegistryDeletionEmail(
     `Request reference: [${referenceId}]`,
   ].join("\n");
 
-  return commonDraft(referenceId, to, subject, body, jurisdiction, disclosure, auth.capacityNote);
+  return commonDraft(
+    referenceId,
+    to,
+    subject,
+    body,
+    jurisdiction,
+    disclosure,
+    auth.capacityNote,
+    sensitivePi.categories,
+  );
 }
 
 /** Draft a privacy-minimized follow-up for an existing removal request. */

@@ -47,6 +47,7 @@ export * from "./mcp/server.js";
 export * from "./mcp/stdio.js";
 export * from "./mcp/http.js";
 export * from "./email/jurisdictions.js";
+export * from "./email/cppa-compliance.js";
 export * from "./email/letter-generator.js";
 export * from "./email/reply-classifier.js";
 export * from "./email/aliases.js";

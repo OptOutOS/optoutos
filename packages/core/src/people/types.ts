@@ -15,6 +15,19 @@ import { TierBCatalogSnapshotSchema } from "../brokers/catalog-schema.js";
  */
 
 const uuidSchema = z.string().uuid();
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const noControlChars = (value: string): boolean => !CONTROL_CHAR_RE.test(value);
+
+function isValidIsoCalendarDate(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
 
 export const EmailRequestStateSchema = z.enum([
   "sent",
@@ -49,6 +62,8 @@ export const BrokerEmailRequestSchema = z.object({
   replyAlias: z.string().email().max(254).optional(),
   /** Last IMAP Message-ID classified to prevent duplicate refusalCount increments. */
   lastReplyMessageId: z.string().max(256).optional(),
+  /** Jurisdiction ID used when the request was sent (e.g. "us-ca", "us-va"). */
+  jurisdictionId: z.string().max(32).optional(),
 });
 
 export type BrokerEmailRequest = z.infer<typeof BrokerEmailRequestSchema>;
@@ -86,6 +101,34 @@ export const AUTHORIZATION_ROLES = ["self", "minor_child", "authorized_adult"] a
 export type AuthorizationRole = (typeof AUTHORIZATION_ROLES)[number];
 export const AuthorizationRoleSchema = z.enum(AUTHORIZATION_ROLES);
 
+/**
+ * Official CalPrivacy / CPPA DROP deletion response codes (11 CCR § 7614(b)(2))
+ * plus initial "submitted" tracking state.
+ */
+export const DROP_STATUSES = [
+  "submitted",
+  "record_deleted",
+  "record_opted_out_of_sale",
+  "record_exempted",
+  "record_not_found",
+] as const;
+export type DropStatus = (typeof DROP_STATUSES)[number];
+export const DropStatusSchema = z.enum(DROP_STATUSES);
+
+export const DropTrackingSchema = z.object({
+  submittedAt: z.string().datetime().optional(),
+  residencyVerified: z.boolean().default(false),
+  /** Date after which consumer may amend or cancel a DROP request (submittedAt + 45 days per 11 CCR § 7620(d)). */
+  canAmendOrCancelAt: z.string().datetime().optional(),
+  lastDropStatus: DropStatusSchema.optional(),
+  /** Whether authorized-agent full name, email, and trade name were disclosed in DROP (11 CCR § 7621(b)). */
+  authorizedAgentDisclosed: z.boolean().default(false),
+  notes: z.string().max(500).refine(noControlChars, "Notes must not contain control characters").optional(),
+  updatedAt: z.string().datetime().optional(),
+});
+
+export type DropTracking = z.infer<typeof DropTrackingSchema>;
+
 export const PersonRecordSchema = z.object({
   id: uuidSchema,
   firstName: z.string(),
@@ -105,6 +148,29 @@ export const PersonRecordSchema = z.object({
    * permission (e.g. per Cal. 11 CCR § 7063) is on file.
    */
   writtenPermissionOnFile: z.boolean().optional(),
+  /** Optional Authorized Agent identity metadata (11 CCR §§ 7063, 7621(b)) — vault-only. */
+  authorizedAgentName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .refine(noControlChars, "Agent name must not contain control characters")
+    .optional(),
+  authorizedAgentEmail: z.string().trim().email().max(254).optional(),
+  authorizedAgentTradeName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .refine(noControlChars, "Agent trade name must not contain control characters")
+    .optional(),
+  /** ISO date (YYYY-MM-DD) when signed written permission was executed. */
+  writtenPermissionSignedAt: z
+    .string()
+    .refine(isValidIsoCalendarDate, "Must be a valid YYYY-MM-DD calendar date")
+    .optional(),
+  /** Optional California Delete Act DROP tracking record — vault-only. */
+  dropTracking: DropTrackingSchema.optional(),
   emails: z.array(z.string().email()).default([]),
   phones: z.array(z.string()).default([]),
   addresses: z
