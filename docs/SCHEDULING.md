@@ -70,12 +70,58 @@ like any other application log.
 
 ## Running scheduled checks
 
-`runScheduledChecks()` and the non-PII `.runs.jsonl` logger live in
-`@optoutos/core` (`packages/core/src/scheduling/` and
-`packages/core/src/logging/run-logger.ts`). The standalone `apps/cli`
-wrapper was dropped in favor of the single Web UI surface (`apps/web`);
-the core scheduling engine remains tested and ready for an in-app Web UI
-scheduler and future MCP integration.
+### 1. Built-in In-App Scheduler (Web UI — Recommended)
+
+OptOutOS includes a zero-dependency in-app recurring scheduler (`InAppScheduler`
+in `packages/core/src/scheduling/in-app-scheduler.ts`, wired into `apps/web`)
+so non-technical users can keep recurring re-scans running without configuring
+host `cron` or Windows Task Scheduler.
+
+Open **Settings → Automatic Recurring Re-Scans (Built-in Scheduler)** in the Web
+UI to configure:
+
+- **Enable automatic background re-scans while unlocked** (off by default —
+  explicit opt-in)
+- **Check Frequency** (`15`–`10080` minutes; presets: 1h, 6h recommended, 12h,
+  Daily, Weekly)
+- **Broker Re-Check Cadence** (`7`–`365` days; default `100` days; supports
+  shorter 30-day cycles aligned with California AB 883)
+- **Also check IMAPS inbox for broker deletion replies** (enabled by default;
+  read-only reply sync across active non-terminal email requests whenever IMAPS
+  is configured)
+- **Run Due Checks Now** (`POST /api/scheduler/run-now`) for an immediate manual
+  search-only pass
+
+**Safety & privacy invariants (hardcoded):**
+
+- Scheduled ticks are **hardcoded `dryRun: true`** — the scheduler only runs
+  search-only due broker checks and read-only IMAPS reply syncs. It **never**
+  auto-submits web-form opt-outs or sends SMTP deletion emails without explicit
+  human review.
+- Excluded brokers (direct or linked via Tier A ↔ Tier B alias) are skipped
+  automatically.
+- Locking the vault (`POST /api/lock` or idle auto-lock) immediately aborts any
+  in-flight scheduled pass, clears timers, and scrubs in-memory tick history.
+  For unattended background scans, set **Session Idle Auto-Lock** to `0`
+  (disabled) or back the vault with Bitwarden Secrets Manager.
+- Single-flight concurrency: a scheduled tick will never overlap a manual run or
+  another tick (`409 Conflict` / `skipped_busy`).
+- Scheduled entries written to `.runs.jsonl` are tagged `evidence.scheduled: true`
+  and remain strictly non-PII.
+- Environment fallbacks: `OPTOUTOS_SCHEDULER_ENABLED`,
+  `OPTOUTOS_SCHEDULER_TICK_MINUTES`, and `OPTOUTOS_SCHEDULER_RECHECK_DAYS`
+  (vault settings take precedence over env vars).
+- Web API endpoints (require unlocked authenticated session; `423` when locked):
+  `GET /api/scheduler`, `POST /api/scheduler/run-now`, and `scheduler` fields on
+  `GET`/`PUT /api/settings` plus non-PII summary in `GET /api/system/status`.
+- Tier 1 MCP visibility: `optoutos_get_dashboard_summary` includes non-PII
+  `scheduler` settings and `duePairsCount`.
+
+### 2. Programmatic Core API
+
+`runScheduledChecks()`, `countDueBrokerPairs()`, `InAppScheduler`, and the
+non-PII `.runs.jsonl` logger live in `@optoutos/core`
+(`packages/core/src/scheduling/` and `packages/core/src/logging/run-logger.ts`).
 
 ## `--execute` is still required for real submissions
 

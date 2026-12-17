@@ -44,9 +44,13 @@ submission is a bonus, not a v0.1 release blocker. Concretely:
       deterministic local reply triage (with negation and shared-domain
       redirect guards), encrypted `BrokerEmailRequest` lifecycle tracking,
       and Section 4 of the Web UI Review modal.
-- [x] Scheduled/recurring runs — ✅ done (2026-09-09). `schedule-run` CLI
-      command, per-broker cadence (default 100 days, cited from
-      privacyguides.org), non-PII JSONL audit log. See docs/SCHEDULING.md.
+- [x] Scheduled/recurring runs — ✅ done (`2026-09-09` core engine + `2026-12-17`
+      Spec `006` built-in in-app scheduler). Zero-dependency `InAppScheduler`
+      with opt-in Web UI Settings controls, sidebar status badge, hardcoded
+      search-only (`dryRun: true`) due re-checks, read-only IMAPS reply sync,
+      fail-closed vault-lock abort, per-household cadence override (7–365 days;
+      default 100 days), and non-PII `.runs.jsonl` entries tagged
+      `evidence.scheduled: true`. See [docs/SCHEDULING.md](docs/SCHEDULING.md).
 - [x] A packaged install path that isn't "clone the repo and run npm build"
       — ✅ Docker / Rancher Desktop container shipped (2026-12-14):
       multi-stage `Dockerfile` (`mcr.microsoft.com/playwright:v1.66.0-noble`,
