@@ -48,23 +48,27 @@ npm run web      # start the Web UI on https://127.0.0.1:4173
 ## Architecture
 
 ```text
-packages/core   — broker registry (16 US brokers), privacy-minimization removal engine,
-                  confidence matcher, built-in patchright + external solver abstractions,
-                  encrypted multi-person household store (AES-256-GCM / BWS),
-                  automated TLS SMTP / IMAPS legal-deletion email engine,
-                  scheduling engine, and PII-free JSONL audit logger
+packages/core   — two-tier broker catalog (16 live-search Tier A adapters + 625 official
+                  CalPrivacy Data Broker Registry Tier B entries + encrypted custom brokers
+                  and exclusions), privacy-minimization removal engine, confidence matcher,
+                  built-in patchright + external solver abstractions, encrypted multi-person
+                  household store (AES-256-GCM / BWS), automated TLS SMTP / IMAPS legal-
+                  deletion email engine, Tier 1 PII-free MCP server, scheduling engine, and
+                  PII-free JSONL audit logger
 apps/web        — Hono 5 local/LAN HTTPS Web UI (vault unlock, household & relationship CRUD,
-                  per-person broker dashboard, search-only-by-default run control,
-                  Review & Request Transparency modal, "Not me" cross-broker doppelgänger
-                  suppression, automated SMTP/IMAPS email deletion, and audit log export)
+                  per-person broker dashboard, searchable Two-Tier Broker Directory with CA
+                  DROP guidance, custom brokers & exclusions, search-only-by-default run
+                  control, Review & Request Transparency modal, "Not me" cross-broker
+                  doppelgänger suppression, automated SMTP/IMAPS email deletion, opt-in
+                  HTTPS MCP route, and audit log export)
 ```
 
 ---
 
 ## Current status (honest)
 
-- **16 US data brokers registered**, **10 live-searchable out of the box** (`advancedbackgroundchecks`, `beenverified`, `instantcheckmate`, `intelius`, `peoplefinders`, `searchpeoplefree`, `spokeo`, `thatsthem`, `truthfinder`, `usphonebook`), and **13 brokers with verified compliance email addresses** for CCPA/CPRA, VCDPA, CPA, CTDPA, TDPSA, and GDPR/UK-GDPR deletion letters.
-- **Automated SMTP + IMAPS email deletion** is implemented with per-broker alias generation, daily send caps, reply classification, follow-up/final-notice state machine, and vault-only masked credentials.
+- **Two-tier broker catalog (641 built-in brokers + unlimited custom brokers):** **16 Tier A US people-search adapters** (**10 live-searchable out of the box**: `advancedbackgroundchecks`, `beenverified`, `instantcheckmate`, `intelius`, `peoplefinders`, `searchpeoplefree`, `spokeo`, `thatsthem`, `truthfinder`, `usphonebook`; **13 with verified compliance emails**), plus **625 Tier B entries** from the official California Privacy Protection Agency (CalPrivacy / CPPA) Data Broker Registry (522 with verified public role-based compliance emails, 103 privacy-portal-only with individual employee addresses excluded from git, sensitive-data/GenAI/law-enforcement disclosure flags, statutory exemption tags, 2024 compliance metrics, Tier A cross-links, and one-click household exclusions).
+- **Automated SMTP + IMAPS email deletion** works across Tier A (≥ 60% match-gated), Tier B, and encrypted Custom Brokers (requiring explicit non-public broker acknowledgement and sending strictly minimized identity fields — name, city/state, and reply email only), with per-broker alias generation, daily send caps, reply classification, follow-up/final-notice state machine, and vault-only masked credentials.
 - **Search-only dry run is the default.** Interactive web-form opt-out automation and first real end-to-end removal verification remain tracked in [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/BROKER_STATUS.md](docs/BROKER_STATUS.md).
 
 ---
@@ -83,6 +87,8 @@ apps/web        — Hono 5 local/LAN HTTPS Web UI (vault unlock, household & rel
 | Encrypted household store & matching | [docs/PEOPLE_STORE.md](docs/PEOPLE_STORE.md) |
 | Writing a new broker adapter | [docs/ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md) |
 | Roadmap & priorities | [docs/ROADMAP.md](docs/ROADMAP.md) |
+| Competitive feature benchmark | [docs/COMPETITIVE_BENCHMARK.md](docs/COMPETITIVE_BENCHMARK.md) |
+| Tier 1 PII-free MCP server | [docs/MCP.md](docs/MCP.md) |
 
 ---
 
