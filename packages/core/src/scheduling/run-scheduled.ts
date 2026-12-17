@@ -23,6 +23,8 @@ export interface RunScheduledChecksOptions {
    * toggle rather than something set differently per scheduled run.
    */
   allowPaywallBypass?: boolean;
+  /** Same meaning as RunRemovalOptions.strictNameOnlySearch — passed straight through. */
+  strictNameOnlySearch?: boolean;
   /** Optional household override for broker re-check cadence in days. */
   recheckIntervalDays?: number;
   /** Optional AbortSignal to stop scheduled checks cleanly (e.g. on vault lock). */
@@ -134,6 +136,7 @@ export async function runScheduledChecks(
     page,
     dryRun,
     allowPaywallBypass,
+    strictNameOnlySearch,
     recheckIntervalDays,
     signal,
     serializeSave,
@@ -173,6 +176,7 @@ export async function runScheduledChecks(
       | "no_match_found"
       | "dry_run_match_found"
       | "requires_manual_verification"
+      | "requires_extra_data_approval"
       | "failed",
   ) => {
     if (signal?.aborted) return;
@@ -229,6 +233,7 @@ export async function runScheduledChecks(
           runRemoval(adapter, page, profile, {
             dryRun,
             allowPaywallBypass,
+            strictNameOnlySearch,
             dismissedCandidates: person.dismissedCandidates,
             throttler,
           }),

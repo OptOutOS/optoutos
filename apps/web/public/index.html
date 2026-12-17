@@ -1091,6 +1091,20 @@
               <div class="toggle-copy">
                 <div class="field-label-row">
                   <span class="field-label-group">
+                    <label class="toggle-title" for="setting-strict-name-only">Strict Name-Only Search (No City/State)</label>
+                    <button type="button" class="info-tip" aria-label="Strict Name-Only Search help" data-tooltip="When enabled, primary broker searches omit city and state and query strictly by name across all searchable adapters (maximum anti-enrichment minimization; may return more candidate matches on common names). Secondary former-name searches are always name-only.">?</button>
+                  </span>
+                  <span id="setting-source-strict-name-only" class="badge badge-xs badge-muted">default</span>
+                </div>
+                <span class="field-hint">Mirrors ABROGARE_STRICT_NAME_ONLY_SEARCH=1. Former/maiden name searches are always name-only.</span>
+              </div>
+              <input id="setting-strict-name-only" type="checkbox" role="switch" class="toggle-switch">
+            </div>
+
+            <div class="settings-toggle-row">
+              <div class="toggle-copy">
+                <div class="field-label-row">
+                  <span class="field-label-group">
                     <label class="toggle-title" for="setting-paywall-bypass">Allow Free Paywall Bypass</label>
                     <button type="button" class="info-tip" aria-label="Paywall Bypass help" data-tooltip="When enabled, broker adapters with a verified free opt-out route may skip broker upsell gates. Off by default. Abrogare never submits payment details.">?</button>
                   </span>

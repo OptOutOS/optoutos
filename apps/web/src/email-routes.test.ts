@@ -370,4 +370,120 @@ describe("email draft, status, and jurisdiction routes", () => {
     const saved = await new LocalEncryptedFileStore(storePath, PASS).load();
     expect(saved.people[0]?.brokerRunHistory[brokerId]?.emailRequest?.refusalCount).toBe(2);
   });
+
+  it("Spec 011 AC-1/AC-2: Tier A initial and follow-up drafts via HTTP never leak divergent vault city/state or married surname", async () => {
+    const staleAdapter = makeAdapter({
+      search: vi.fn(async () => [
+        {
+          candidateId: "stale-cand-1",
+          profileUrl: "https://example.com/profile/stale-1",
+          observedName: "Alex OldMaiden",
+          observedCity: "Oldtown",
+          observedState: "OH",
+        },
+      ]),
+    });
+    app = withCookieJar(
+      buildServer({
+        getAdapter: (id) => (id === brokerId ? staleAdapter : undefined),
+        withBrowserPage: async (fn) => fn({} as Page),
+        throttler: new BrokerThrottler({ minDelayMs: 0, jitterMs: 0 }),
+      }),
+    );
+
+    const unlockRes = await postJson("/api/unlock", { passphrase: PASS, confirmPassphrase: PASS });
+    expect(unlockRes.status).toBe(200);
+
+    const addPerson = await postJson("/api/people", {
+      firstName: "Alex",
+      middleName: "CanaryMid",
+      lastName: "CanaryMarried",
+      formerNames: ["Alex OldMaiden"],
+      dateOfBirth: "1986-07-04",
+      emails: ["alex-real@example.com"],
+      phones: ["+1-512-555-0188"],
+      addresses: [
+        {
+          street: "999 Canary Blvd",
+          city: "CanaryCurrentCity",
+          state: "TX",
+          zip: "78702",
+        },
+        {
+          street: "12 Old Lane",
+          city: "Oldtown",
+          state: "OH",
+          zip: "43001",
+        },
+      ],
+    });
+    expect(addPerson.status).toBe(201);
+    const createdPerson = (await addPerson.json()) as { id: string };
+    personId = createdPerson.id;
+
+    // Run search-only to populate confirmed in-memory candidate
+    await runSearch("stale-cand-1");
+
+    // 1. Initial Tier A draft uses broker-observed name + stale city only
+    const initRes = await postJson(draftPath(), {
+      kind: "initial",
+      candidateId: "stale-cand-1",
+    });
+    expect(initRes.status).toBe(200);
+    const initBody = (await initRes.json()) as {
+      draft: { subject: string; body: string; mailtoUrl?: string; referenceId: string };
+    };
+    const initBlob = `${initBody.draft.subject}\n${initBody.draft.body}\n${initBody.draft.mailtoUrl ?? ""}`;
+    expect(initBody.draft.body).toContain("Alex OldMaiden");
+    expect(initBody.draft.body).toContain("Oldtown, OH");
+    for (const secret of ["CanaryMarried", "CanaryMid", "CanaryCurrentCity", "999 Canary Blvd", "78702", "555-0188"]) {
+      expect(initBlob).not.toContain(secret);
+    }
+
+    // 2. Mark sent (persisting observedTarget inside encrypted vault), then simulate
+    //    a full server restart (wiping in-memory runJobs) and verify Tier A follow-up
+    //    remains bound to the exact originally reviewed listing and leaks ZERO vault secrets!
+    const markRes = await postJson(statusPath(), {
+      action: "mark_sent",
+      referenceId: initBody.draft.referenceId,
+      candidateId: "stale-cand-1",
+    });
+    expect(markRes.status).toBe(200);
+
+    // Rebuild server from scratch (zero in-memory runJobs) and unlock vault again
+    app = withCookieJar(
+      buildServer({
+        getAdapter: (id) => (id === brokerId ? staleAdapter : undefined),
+        withBrowserPage: async (fn) => fn({} as Page),
+        throttler: new BrokerThrottler({ minDelayMs: 0, jitterMs: 0 }),
+      }),
+    );
+    const reUnlock = await postJson("/api/unlock", { passphrase: PASS });
+    expect(reUnlock.status).toBe(200);
+
+    const followUpRes = await postJson(draftPath(), {
+      kind: "overdue_reminder",
+      // Even if a caller attempts to inject a different URL, preview MUST stay bound to persisted observedTarget!
+      profileUrl: "https://example.com/profile/different-listing",
+    });
+    expect(followUpRes.status).toBe(200);
+    const followUpBody = (await followUpRes.json()) as {
+      draft: { subject: string; body: string; mailtoUrl?: string };
+    };
+    const followBlob = `${followUpBody.draft.subject}\n${followUpBody.draft.body}\n${followUpBody.draft.mailtoUrl ?? ""}`;
+    expect(followUpBody.draft.body).toContain("https://example.com/profile/stale-1");
+    expect(followUpBody.draft.body).not.toContain("different-listing");
+    expect(followUpBody.draft.body).toContain("Oldtown, OH");
+    for (const secret of ["CanaryMarried", "CanaryMid", "CanaryCurrentCity", "999 Canary Blvd", "78702", "555-0188"]) {
+      expect(followBlob).not.toContain(secret);
+    }
+
+    // 3. AC-4: allowExtraFields: true without an explicit candidateId MUST fail closed with 400
+    const badExtra = await postJson(`/api/people/${personId}/runs`, {
+      brokerIds: [brokerId],
+      mode: "execute",
+      allowExtraFields: true,
+    });
+    expect(badExtra.status).toBe(400);
+  });
 });

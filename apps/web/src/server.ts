@@ -1167,6 +1167,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
       patch.allowPaywallBypass = raw.allowPaywallBypass;
     }
+    if ("strictNameOnlySearch" in raw) {
+      if (raw.strictNameOnlySearch !== null && typeof raw.strictNameOnlySearch !== "boolean") {
+        return c.json({ error: "strictNameOnlySearch must be a boolean or null." }, 400);
+      }
+      patch.strictNameOnlySearch = raw.strictNameOnlySearch;
+    }
     if ("sessionIdleMinutes" in raw) {
       if (
         raw.sessionIdleMinutes !== null &&
@@ -2425,22 +2431,28 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     const existing = person.brokerRunHistory[brokerId]?.emailRequest;
     const runtimeMail = resolveEmailTransportRuntimeConfig(household.settings, process.env);
-    let replyAlias: string | undefined;
-    if (runtimeMail.smtpConfigured && runtimeMail.fromAddress) {
+    // Preserve any stored per-broker reply alias even if SMTP was later disabled,
+    // and fail closed when configured alias generation fails rather than silently
+    // disclosing the user's primary vault email.
+    let replyAlias: string | undefined = existing?.replyAlias;
+    if (!replyAlias && runtimeMail.smtpConfigured && runtimeMail.fromAddress) {
       try {
-        replyAlias =
-          existing?.replyAlias ??
-          buildBrokerAliasAddress(
-            {
-              fromAddress: runtimeMail.fromAddress,
-              aliasStrategy: runtimeMail.aliasStrategy,
-              aliasDomain: runtimeMail.aliasDomain,
-              aliasPrefix: runtimeMail.aliasPrefix,
-            },
-            brokerId,
-          );
-      } catch {
-        replyAlias = undefined;
+        replyAlias = buildBrokerAliasAddress(
+          {
+            fromAddress: runtimeMail.fromAddress,
+            aliasStrategy: runtimeMail.aliasStrategy,
+            aliasDomain: runtimeMail.aliasDomain,
+            aliasPrefix: runtimeMail.aliasPrefix,
+          },
+          brokerId,
+        );
+      } catch (err) {
+        return c.json(
+          {
+            error: `Per-broker reply alias failed to build (${err instanceof Error ? err.message : String(err)}). Fix your alias settings rather than falling back to your primary email.`,
+          },
+          400,
+        );
       }
     }
 
@@ -2511,31 +2523,34 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         if (target.tier !== "tier_a" && body.acknowledgeNonPublicBroker !== true) {
           throw new NonPublicBrokerAcknowledgementError();
         }
-        let profileUrl: string | undefined;
-        if (target.tier === "tier_a") {
-          if (typeof body.profileUrl === "string") {
-            try {
-              const parsed = new URL(body.profileUrl);
-              if (parsed.protocol === "https:" && !parsed.username && !parsed.password) {
-                profileUrl = parsed.toString();
-              }
-            } catch {
-              // Ignore invalid caller-provided URLs and fall back to a confirmed in-memory match.
-            }
-          }
-          if (!profileUrl) {
-            const latestConfirmed = Array.from(runJobs.values())
-              .filter((job) => job.personId === person.id)
-              .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-              .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
-              .flatMap((result) => result.scoredCandidates ?? [])
-              .find(
-                (candidate) =>
-                  candidate.score >= MATCH_CONFIDENCE_THRESHOLD && candidate.candidate.profileUrl,
-              );
-            profileUrl = latestConfirmed?.candidate.profileUrl;
+        let boundTarget = existing.observedTarget;
+        if (target.tier === "tier_a" && !boundTarget) {
+          // Legacy fallback for pre-Spec-011 requests lacking persisted observedTarget.
+          const latestConfirmed = Array.from(runJobs.values())
+            .filter((job) => job.personId === person.id)
+            .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+            .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+            .flatMap((result) => result.scoredCandidates ?? [])
+            .find((candidate) => candidate.score >= MATCH_CONFIDENCE_THRESHOLD);
+          if (latestConfirmed) {
+            boundTarget = {
+              candidateId: latestConfirmed.candidate.candidateId,
+              ...(latestConfirmed.candidate.profileUrl
+                ? { profileUrl: latestConfirmed.candidate.profileUrl }
+                : {}),
+              ...(latestConfirmed.candidate.observedName
+                ? { observedName: latestConfirmed.candidate.observedName }
+                : {}),
+              ...(latestConfirmed.candidate.observedCity
+                ? { observedCity: latestConfirmed.candidate.observedCity }
+                : {}),
+              ...(latestConfirmed.candidate.observedState
+                ? { observedState: latestConfirmed.candidate.observedState }
+                : {}),
+            };
           }
         }
+        const profileUrl = target.tier === "tier_a" ? boundTarget?.profileUrl : undefined;
         draft = draftFollowUpEmail({
           kind: kind as FollowUpEmailKind,
           brokerId,
@@ -2547,6 +2562,10 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           originalSentAt: existing.sentAt,
           brokerTicketId: existing.brokerTicketId,
           profileUrl,
+          isTierA: target.tier === "tier_a",
+          observedName: boundTarget?.observedName,
+          observedCity: boundTarget?.observedCity,
+          observedState: boundTarget?.observedState,
           jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
           allowedProfileHosts,
           authorizationRole: person.authorizationRole,
@@ -2655,9 +2674,46 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         };
 
         if (action === "mark_sent") {
+          const matchedCandidate =
+            target.tier === "tier_a"
+              ? Array.from(runJobs.values())
+                  .filter((job) => job.personId === person.id)
+                  .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+                  .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+                  .flatMap((result) => result.scoredCandidates ?? [])
+                  .find((candidate) =>
+                    typeof body.candidateId === "string" && body.candidateId.trim().length > 0
+                      ? candidate.candidate.candidateId === body.candidateId.trim() &&
+                        candidate.score >= MATCH_CONFIDENCE_THRESHOLD
+                      : candidate.score >= MATCH_CONFIDENCE_THRESHOLD,
+                  )
+              : undefined;
+          const observedTarget = matchedCandidate
+            ? {
+                candidateId: matchedCandidate.candidate.candidateId,
+                ...(matchedCandidate.candidate.profileUrl
+                  ? { profileUrl: matchedCandidate.candidate.profileUrl }
+                  : {}),
+                ...(matchedCandidate.candidate.observedName
+                  ? { observedName: matchedCandidate.candidate.observedName }
+                  : {}),
+                ...(matchedCandidate.candidate.observedCity
+                  ? { observedCity: matchedCandidate.candidate.observedCity }
+                  : {}),
+                ...(matchedCandidate.candidate.observedState
+                  ? { observedState: matchedCandidate.candidate.observedState }
+                  : {}),
+              }
+            : existing?.observedTarget;
+          const jurisdictionAddresses =
+            target.tier === "tier_a"
+              ? observedTarget?.observedState
+                ? [{ state: observedTarget.observedState }]
+                : []
+              : person.addresses;
           const resolvedJurisdiction = resolveJurisdiction(
             typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
-            person.addresses,
+            jurisdictionAddresses,
           );
           const responseDeadlineDays =
             typeof body.responseDeadlineDays === "number"
@@ -2673,6 +2729,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             refusalCount: existing?.refusalCount ?? 0,
             lastUpdatedAt: now,
             jurisdictionId: resolvedJurisdiction.id,
+            ...(observedTarget ? { observedTarget } : {}),
           };
           await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
           await record("submitted", { method: "email", emailMarkedSent: true, ref: emailRequest.ref });
@@ -2829,6 +2886,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
 
       let draft;
+      let boundObservedTarget = existing?.observedTarget;
       try {
         if (kind === "initial") {
           if (target.tier === "tier_a") {
@@ -2847,6 +2905,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
                 400,
               );
             }
+            boundObservedTarget = {
+              candidateId: match.candidate.candidateId,
+              ...(match.candidate.profileUrl ? { profileUrl: match.candidate.profileUrl } : {}),
+              ...(match.candidate.observedName ? { observedName: match.candidate.observedName } : {}),
+              ...(match.candidate.observedCity ? { observedCity: match.candidate.observedCity } : {}),
+              ...(match.candidate.observedState ? { observedState: match.candidate.observedState } : {}),
+            };
             draft = draftRemovalEmail({
               brokerId,
               brokerName: target.brokerName,
@@ -2885,19 +2950,31 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           if (target.tier !== "tier_a" && body.acknowledgeNonPublicBroker !== true) {
             throw new NonPublicBrokerAcknowledgementError();
           }
-          const latestConfirmed =
-            target.tier === "tier_a"
-              ? Array.from(runJobs.values())
-                  .filter((job) => job.personId === person.id)
-                  .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-                  .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
-                  .flatMap((result) => result.scoredCandidates ?? [])
-                  .find(
-                    (candidate) =>
-                      candidate.score >= MATCH_CONFIDENCE_THRESHOLD &&
-                      candidate.candidate.profileUrl,
-                  )
-              : undefined;
+          if (target.tier === "tier_a" && !boundObservedTarget) {
+            const latestConfirmed = Array.from(runJobs.values())
+              .filter((job) => job.personId === person.id)
+              .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+              .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+              .flatMap((result) => result.scoredCandidates ?? [])
+              .find((candidate) => candidate.score >= MATCH_CONFIDENCE_THRESHOLD);
+            if (latestConfirmed) {
+              boundObservedTarget = {
+                candidateId: latestConfirmed.candidate.candidateId,
+                ...(latestConfirmed.candidate.profileUrl
+                  ? { profileUrl: latestConfirmed.candidate.profileUrl }
+                  : {}),
+                ...(latestConfirmed.candidate.observedName
+                  ? { observedName: latestConfirmed.candidate.observedName }
+                  : {}),
+                ...(latestConfirmed.candidate.observedCity
+                  ? { observedCity: latestConfirmed.candidate.observedCity }
+                  : {}),
+                ...(latestConfirmed.candidate.observedState
+                  ? { observedState: latestConfirmed.candidate.observedState }
+                  : {}),
+              };
+            }
+          }
           draft = draftFollowUpEmail({
             kind: kind as FollowUpEmailKind,
             brokerId,
@@ -2908,7 +2985,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             referenceId: existing.ref,
             originalSentAt: existing.sentAt,
             brokerTicketId: existing.brokerTicketId,
-            profileUrl: latestConfirmed?.candidate.profileUrl,
+            profileUrl: boundObservedTarget?.profileUrl,
+            isTierA: target.tier === "tier_a",
+            observedName: boundObservedTarget?.observedName,
+            observedCity: boundObservedTarget?.observedCity,
+            observedState: boundObservedTarget?.observedState,
             jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
             allowedProfileHosts,
             authorizationRole: person.authorizationRole,
@@ -2960,6 +3041,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           replyAlias: sent.replyAlias,
           ...(existing?.lastReplyMessageId ? { lastReplyMessageId: existing.lastReplyMessageId } : {}),
           jurisdictionId: existing?.jurisdictionId ?? draft.jurisdictionId,
+          ...(boundObservedTarget ? { observedTarget: boundObservedTarget } : {}),
         };
 
         await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
@@ -3356,6 +3438,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         mode?: string;
         confirmExecute?: boolean;
         candidateId?: string;
+        allowExtraFields?: boolean;
       }>()
       .catch(
         () =>
@@ -3365,6 +3448,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             mode?: string;
             confirmExecute?: boolean;
             candidateId?: string;
+            allowExtraFields?: boolean;
           },
       );
 
@@ -3436,6 +3520,16 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     const dryRun = mode !== "execute";
     const dueOnly = body.dueOnly === true;
+    const allowExtraFields = body.allowExtraFields === true;
+    if (allowExtraFields && (requestedIds.length !== 1 || !candidateId)) {
+      return c.json(
+        {
+          error:
+            "allowExtraFields requires targeting a single broker (brokerIds.length === 1) and an explicit candidateId.",
+        },
+        400,
+      );
+    }
     const jobId = randomUUID();
     const job: RunJobRecord = {
       jobId,
@@ -3459,11 +3553,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     activeRunId = jobId;
 
     const logger = new JsonlRunLogger(ctx.logPath);
-    const allowPaywallBypass = resolveEffectiveSettings(
+    const effectiveRunSettings = resolveEffectiveSettings(
       savedSettings,
       process.env,
       defaultIdleMinutes,
-    ).allowPaywallBypass;
+    );
+    const allowPaywallBypass = effectiveRunSettings.allowPaywallBypass;
+    const strictNameOnlySearch = effectiveRunSettings.strictNameOnlySearch;
 
     // Launch asynchronously so long browser searches return immediately with
     // 202 and the WebUI can poll GET /api/runs/:jobId for live progress.
@@ -3480,6 +3576,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             dryRun,
             dueOnly,
             allowPaywallBypass,
+            strictNameOnlySearch,
+            allowExtraFields,
             candidateId,
             logger,
             signal: runController.signal,

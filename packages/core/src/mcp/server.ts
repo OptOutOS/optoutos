@@ -558,6 +558,7 @@ export function createAbrogareMcpServer(deps: AbrogareMcpDeps): McpServer {
       }
 
       const household = await ctx.store.load();
+      const effectiveSettings = resolveEffectiveSettings(household.settings, process.env);
       const now = getNow();
       const personMap = buildOpaquePersonMap(household);
       const registeredSet = new Set(listBrokerIds());
@@ -633,6 +634,7 @@ export function createAbrogareMcpServer(deps: AbrogareMcpDeps): McpServer {
                 { ...person, relatives: [] },
                 {
                   dryRun: true, // HARDCODED: Tier 1 MCP NEVER submits opt-outs.
+                  strictNameOnlySearch: effectiveSettings.strictNameOnlySearch,
                   dismissedCandidates: person.dismissedCandidates,
                   throttler,
                 },

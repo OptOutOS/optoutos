@@ -122,8 +122,16 @@ describe("letter generator", () => {
     expect(draftRemovalEmail(removalInput({ referenceId: undefined })).referenceId).toMatch(/^req-[0-9a-f]{8}$/);
   });
 
-  it("creates a legally grounded removal letter and discloses only minimal PII", () => {
-    const draft = draftRemovalEmail(removalInput());
+  it("creates a legally grounded removal letter and discloses only broker-observed minimal PII", () => {
+    const observedMatch = {
+      ...makeMatch(),
+      candidate: {
+        ...makeMatch().candidate,
+        observedCity: "Seattle",
+        observedState: "WA",
+      },
+    };
+    const draft = draftRemovalEmail(removalInput({ match: observedMatch }));
     expect(draft.to).toBe("privacy@example.com");
     expect(draft.subject).toContain("Data Deletion and Opt-Out Request");
     expect(draft.subject).toContain("[req-deadbeef]");
@@ -139,10 +147,9 @@ describe("letter generator", () => {
     expect(draft.body).toContain("https://broker.example.com/listing/42");
     expect(draft.fieldsIncluded).toEqual(["firstName", "lastName", "emails", "addresses"]);
     expect(draft.valuesIncluded).toEqual({
-      firstName: "Jordan",
-      lastName: "Example",
+      observedName: "Jordan Example",
       email: "jordan@example.com",
-      location: "Seattle, WA (city/state only — street and ZIP withheld)",
+      location: "Seattle, WA (broker-observed city/state only)",
       profileUrl: "https://broker.example.com/listing/42",
     });
     expect(draft.fieldsWithheld).toEqual(["middleName", "dateOfBirth", "phones", "relatives"]);
@@ -435,7 +442,8 @@ describe("letter generator", () => {
     expect(primaryMatchDraft.body).not.toContain("Carter");
     expect(primaryMatchDraft.fieldsWithheld).toContain("formerNames");
 
-    // Tier A matched on FORMER name -> mentions ONLY that specific matchedName, never unrelated aliases
+    // Tier A matched on FORMER name -> identifies listing strictly by observed former name,
+    // NEVER leaking current married surname ("Jane Doe") or unrelated aliases ("Jenny Carter")
     const maidenMatchDraft = draftRemovalEmail(
       removalInput({
         person: personWithMaiden,
@@ -446,7 +454,8 @@ describe("letter generator", () => {
         },
       }),
     );
-    expect(maidenMatchDraft.body).toContain("listed on your site as Jane Reyes");
+    expect(maidenMatchDraft.body).toContain("for Jane Reyes");
+    expect(maidenMatchDraft.body).not.toContain("Jane Doe");
     expect(maidenMatchDraft.body).not.toContain("Jenny Carter");
     expect(maidenMatchDraft.fieldsIncluded).toContain("formerNames");
     expect(maidenMatchDraft.valuesIncluded.matchedFormerName).toBe("Jane Reyes");

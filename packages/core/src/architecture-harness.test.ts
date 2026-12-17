@@ -3,6 +3,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { validateSearchFieldsAllowlist } from "./brokers/anti-enrichment.js";
+import { DEFAULT_SEARCH_FIELDS } from "./brokers/matching.js";
+import { listBrokerAdapters } from "./brokers/registry.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -713,6 +716,212 @@ export function hasCiFrontendSyntaxCheck(ciYamlContent: string): boolean {
   return false;
 }
 
+const ALLOWED_OPT_OUT_CALLERS = new Set([
+  "packages/core/src/brokers/engine.ts",
+]);
+
+const ALLOWED_SMTP_SEND_CALLERS = new Set([
+  "packages/core/src/email/smtp-transport.ts",
+  "packages/core/src/email/email-service.ts",
+]);
+
+const ALLOWED_NETWORK_EGRESS_FILES = new Set([
+  "packages/core/src/flaresolverr.ts",
+  "packages/core/src/turnstile-solver.ts",
+  "packages/core/src/email/smtp-transport.ts",
+  "packages/core/src/email/imap-transport.ts",
+  "apps/web/src/server.ts",
+  "apps/web/src/healthcheck.ts",
+]);
+
+const FORBIDDEN_EGRESS_DOMAINS = [
+  "sentry.io",
+  "posthog.com",
+  "mixpanel.com",
+  "segment.io",
+  "amplitude.com",
+  "google-analytics.com",
+  "googletagmanager.com",
+  "2captcha.com",
+  "anti-captcha.com",
+  "capsolver.com",
+  "capmonster.cloud",
+];
+
+function isProductionSourceFile(relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, "/");
+  const inSrc = norm.includes("/src/");
+  const inBrowserPublic = norm.startsWith("apps/web/public/") && norm.endsWith(".js");
+  if (!inSrc && !inBrowserPublic) return false;
+  if (norm.includes("/__fixtures__/")) return false;
+  if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(norm)) return false;
+  return /\.[cm]?[jt]sx?$/.test(norm);
+}
+
+const NETWORK_TRANSPORT_MODULES = new Set([
+  "http",
+  "https",
+  "node:http",
+  "node:https",
+  "net",
+  "tls",
+  "node:net",
+  "node:tls",
+  "undici",
+  "axios",
+  "got",
+  "node-fetch",
+]);
+
+export function findAntiEnrichmentGovernanceViolations(
+  sourceFiles: SourceFileEntry[],
+): string[] {
+  const violations: string[] = [];
+
+  for (const file of sourceFiles) {
+    const norm = file.relPath.replace(/\\/g, "/");
+    if (!isProductionSourceFile(norm)) continue;
+
+    // 1. Forbidden telemetry / analytics / paid-CAPTCHA domains anywhere in production code (server + browser)
+    const lowerContent = file.content.toLowerCase();
+    for (const domain of FORBIDDEN_EGRESS_DOMAINS) {
+      if (lowerContent.includes(domain)) {
+        violations.push(`${norm}: forbidden external telemetry/CAPTCHA domain '${domain}'`);
+      }
+    }
+
+    // Browser JS (`apps/web/public/*.js`): permit only same-origin relative fetch("/api/..."),
+    // forbid cross-origin absolute fetch/sendBeacon/WebSocket/XMLHttpRequest.
+    if (norm.startsWith("apps/web/public/")) {
+      if (/\bnavigator\s*\.\s*sendBeacon\s*\(/i.test(file.content)) {
+        violations.push(`${norm}: forbidden browser telemetry call 'navigator.sendBeacon()'`);
+      }
+      if (/\bnew\s+WebSocket\s*\(/i.test(file.content)) {
+        violations.push(`${norm}: unallowlisted browser 'new WebSocket()' call`);
+      }
+      if (/\bnew\s+XMLHttpRequest\s*\(/i.test(file.content)) {
+        violations.push(`${norm}: unallowlisted browser 'new XMLHttpRequest()' call`);
+      }
+      if (/\bfetch\s*\(\s*["'`]https?:\/\//i.test(file.content)) {
+        violations.push(`${norm}: browser fetch() with absolute cross-origin URL is forbidden`);
+      }
+      continue;
+    }
+
+    // 1b. Disallow static or dynamic imports of Node/third-party network transport modules outside allowlisted egress files
+    if (!ALLOWED_NETWORK_EGRESS_FILES.has(norm)) {
+      const importSpecs = extractImportSpecifiers(file.content);
+      for (const spec of importSpecs) {
+        // apps/web/src/tls.ts imports only `isIP` from node:net for local self-signed SAN validation (zero sockets)
+        if (
+          norm === "apps/web/src/tls.ts" &&
+          spec.specifier === "node:net" &&
+          /import\s*\{\s*isIP\s*\}\s*from\s*["']node:net["']/.test(file.content)
+        ) {
+          continue;
+        }
+        if (NETWORK_TRANSPORT_MODULES.has(spec.specifier)) {
+          violations.push(
+            `${norm}:${spec.line}: unallowlisted network transport import '${spec.specifier}' — review against Zero Central PII Server policy`,
+          );
+        }
+      }
+    }
+
+    const tokens = tokenizeForImports(file.content);
+    for (let i = 0; i < tokens.length; i += 1) {
+      const prev = tokens[i - 1];
+      const tok = tokens[i]!;
+      const next = tokens[i + 1];
+
+      // 2. Single choke-point for `.optOut(` and computed `["optOut"](` (must only be called inside engine.ts)
+      const isDirectOptOut =
+        prev?.kind === "punct" &&
+        prev.value === "." &&
+        tok.kind === "ident" &&
+        tok.value === "optOut" &&
+        next?.kind === "punct" &&
+        next.value === "(";
+      const isBracketOptOut =
+        prev?.kind === "punct" &&
+        prev.value === "[" &&
+        tok.kind === "string" &&
+        tok.value === "optOut" &&
+        next?.kind === "punct" &&
+        next.value === "]";
+      if ((isDirectOptOut || isBracketOptOut) && !ALLOWED_OPT_OUT_CALLERS.has(norm)) {
+        violations.push(
+          `${norm}:${tok.line}: direct '.optOut()' bypasses runRemoval() privacy & anti-enrichment gate`,
+        );
+      }
+
+      // 3. Single choke-point for `sendSmtpEmail(` (must only be invoked in email-service/smtp-transport)
+      if (
+        tok.kind === "ident" &&
+        tok.value === "sendSmtpEmail" &&
+        next?.kind === "punct" &&
+        next.value === "(" &&
+        !(prev?.kind === "ident" && (prev.value === "function" || prev.value === "async")) &&
+        !ALLOWED_SMTP_SEND_CALLERS.has(norm)
+      ) {
+        violations.push(
+          `${norm}:${tok.line}: direct 'sendSmtpEmail()' call outside email-service.ts`,
+        );
+      }
+
+      // 4. Zero unallowlisted outbound network transport calls (enforces "Zero central PII server")
+      const isBareFetch =
+        tok.kind === "ident" &&
+        tok.value === "fetch" &&
+        next?.kind === "punct" &&
+        next.value === "(" &&
+        prev?.value !== "." &&
+        prev?.value !== "function" &&
+        prev?.value !== "async";
+      const isGlobalObjFetch =
+        prev?.kind === "punct" &&
+        prev.value === "." &&
+        tokens[i - 2]?.kind === "ident" &&
+        (tokens[i - 2]!.value === "globalThis" ||
+          tokens[i - 2]!.value === "window" ||
+          tokens[i - 2]!.value === "self") &&
+        tok.kind === "ident" &&
+        tok.value === "fetch" &&
+        next?.kind === "punct" &&
+        next.value === "(";
+      const isSocketConnect =
+        prev?.kind === "punct" &&
+        prev.value === "." &&
+        tokens[i - 2]?.kind === "ident" &&
+        (tokens[i - 2]!.value === "tls" || tokens[i - 2]!.value === "net") &&
+        tok.kind === "ident" &&
+        tok.value === "connect" &&
+        next?.kind === "punct" &&
+        next.value === "(";
+      const isHttpRequest =
+        prev?.kind === "punct" &&
+        prev.value === "." &&
+        tokens[i - 2]?.kind === "ident" &&
+        (tokens[i - 2]!.value === "http" || tokens[i - 2]!.value === "https") &&
+        tok.kind === "ident" &&
+        (tok.value === "request" || tok.value === "get") &&
+        next?.kind === "punct" &&
+        next.value === "(";
+
+      if (
+        (isBareFetch || isGlobalObjFetch || isSocketConnect || isHttpRequest) &&
+        !ALLOWED_NETWORK_EGRESS_FILES.has(norm)
+      ) {
+        violations.push(
+          `${norm}:${tok.line}: unallowlisted outbound network call '${tok.value}()' — review against Zero Central PII Server policy`,
+        );
+      }
+    }
+  }
+
+  return violations;
+}
+
 describe("architecture and AI SDLC harness", () => {
   it("AC-1: detects cross-app dependencies, cross-app imports, and core-to-app imports", () => {
     const workspaces: WorkspaceInfo[] = [
@@ -924,5 +1133,75 @@ describe("architecture and AI SDLC harness", () => {
       expect(content, `${label} must classify Lane 2`).toMatch(/Lane 2/);
       expect(content, `${label} must warn against pasting real PII`).toMatch(/PII/);
     }
+  });
+
+  it("AC-11 (Spec 011 AC-6): enforces anti-enrichment choke-points, SEARCH_FIELDS_ALLOWLIST, and zero-telemetry network egress allowlist", () => {
+    const syntheticViolations = findAntiEnrichmentGovernanceViolations([
+      {
+        relPath: "apps/web/src/rogue.ts",
+        content: [
+          "import https from 'node:https';",
+          "await adapter.optOut(page, profile);",
+          "await adapter['optOut'](page, profile);",
+          "await sendSmtpEmail(cfg, msg);",
+          "await globalThis.fetch('https://sentry.io/api/1/store/');",
+        ].join("\n"),
+      },
+      {
+        relPath: "apps/web/public/rogue-ui.js",
+        content: "navigator.sendBeacon('/t'); fetch('https://posthog.com/e');",
+      },
+      {
+        relPath: "packages/core/src/brokers/engine.ts",
+        content: "await adapter.optOut(page, removalProfile, candidate);",
+      },
+      {
+        relPath: "packages/core/src/brokers/comment-only.ts",
+        content: "// adapter.optOut(page, profile) and fetch('https://example.com') in comment",
+      },
+    ]);
+    expect(syntheticViolations).toEqual([
+      "apps/web/src/rogue.ts: forbidden external telemetry/CAPTCHA domain 'sentry.io'",
+      "apps/web/src/rogue.ts:1: unallowlisted network transport import 'node:https' — review against Zero Central PII Server policy",
+      "apps/web/src/rogue.ts:2: direct '.optOut()' bypasses runRemoval() privacy & anti-enrichment gate",
+      "apps/web/src/rogue.ts:3: direct '.optOut()' bypasses runRemoval() privacy & anti-enrichment gate",
+      "apps/web/src/rogue.ts:4: direct 'sendSmtpEmail()' call outside email-service.ts",
+      "apps/web/src/rogue.ts:5: unallowlisted outbound network call 'fetch()' — review against Zero Central PII Server policy",
+      "apps/web/public/rogue-ui.js: forbidden external telemetry/CAPTCHA domain 'posthog.com'",
+      "apps/web/public/rogue-ui.js: forbidden browser telemetry call 'navigator.sendBeacon()'",
+      "apps/web/public/rogue-ui.js: browser fetch() with absolute cross-origin URL is forbidden",
+    ]);
+
+    const browserSources: SourceFileEntry[] = ["app.js", "directory.js"].map((file) => ({
+      relPath: `apps/web/public/${file}`,
+      content: readFileSync(resolve(REPO_ROOT, "apps/web/public", file), "utf8"),
+    }));
+    const liveSources = [...listTrackedWorkspaceSources(REPO_ROOT), ...browserSources];
+    const liveViolations = findAntiEnrichmentGovernanceViolations(liveSources);
+    expect(liveViolations, liveViolations.join("\n")).toEqual([]);
+
+    // Every registered broker adapter must obey SEARCH_FIELDS_ALLOWLIST.
+    for (const adapter of listBrokerAdapters()) {
+      expect(() =>
+        validateSearchFieldsAllowlist(
+          adapter.brokerId,
+          adapter.searchFields ?? DEFAULT_SEARCH_FIELDS,
+        ),
+      ).not.toThrow();
+    }
+
+    // Tier A letter generator must structurally retain ObservedRemovalTarget + runtime boundary guard.
+    const letterGen = readFileSync(
+      resolve(REPO_ROOT, "packages/core/src/email/letter-generator.ts"),
+      "utf8",
+    );
+    expect(letterGen).toContain("buildObservedRemovalTarget(");
+    expect(letterGen).toContain("assertAntiEnrichmentBoundary(");
+
+    // AGENTS.md must explicitly carry the anti-enrichment invariant for all future sessions.
+    const agentsMd = readFileSync(resolve(REPO_ROOT, "AGENTS.md"), "utf8");
+    expect(agentsMd).toMatch(/ObservedRemovalTarget/);
+    expect(agentsMd).toMatch(/assertAntiEnrichmentBoundary/);
+    expect(agentsMd).toMatch(/SEARCH_FIELDS_ALLOWLIST/);
   });
 });

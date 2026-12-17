@@ -221,7 +221,11 @@ export class AdvancedBackgroundChecksAdapter implements BrokerAdapter {
     }
   }
 
-  async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
+  async optOut(
+    page: Page,
+    profile: Partial<PiiProfile>,
+    candidate?: SearchCandidate,
+  ): Promise<RemovalResult> {
     const timestamp = new Date().toISOString();
 
     if (!profile.firstName || !profile.lastName) {
@@ -257,11 +261,32 @@ export class AdvancedBackgroundChecksAdapter implements BrokerAdapter {
       );
     }
 
-    await page.locator("#sfn").fill(profile.firstName);
-    if (profile.middleName) {
+    const observedTokens = (candidate?.observedName ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (candidate && observedTokens.length < 2) {
+      return this.fail(
+        timestamp,
+        "Refused to fill form: matched candidate did not display both first and last name",
+      );
+    }
+    const fillFirst = candidate ? observedTokens[0]! : profile.firstName;
+    const fillLast = candidate
+      ? observedTokens[observedTokens.length - 1]!
+      : profile.lastName;
+    const middleVisiblyObserved =
+      Boolean(profile.middleName) &&
+      observedTokens.length >= 3 &&
+      observedTokens
+        .slice(1, -1)
+        .some((tok) => tok.toLowerCase() === profile.middleName!.trim().toLowerCase());
+
+    await page.locator("#sfn").fill(fillFirst);
+    if (middleVisiblyObserved && profile.middleName) {
       await page.locator("#smn").fill(profile.middleName);
     }
-    await page.locator("#sln").fill(profile.lastName);
+    await page.locator("#sln").fill(fillLast);
     await page.locator("#semail").fill(email);
 
     // Dry-run only: do not send an opt-out request or trigger the email flow.

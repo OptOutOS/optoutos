@@ -280,4 +280,50 @@ describe("Web UI Settings API (GET/PUT /api/settings & POST /api/settings/test-s
     const statusLocked = await (await app.request("/api/system/status")).json();
     expect(statusLocked.builtinSolverEnabled).toBe(true);
   });
+
+  it("persists strictNameOnlySearch via PUT /api/settings, validates input, and serves UI toggle (Spec 011 AC-5)", async () => {
+    const app = buildServer();
+    const html = await (await app.request("/")).text();
+    expect(html).toContain('id="setting-strict-name-only"');
+
+    await app.request("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        passphrase: "correct-horse-battery-staple",
+        confirmPassphrase: "correct-horse-battery-staple",
+      }),
+    });
+
+    const initial = await (await app.request("/api/settings")).json();
+    expect(initial.effective.strictNameOnlySearch).toBe(false);
+    expect(initial.effective.sources.strictNameOnlySearch).toBe("default");
+
+    const invalid = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strictNameOnlySearch: "yes" }),
+    });
+    expect(invalid.status).toBe(400);
+
+    const enabled = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strictNameOnlySearch: true }),
+    });
+    expect(enabled.status).toBe(200);
+    const enabledJson = await enabled.json();
+    expect(enabledJson.effective.strictNameOnlySearch).toBe(true);
+    expect(enabledJson.effective.sources.strictNameOnlySearch).toBe("vault");
+
+    const reset = await app.request("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strictNameOnlySearch: null }),
+    });
+    expect(reset.status).toBe(200);
+    const resetJson = await reset.json();
+    expect(resetJson.effective.strictNameOnlySearch).toBe(false);
+    expect(resetJson.effective.sources.strictNameOnlySearch).toBe("default");
+  });
 });

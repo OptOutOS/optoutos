@@ -64,6 +64,20 @@ export const BrokerEmailRequestSchema = z.object({
   lastReplyMessageId: z.string().max(256).optional(),
   /** Jurisdiction ID used when the request was sent (e.g. "us-ca", "us-va"). */
   jurisdictionId: z.string().max(32).optional(),
+  /**
+   * Verified broker-observed target bound to this Tier A email request so
+   * follow-up emails reference the exact listing originally reviewed — even
+   * after server restarts or vault locks (stored strictly inside encrypted vault).
+   */
+  observedTarget: z
+    .object({
+      candidateId: z.string().max(160).optional(),
+      profileUrl: z.string().max(512).optional(),
+      observedName: z.string().max(160).optional(),
+      observedCity: z.string().max(120).optional(),
+      observedState: z.string().max(40).optional(),
+    })
+    .optional(),
 });
 
 export type BrokerEmailRequest = z.infer<typeof BrokerEmailRequestSchema>;
@@ -304,6 +318,7 @@ export const HouseholdSettingsSchema = z.object({
   flaresolverrTimeoutMs: z.number().int().min(10_000).max(300_000).optional(),
   turnstileSolverUrl: z.string().trim().max(256).optional(),
   allowPaywallBypass: z.boolean().optional(),
+  strictNameOnlySearch: z.boolean().optional(),
   sessionIdleMinutes: z.number().int().min(0).max(1440).optional(),
   emailTransport: EmailTransportSettingsSchema.optional(),
   brokerThrottle: BrokerThrottleSettingsSchema.optional(),

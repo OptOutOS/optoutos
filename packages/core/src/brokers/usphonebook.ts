@@ -300,12 +300,30 @@ export class UsPhonebookAdapter implements BrokerAdapter {
     }
   }
 
-  async optOut(page: Page, profile: Partial<PiiProfile>): Promise<RemovalResult> {
+  async optOut(
+    page: Page,
+    profile: Partial<PiiProfile>,
+    candidate?: SearchCandidate,
+  ): Promise<RemovalResult> {
     const timestamp = new Date().toISOString();
+    const observedTokens = (candidate?.observedName ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const fillFirst = candidate
+      ? observedTokens.length >= 2
+        ? observedTokens[0]
+        : undefined
+      : profile.firstName;
+    const fillLast = candidate
+      ? observedTokens.length >= 2
+        ? observedTokens[observedTokens.length - 1]
+        : undefined
+      : profile.lastName;
     const email = profile.emails?.[0];
 
-    if (!profile.firstName || !profile.lastName || !email) {
-      return this.fail(timestamp, "Missing required first name, last name, or email");
+    if (!fillFirst || !fillLast || !email) {
+      return this.fail(timestamp, "Missing required observed first name, last name, or reply email");
     }
 
     await page.goto(this.optOutUrl, { waitUntil: "domcontentloaded" });
@@ -334,8 +352,8 @@ export class UsPhonebookAdapter implements BrokerAdapter {
       return this.fail(timestamp, "Form structure changed: verified subject fields not found");
     }
 
-    await firstName.fill(profile.firstName);
-    await lastName.fill(profile.lastName);
+    await firstName.fill(fillFirst);
+    await lastName.fill(fillLast);
     await subjectEmail.fill(email);
 
     // Dry-run only. The real button is deliberately never clicked.

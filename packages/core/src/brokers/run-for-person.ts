@@ -33,6 +33,10 @@ export interface RunBrokersForPersonOptions {
   dueOnly?: boolean;
   /** Passed straight through to runRemoval(); defaults to false. */
   allowPaywallBypass?: boolean;
+  /** Passed straight through to runRemoval(); when true, omits city/state on primary searches. */
+  strictNameOnlySearch?: boolean;
+  /** Explicit per-request approval for web forms demanding unobserved fields; defaults to false. */
+  allowExtraFields?: boolean;
   /** Optional explicit user-approved candidateId to target when dryRun:false. */
   candidateId?: string;
   /** Injectable clock for deterministic tests; defaults to now. */
@@ -79,6 +83,8 @@ export async function runBrokersForPerson(
     dryRun = true,
     dueOnly = false,
     allowPaywallBypass = false,
+    strictNameOnlySearch = false,
+    allowExtraFields = false,
     candidateId,
     logger,
     onProgress,
@@ -134,6 +140,8 @@ export async function runBrokersForPerson(
       result = await runRemoval(adapter, page, profile, {
         dryRun,
         allowPaywallBypass,
+        strictNameOnlySearch,
+        allowExtraFields,
         candidateId,
         dismissedCandidates: person.dismissedCandidates,
         throttler,

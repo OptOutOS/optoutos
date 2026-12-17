@@ -516,15 +516,23 @@ describe("runRemoval", () => {
       expect(result.matchDetails?.candidate.candidateId).toBe("primary-hit");
     });
 
-    it("runs ZERO secondary searches for non-name adapters (e.g. phone-only searchFields)", async () => {
+    it("runs ZERO secondary searches for non-name adapters and fails closed on disallowed searchFields (e.g. phones)", async () => {
       const searchMock = vi.fn(async () => []);
-      const adapter = makeAdapter({
-        searchFields: ["phones"],
+      const addressOnlyAdapter = makeAdapter({
+        searchFields: ["addresses"],
         search: searchMock,
       });
 
-      await runRemoval(adapter, fakePage, profileWithFormerNames, { dryRun: true });
+      await runRemoval(addressOnlyAdapter, fakePage, profileWithFormerNames, { dryRun: true });
       expect(searchMock).toHaveBeenCalledTimes(1);
+
+      const phoneAdapter = makeAdapter({
+        searchFields: ["phones"],
+        search: searchMock,
+      });
+      await expect(
+        runRemoval(phoneAdapter, fakePage, profileWithFormerNames, { dryRun: true }),
+      ).rejects.toThrow(/Anti-enrichment boundary violation/i);
     });
   });
 });

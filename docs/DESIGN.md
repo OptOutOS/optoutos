@@ -455,6 +455,56 @@ per-household Exclusions** inside `Household`.
   and email sends. California residents are directed first to free one-click
   California DROP (`consumer.drop.privacy.ca.gov`).
 
+### 15. Anti-Enrichment & Observed-Only Disclosure Gate (Spec 011, 2026-12-17)
+**Decision:** Enforce Abrogare's four anti-enrichment claims structurally in
+code and CI — not just prose — across five layers:
+1. **Compile-time observed-only targets (`ObservedRemovalTarget` &
+   `buildObservedFormProfile` in `packages/core/src/brokers/anti-enrichment.ts`):**
+   Tier A deletion emails (`draftRemovalEmail`), Tier A follow-up emails
+   (`draftFollowUpEmail`, bound to persisted `BrokerEmailRequest.observedTarget`),
+   and web-form `optOut()` inputs construct outbound identity purely from
+   `SearchCandidate` broker-observed fields plus a branded `BrokerReplyContact`
+   — never reading vault `person.addresses[0]`, never inferring current state of
+   residence into default legal statutes when `jurisdictionId` is omitted, and
+   never substituting current legal names over stale, misspelled, maiden, or
+   nameless listings.
+2. **Two-pass runtime boundary guard (`assertAntiEnrichmentBoundary()`):** Scans
+   every Tier A outbound `subject + body + mailtoUrl` (including URI-decoded
+   text) against vault-only facts not visibly observed on the matched candidate
+   — high-specificity secrets (street, ZIP, DOB formats, boundary-checked
+   phones, real vault email when an alias is active, full unobserved legal/former/
+   relative names, and unobserved `"City, ST"` pairs) across the full rendered
+   text, plus single-word vault tokens across dynamic interpolated slots (with
+   exact normalized city equality so `"York"` is never confused with `"New York"`
+   and ordinary words like `"May"` or `"Privacy"` in static prose never
+   false-positive) — failing closed with `AntiEnrichmentViolationError`.
+3. **Fail-closed extra-data gate (`requires_extra_data_approval`):** Before
+   `runRemoval()` calls `adapter.optOut()`, `computeUnobservedRequiredFields()`
+   checks `adapter.requiredFields` against what the matched `SearchCandidate`
+   actually displayed (requiring >=2 observed name tokens and full observed
+   street/city/state/ZIP for `"addresses"`). If the form demands unobserved PII
+   beyond a reply email, `runRemoval()` fails closed with
+   `status: "requires_extra_data_approval"`, `transport: "none"`, 0 opt-out
+   bytes transmitted, and an explicit `unobservedFieldsDemanded` list unless
+   explicitly unlocked for a single broker + explicit `candidateId`.
+4. **Search-time minimization (`SEARCH_FIELDS_ALLOWLIST` + `buildMinimizedSearchProfile` + `strictNameOnlySearch`):**
+   Every adapter's `searchFields` is validated at runtime and CI against
+   `["firstName", "lastName", "addresses"]`, and `buildMinimizedSearchProfile()`
+   strips `street` and `zip` out of `addresses` before calling `adapter.search()`.
+   Secondary former/maiden-name searches automatically omit `addresses` (note:
+   they share the active browser page session), and a persisted
+   `strictNameOnlySearch` setting (`ABROGARE_STRICT_NAME_ONLY_SEARCH=1` or Web UI
+   Settings toggle, honored across Web, Scheduler, and MCP `abrogare_check_people`)
+   omits city/state on primary searches as well.
+5. **Canary-profile adversarial TDD + static CI governance sensors (`AC-11`):**
+   `packages/core/src/brokers/anti-enrichment.test.ts` exercises every leak
+   surface against divergent canary profiles (including nameless candidates,
+   ordinary-word names, and state-inference checks), and
+   `architecture-harness.test.ts` enforces static CI tripwires for `.optOut(`
+   (`engine.ts` only), `sendSmtpEmail(` (`email-service.ts`/`smtp-transport.ts`
+   only), `SEARCH_FIELDS_ALLOWLIST`, and allowlisted network egress /
+   zero-telemetry checks across both server TypeScript and browser `apps/web/public/*.js`.
+
 ## Storage backends
 
 Two implementations of one `PeopleStore` interface

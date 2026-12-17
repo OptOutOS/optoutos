@@ -5,6 +5,12 @@ import {
   scoreCandidate,
   type MatchScoreResult,
 } from "../brokers/matching.js";
+import {
+  assertAntiEnrichmentBoundary,
+  buildObservedRemovalTarget,
+  toBrokerReplyContact,
+  type ObservedRemovalTarget,
+} from "../brokers/anti-enrichment.js";
 import type { TierBBrokerDisclosures } from "../brokers/catalog-schema.js";
 import type { PiiField, PiiProfile } from "../pii.js";
 import type { AuthorizationRole } from "../people/types.js";
@@ -93,6 +99,14 @@ export interface DraftFollowUpEmailInput {
   originalSentAt?: string;
   brokerTicketId?: string;
   profileUrl?: string;
+  /** Optional broker-observed display name for Tier A follow-ups (avoids leaking legal name on former-name listings). */
+  observedName?: string;
+  /** Optional broker-observed city for Tier A follow-ups (never falls back to vault person.addresses[0]). */
+  observedCity?: string;
+  /** Optional broker-observed state for Tier A follow-ups (never falls back to vault person.addresses[0]). */
+  observedState?: string;
+  /** Explicit Tier A marker (defaults to Boolean(profileUrl)); when true, vault person.addresses[0] is never injected. */
+  isTierA?: boolean;
   jurisdictionId?: string;
   /** Optional allowlist of trusted broker hosts; untrusted profileUrl hosts are omitted. */
   allowedProfileHosts?: readonly string[];
@@ -275,31 +289,93 @@ function buildDisclosure(
   };
 }
 
+function buildObservedDisclosure(
+  person: PiiProfile,
+  target: ObservedRemovalTarget,
+  matchedFormerName?: string,
+): {
+  fieldsIncluded: PiiField[];
+  valuesIncluded: Record<string, string>;
+  fieldsWithheld: PiiField[];
+} {
+  const fieldsIncluded: PiiField[] = [];
+  if (matchedFormerName) {
+    fieldsIncluded.push("formerNames");
+  } else if (target.displayName) {
+    fieldsIncluded.push("firstName", "lastName");
+  }
+  fieldsIncluded.push("emails");
+  if (target.observedLocation) fieldsIncluded.push("addresses");
+
+  const valuesIncluded: Record<string, string> = {
+    ...(target.displayName ? { observedName: target.displayName } : {}),
+    email: target.replyContact,
+    ...(matchedFormerName ? { matchedFormerName } : {}),
+    ...(target.observedLocation
+      ? { location: `${target.observedLocation} (broker-observed city/state only)` }
+      : {}),
+    ...(target.profileUrl ? { profileUrl: target.profileUrl } : {}),
+  };
+
+  const middleDisplayed =
+    populated(person.middleName) &&
+    Boolean(target.displayName) &&
+    new RegExp(
+      `(^|[^a-z0-9])${person.middleName!.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`,
+      "i",
+    ).test(target.displayName!);
+
+  const withheld = new Set<PiiField>();
+  if (!target.displayName) {
+    if (populated(person.firstName)) withheld.add("firstName");
+    if (populated(person.lastName)) withheld.add("lastName");
+  }
+  if (populated(person.middleName) && !middleDisplayed) withheld.add("middleName");
+  if (!matchedFormerName && (person.formerNames ?? []).length > 0) withheld.add("formerNames");
+  if (populated(person.dateOfBirth)) withheld.add("dateOfBirth");
+  if (person.phones.length > 0) withheld.add("phones");
+  if (person.relatives.length > 0) withheld.add("relatives");
+  if (!target.observedLocation && person.addresses.length > 0) withheld.add("addresses");
+
+  return {
+    fieldsIncluded,
+    valuesIncluded,
+    fieldsWithheld: ALL_PII_FIELDS.filter((field) => withheld.has(field)),
+  };
+}
+
 function authorizationFraming(
   person: PiiProfile,
   role: AuthorizationRole | undefined,
   writtenPermissionOnFile: boolean | undefined,
+  displayNameOverride?: string,
+  allowVaultNameFallback = true,
 ): {
   initialClause: string;
   followUpPrefix: string;
   capacityNote?: string;
 } {
-  const name = `${person.firstName} ${person.lastName}`;
+  const override = displayNameOverride?.trim();
+  const name = override || (allowVaultNameFallback ? `${person.firstName} ${person.lastName}` : "");
   if (role === "minor_child") {
+    const subjectRef = name ? `${name}, a minor` : "my minor child referenced in the listing below";
+    const followUpRef = name || "my minor child referenced below";
     return {
-      initialClause: `as the parent or legal guardian of ${name}, a minor, `,
-      followUpPrefix: `Acting as the parent or legal guardian of ${name}, `,
+      initialClause: `as the parent or legal guardian of ${subjectRef}, `,
+      followUpPrefix: `Acting as the parent or legal guardian of ${followUpRef}, `,
       capacityNote:
         "Parent / legal guardian request: privacy statutes recognize parental deletion and opt-out rights for minor children (brokers may request reasonable verification of parental status).",
     };
   }
   if (role === "authorized_adult") {
+    const subjectRef = name || "the individual referenced in the listing below";
+    const followUpRef = name || "the individual referenced below";
     const permissionClause = writtenPermissionOnFile
       ? " with signed written permission on file (available upon request under applicable law, such as 11 CCR § 7063)"
       : " with their permission (direct confirmation or signed permission can be provided upon request)";
     return {
-      initialClause: `as an authorized agent on behalf of ${name}${permissionClause}, `,
-      followUpPrefix: `Acting as an authorized agent on behalf of ${name}, `,
+      initialClause: `as an authorized agent on behalf of ${subjectRef}${permissionClause}, `,
+      followUpPrefix: `Acting as an authorized agent on behalf of ${followUpRef}, `,
       capacityNote:
         "Authorized agent request: brokers may ask the named adult to confirm permission directly or verify via their own email address. Never sign any 'under penalty of perjury' verification declaration on another adult's behalf.",
     };
@@ -363,9 +439,15 @@ function ticketText(ticketId: string | undefined): string {
   return ` (broker ticket ${trimmed})`;
 }
 
-function listingReference(profileUrl: string | undefined, candidateId?: string): string {
+function listingReference(
+  profileUrl: string | undefined,
+  candidateId?: string,
+  fallbackRequestRef?: string,
+): string {
   if (profileUrl) return `the confirmed public listing at ${profileUrl}`;
-  return `the confirmed public listing identified by reference ${candidateId ?? "provided by the broker"}`;
+  if (candidateId) return `the confirmed public listing identified by reference ${candidateId}`;
+  if (fallbackRequestRef) return `the listing referenced in our prior deletion request [${fallbackRequestRef}]`;
+  return "the listing referenced in our prior deletion request";
 }
 
 /** Draft a privacy-minimized initial deletion and opt-out request. */
@@ -379,10 +461,19 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
   const referenceId = input.referenceId === undefined
     ? generateReferenceId()
     : validateReferenceId(input.referenceId);
-  const jurisdiction = resolveJurisdiction(input.jurisdictionId, input.person.addresses);
-  const profileUrl = safeHttpsUrl(input.match.candidate.profileUrl, input.allowedProfileHosts);
+  // Anti-enrichment (Spec 011): when caller did not explicitly choose a
+  // jurisdiction, infer ONLY from the broker's observedState — never from
+  // vault person.addresses[0].state, which would disclose a user's current
+  // state of residence via the cited state privacy statute.
+  const observedAddressesForJurisdiction = input.match.candidate.observedState?.trim()
+    ? [{ state: input.match.candidate.observedState.trim(), country: "US" }]
+    : [{ country: "US" }];
+  const jurisdiction = resolveJurisdiction(
+    input.jurisdictionId,
+    observedAddressesForJurisdiction,
+  );
   // Never blindly trust caller-supplied `match.matchedName` at the drafting boundary:
-  // only disclose a former/maiden name when it is (a) a stored non-primary variant on
+  // only treat a former/maiden name as verified when it is (a) a stored non-primary variant on
   // `input.person` and (b) verified against `input.match.candidate.observedName` via scoring.
   const rawMatchedName = input.match.matchedName?.trim();
   let matchedFormerName: string | undefined;
@@ -400,28 +491,42 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
       matchedFormerName = verifiedMatch.matchedName;
     }
   }
-  const disclosure = buildDisclosure(input.person, replyEmail, profileUrl, {
-    ...(matchedFormerName ? { matchedFormerName } : {}),
-  });
-  const location = hasLocation(input.person.addresses[0])
-    ? ` Their city/state is ${locationText(input.person.addresses[0]!)}.`
+
+  // Construct listing identity strictly from broker-observed fields (Spec 011 AC-1):
+  // never correct broker typos, never fall back to vault legal name on nameless
+  // candidates, never leak current legal surname on former-name listings, and
+  // never append vault person.addresses[0] when the broker displayed a different
+  // or no location.
+  const target = buildObservedRemovalTarget(
+    input.match.candidate,
+    toBrokerReplyContact(replyEmail),
+    {
+      allowedProfileHosts: input.allowedProfileHosts,
+      fallbackMatchedName: matchedFormerName,
+    },
+  );
+  const disclosure = buildObservedDisclosure(input.person, target, matchedFormerName);
+  const location = target.observedLocation
+    ? ` Their city/state as listed on your site is ${target.observedLocation}.`
     : "";
   const entityName = input.legalEntityName ?? input.brokerName;
   const auth = authorizationFraming(
     input.person,
     input.authorizationRole,
     input.writtenPermissionOnFile,
+    target.displayName,
+    false,
   );
   const sensitivePi = buildSensitivePiClause(jurisdiction.id, input.person, input.brokerDisclosures);
   const subject = `Data Deletion and Opt-Out Request [${referenceId}]`;
-  const listedAsClause = matchedFormerName ? ` (listed on your site as ${matchedFormerName})` : "";
+  const subjectName = target.displayName ?? "the individual shown on the listing";
   const body = [
     `To the ${entityName} Privacy / Compliance Team,`,
     "",
     `I am submitting a request ${auth.initialClause}under ${jurisdiction.statuteName} (${jurisdiction.citation}). ${jurisdiction.legalDemandText}`,
     ...(sensitivePi.paragraph ? ["", sensitivePi.paragraph] : []),
     "",
-    `Please locate and delete or suppress ${listingReference(profileUrl, input.match.candidate.candidateId)} for ${input.person.firstName} ${input.person.lastName}${listedAsClause}, using ${replyEmail} as the reply-to contact.${location}`,
+    `Please locate and delete or suppress ${listingReference(target.profileUrl, target.candidateId)} for ${subjectName}, using ${target.replyContact} as the reply-to contact.${location}`,
     "",
     "Any details supplied in this request may be used solely to locate and delete or suppress the identified record. They must not be used to create, enrich, or sell a profile, or for any other purpose.",
     "",
@@ -430,7 +535,7 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
     `Request reference: [${referenceId}]`,
   ].join("\n");
 
-  return commonDraft(
+  const draft = commonDraft(
     referenceId,
     to,
     subject,
@@ -440,6 +545,37 @@ export function draftRemovalEmail(input: DraftRemovalEmailInput): EmailLetterDra
     auth.capacityNote,
     sensitivePi.categories,
   );
+
+  // Runtime anti-enrichment choke-point guard (Spec 011 AC-3): fail closed if
+  // any unobserved vault field leaked into subject, body, or mailto URI.
+  // Pass dynamicText containing every user/listing-derived slot so ordinary
+  // English names/words ("May", "State", "Privacy") in static template prose
+  // never false-positive while any actual leak fails closed.
+  const dynamicText = [
+    target.displayName ?? "",
+    target.observedLocation ?? "",
+    target.replyContact,
+    matchedFormerName ?? "",
+  ].join("\n");
+
+  assertAntiEnrichmentBoundary(
+    [draft.subject, draft.body, draft.mailtoUrl ?? ""].join("\n"),
+    input.person,
+    input.match.candidate,
+    {
+      replyContact: target.replyContact,
+      context: `draftRemovalEmail(${input.brokerId})`,
+      ignoredSubstrings: [
+        input.brokerName,
+        input.legalEntityName ?? "",
+        to,
+        target.profileUrl ?? "",
+      ],
+      dynamicText,
+    },
+  );
+
+  return draft;
 }
 
 /**
@@ -523,21 +659,69 @@ export function draftFollowUpEmail(input: DraftFollowUpEmailInput): EmailLetterD
   const to = validateComplianceEmail(input.complianceEmail);
   const replyEmail = validateReplyEmail(input.person, input.replyToEmail);
   const referenceId = validateReferenceId(input.referenceId);
-  const jurisdiction = resolveJurisdiction(input.jurisdictionId, input.person.addresses);
   const profileUrl = safeHttpsUrl(input.profileUrl, input.allowedProfileHosts);
-  const disclosure = buildDisclosure(input.person, replyEmail, profileUrl);
+  const isTierA =
+    input.isTierA ??
+    Boolean(profileUrl || input.observedName || input.observedCity || input.observedState);
+  const jurisdictionAddresses = isTierA
+    ? input.observedState?.trim()
+      ? [{ state: input.observedState.trim(), country: "US" }]
+      : [{ country: "US" }]
+    : input.person.addresses;
+  const jurisdiction = resolveJurisdiction(input.jurisdictionId, jurisdictionAddresses);
+
+  let disclosure: {
+    fieldsIncluded: PiiField[];
+    valuesIncluded: Record<string, string>;
+    fieldsWithheld: PiiField[];
+  };
+  let location: string;
+  let observedTarget: ObservedRemovalTarget | undefined;
+  let observedCandidate:
+    | {
+        candidateId: string;
+        profileUrl?: string;
+        observedName?: string;
+        observedCity?: string;
+        observedState?: string;
+      }
+    | undefined;
+
+  if (isTierA) {
+    observedCandidate = {
+      candidateId: referenceId,
+      ...(profileUrl ? { profileUrl } : {}),
+      ...(input.observedName ? { observedName: input.observedName } : {}),
+      ...(input.observedCity ? { observedCity: input.observedCity } : {}),
+      ...(input.observedState ? { observedState: input.observedState } : {}),
+    };
+    observedTarget = buildObservedRemovalTarget(
+      observedCandidate,
+      toBrokerReplyContact(replyEmail),
+      { allowedProfileHosts: input.allowedProfileHosts },
+    );
+    disclosure = buildObservedDisclosure(input.person, observedTarget);
+    location = observedTarget.observedLocation
+      ? ` City/state as listed on your site is ${observedTarget.observedLocation}.`
+      : "";
+  } else {
+    disclosure = buildDisclosure(input.person, replyEmail, profileUrl);
+    location = hasLocation(input.person.addresses[0])
+      ? ` City/state for identification is ${locationText(input.person.addresses[0]!)}.`
+      : "";
+  }
+
   const ticket = ticketText(input.brokerTicketId);
   const safeTicketId = input.brokerTicketId?.trim();
-  const target = listingReference(profileUrl);
+  const target = listingReference(profileUrl, undefined, referenceId);
   const ticketSentence = safeTicketId ? ` This concerns broker ticket ${safeTicketId}.` : "";
-  const location = hasLocation(input.person.addresses[0])
-    ? ` City/state for identification is ${locationText(input.person.addresses[0]!)}.`
-    : "";
   const entityName = input.legalEntityName ?? input.brokerName;
   const auth = authorizationFraming(
     input.person,
     input.authorizationRole,
     input.writtenPermissionOnFile,
+    observedTarget?.displayName,
+    !isTierA,
   );
   let subject: string;
   let message: string;
@@ -571,5 +755,40 @@ export function draftFollowUpEmail(input: DraftFollowUpEmailInput): EmailLetterD
     `Please reference [${referenceId}] in your written response.`,
   ].join("\n");
 
-  return commonDraft(referenceId, to, subject, body, jurisdiction, disclosure, auth.capacityNote);
+  const draft = commonDraft(
+    referenceId,
+    to,
+    subject,
+    body,
+    jurisdiction,
+    disclosure,
+    auth.capacityNote,
+  );
+
+  if (isTierA && observedCandidate && observedTarget) {
+    const dynamicText = [
+      observedTarget.displayName ?? "",
+      observedTarget.observedLocation ?? "",
+      observedTarget.replyContact,
+    ].join("\n");
+
+    assertAntiEnrichmentBoundary(
+      [draft.subject, draft.body, draft.mailtoUrl ?? ""].join("\n"),
+      input.person,
+      observedCandidate,
+      {
+        replyContact: replyEmail,
+        context: `draftFollowUpEmail(${input.brokerId}, ${input.kind})`,
+        ignoredSubstrings: [
+          input.brokerName,
+          input.legalEntityName ?? "",
+          to,
+          profileUrl ?? "",
+        ],
+        dynamicText,
+      },
+    );
+  }
+
+  return draft;
 }

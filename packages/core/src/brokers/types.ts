@@ -99,6 +99,7 @@ export type RemovalStatus =
   | "already_absent"
   | "no_match_found"
   | "requires_manual_verification"
+  | "requires_extra_data_approval"
   | "dry_run_match_found"
   | "failed";
 
