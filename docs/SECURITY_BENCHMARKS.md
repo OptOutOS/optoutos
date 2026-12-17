@@ -1,6 +1,6 @@
 # Security Benchmarks & Hardening Matrix
 
-OptOutOS targets practical compliance with applicable controls from the **CIS Docker Benchmark (v1.6 / v1.7)**, the **DISA Application Security and Development (ASD) STIG (V6R5)**, and the **DISA Container Platform SRG**. Because OptOutOS is a single-household self-hosted tool (not a multi-tenant cloud SaaS), controls that depend on external enterprise PKI or kernel host tuning are explicitly labeled as **Host / Operator Responsibility** or **N/A** rather than overstated.
+OptOutOS targets practical compliance with applicable controls from the **CIS Docker Benchmark (v1.6 / v1.7)**, the **DISA Application Security and Development (ASD) STIG (V6R5)**, and the **DISA Container Platform SRG**. For privacy & statutory compliance (**CalPrivacy / CPPA, CCPA/CPRA, and California Delete Act SB 362 / AB 883**), see the companion first-class [Privacy & Statutory Compliance Matrix](PRIVACY_COMPLIANCE.md). Because OptOutOS is a single-household self-hosted tool (not a multi-tenant cloud SaaS), controls that depend on external enterprise PKI or kernel host tuning are explicitly labeled as **Host / Operator Responsibility** or **N/A** rather than overstated.
 
 ## 1. CIS Docker Benchmark (v1.6 / v1.7)
 

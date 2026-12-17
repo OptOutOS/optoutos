@@ -17,7 +17,9 @@ import {
   addPerson,
   editPerson,
   deletePerson,
+  updatePersonDropTracking,
   listPeople,
+  type DropTrackingPatchInput,
   listRelationships,
   linkPeople,
   unlinkPeople,
@@ -40,6 +42,12 @@ import {
   listJurisdictions,
   getJurisdiction,
   resolveJurisdiction,
+  computeStatutoryDeadlines,
+  getActiveDropCycleDays,
+  isCaliforniaResident,
+  generateAuthorizedAgentPermissionLetter,
+  buildRegulatorComplaintPacket,
+  summarizeHouseholdCompliance,
   draftRemovalEmail,
   draftRegistryDeletionEmail,
   draftFollowUpEmail,
@@ -1422,6 +1430,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   app.post("/api/people", async (c) => {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
 
     const body = await c.req.json<PersonFieldsInput>().catch(() => ({}) as PersonFieldsInput);
     const firstName = body.firstName?.trim();
@@ -1430,50 +1439,251 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       return c.json({ error: "firstName and lastName are required" }, 400);
     }
 
-    try {
-      const created = await addPerson(ctx.store, { ...body, firstName, lastName });
-      return c.json(created, 201);
-    } catch (err) {
-      if (isZodError(err)) {
-        return c.json({ error: formatZodError(err) }, 400);
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
       }
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
-    }
+      try {
+        const created = await addPerson(ctx.store, { ...body, firstName, lastName });
+        if (gen !== unlockGeneration || !isSessionUnlocked()) {
+          return c.json({ error: "Household store is locked or not configured." }, 423);
+        }
+        return c.json(created, 201);
+      } catch (err) {
+        if (isZodError(err)) {
+          return c.json({ error: formatZodError(err) }, 400);
+        }
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+      }
+    });
   });
 
   app.patch("/api/people/:id", async (c) => {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
 
     const body = await c.req.json<PersonFieldsInput>().catch(() => ({}) as PersonFieldsInput);
-    try {
-      const updated = await editPerson(ctx.store, c.req.param("id"), body);
-      return c.json(updated);
-    } catch (err) {
-      if (isZodError(err)) {
-        return c.json({ error: formatZodError(err) }, 400);
+    const id = c.req.param("id");
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
       }
-      if (err instanceof Error && /not found/i.test(err.message)) {
-        return c.json({ error: err.message }, 404);
+      try {
+        const updated = await editPerson(ctx.store, id, body);
+        if (gen !== unlockGeneration || !isSessionUnlocked()) {
+          return c.json({ error: "Household store is locked or not configured." }, 423);
+        }
+        return c.json(updated);
+      } catch (err) {
+        if (isZodError(err)) {
+          return c.json({ error: formatZodError(err) }, 400);
+        }
+        if (err instanceof Error && /not found/i.test(err.message)) {
+          return c.json({ error: err.message }, 404);
+        }
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
       }
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
-    }
+    });
   });
 
   app.delete("/api/people/:id", async (c) => {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
 
     const id = c.req.param("id");
-    try {
-      await deletePerson(ctx.store, id);
-      return c.json({ deleted: true, id });
-    } catch (err) {
-      if (err instanceof Error && /not found/i.test(err.message)) {
-        return c.json({ error: err.message }, 404);
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
       }
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+      try {
+        await deletePerson(ctx.store, id);
+        if (gen !== unlockGeneration || !isSessionUnlocked()) {
+          return c.json({ error: "Household store is locked or not configured." }, 423);
+        }
+        return c.json({ deleted: true, id });
+      } catch (err) {
+        if (err instanceof Error && /not found/i.test(err.message)) {
+          return c.json({ error: err.message }, 404);
+        }
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+      }
+    });
+  });
+
+  app.put("/api/people/:id/drop-tracking", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    const parsedBody = await c.req.json<unknown>().catch(() => undefined);
+    if (
+      parsedBody === undefined ||
+      typeof parsedBody !== "object" ||
+      parsedBody === null ||
+      Array.isArray(parsedBody)
+    ) {
+      return c.json({ error: "Invalid JSON body." }, 400);
     }
+
+    const personId = c.req.param("id");
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      try {
+        const household = await ctx.store.load();
+        if (gen !== unlockGeneration || !isSessionUnlocked()) {
+          return c.json({ error: "Household store is locked or not configured." }, 423);
+        }
+        const existingPerson = household.people.find((p) => p.id === personId);
+        if (!existingPerson) {
+          return c.json({ error: "Person not found." }, 404);
+        }
+        if (!isCaliforniaResident(existingPerson.addresses) && !existingPerson.dropTracking) {
+          return c.json(
+            {
+              error:
+                "California DROP tracking requires a current California residential address (or an existing DROP record).",
+            },
+            400,
+          );
+        }
+        const updated = await updatePersonDropTracking(
+          ctx.store,
+          personId,
+          parsedBody as DropTrackingPatchInput,
+        );
+        if (gen !== unlockGeneration || !isSessionUnlocked()) {
+          return c.json({ error: "Household store is locked or not configured." }, 423);
+        }
+        return c.json({
+          id: updated.id,
+          dropTracking: updated.dropTracking ?? null,
+          activeDropCycleDays: getActiveDropCycleDays(),
+        });
+      } catch (err) {
+        if (gen !== unlockGeneration || !isSessionUnlocked()) {
+          return c.json({ error: "Household store is locked or not configured." }, 423);
+        }
+        if (isZodError(err)) {
+          return c.json({ error: "Invalid California DROP tracking payload." }, 400);
+        }
+        if (err instanceof Error && /not found/i.test(err.message)) {
+          return c.json({ error: "Person not found." }, 404);
+        }
+        return c.json({ error: "Failed to update California DROP tracking." }, 500);
+      }
+    });
+  });
+
+  app.get("/api/people/:id/authorized-agent-permission", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    let household: Household;
+    try {
+      household = await ctx.store.load();
+    } catch {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      return c.json({ error: "Failed to load household store." }, 500);
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+
+    const person = household.people.find((p) => p.id === c.req.param("id"));
+    if (!person) return c.json({ error: "Person not found" }, 404);
+
+    const letter = generateAuthorizedAgentPermissionLetter({
+      consumerFullName: `${person.firstName} ${person.lastName}`,
+      consumerEmail: person.emails[0],
+      consumerState: person.addresses[0]?.state,
+      agentFullName: person.authorizedAgentName,
+      agentEmail: person.authorizedAgentEmail,
+      agentTradeName: person.authorizedAgentTradeName,
+    });
+
+    if (c.req.query("format") === "markdown") {
+      c.header("Content-Type", "text/markdown; charset=utf-8");
+      c.header("Content-Disposition", `attachment; filename="${letter.filename}"`);
+      return c.body(letter.markdown);
+    }
+    return c.json(letter);
+  });
+
+  app.get("/api/people/:id/brokers/:brokerId/complaint-packet", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    const jurisdictionParam = c.req.query("jurisdictionId");
+    if (jurisdictionParam && !getJurisdiction(jurisdictionParam)) {
+      return c.json({ error: "Unknown jurisdictionId." }, 400);
+    }
+
+    let household: Household;
+    try {
+      household = await ctx.store.load();
+    } catch {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      return c.json({ error: "Failed to load household store." }, 500);
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+    const person = household.people.find((entry) => entry.id === personId);
+    if (!person) return c.json({ error: "Person not found" }, 404);
+
+    const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
+    if (!target) return c.json({ error: "Broker not found." }, 404);
+
+    const emailRequest = person.brokerRunHistory[brokerId]?.emailRequest;
+    if (!emailRequest) {
+      return c.json(
+        { error: "No tracked outbound email request exists for this person and broker." },
+        404,
+      );
+    }
+
+    const includePersonalDetails = c.req.query("includePersonalDetails") === "true";
+    const packet = buildRegulatorComplaintPacket({
+      person,
+      broker: {
+        brokerId: target.brokerId,
+        brokerName: target.brokerName,
+        legalEntityName: target.legalEntityName,
+        complianceEmail: target.complianceEmail,
+        cppaBrokerId: target.tierBEntry?.cppaBrokerId,
+      },
+      emailRequest,
+      jurisdictionId: jurisdictionParam || undefined,
+      includePersonalDetails,
+    });
+
+    if (c.req.query("format") === "markdown") {
+      c.header("Content-Type", "text/markdown; charset=utf-8");
+      c.header("Content-Disposition", `attachment; filename="${packet.filenameBase}.md"`);
+      return c.body(packet.markdown);
+    }
+    return c.json({
+      redacted: packet.redacted,
+      filenameBase: packet.filenameBase,
+      packet: packet.json,
+      markdown: packet.markdown,
+    });
   });
 
   app.get("/api/relationships", async (c) => {
@@ -1818,6 +2028,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       id: person.id,
       firstName: person.firstName,
       lastName: person.lastName,
+      dropTracking: person.dropTracking ?? null,
       brokers: listBrokerIds().map((brokerId) => {
         const history = person.brokerRunHistory[brokerId];
         return {
@@ -1825,12 +2036,22 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           lastRunAt: history?.lastRunAt ?? null,
           lastStatus: history?.lastStatus ?? null,
           emailRequest: history?.emailRequest ?? null,
+          statutoryDeadlines: history?.emailRequest
+            ? computeStatutoryDeadlines({
+                sentAt: history.emailRequest.sentAt,
+                jurisdictionId: history.emailRequest.jurisdictionId,
+                addresses: person.addresses,
+                state: history.emailRequest.state,
+                now,
+              })
+            : null,
           isDue: isDue(person, brokerId, now),
           recheckIntervalDays: getRecheckIntervalDays(brokerId),
         };
       }),
     }));
-    return c.json({ brokers, people, jurisdictions: listJurisdictions() });
+    const compliance = summarizeHouseholdCompliance(household, now);
+    return c.json({ brokers, people, compliance, jurisdictions: listJurisdictions() });
   });
 
   app.get("/api/people/:id/dashboard", async (c) => {
@@ -1875,6 +2096,15 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         lastRunAt: history?.lastRunAt ?? null,
         lastStatus: history?.lastStatus ?? null,
         emailRequest: history?.emailRequest ?? null,
+        statutoryDeadlines: history?.emailRequest
+          ? computeStatutoryDeadlines({
+              sentAt: history.emailRequest.sentAt,
+              jurisdictionId: history.emailRequest.jurisdictionId,
+              addresses: person.addresses,
+              state: history.emailRequest.state,
+              now,
+            })
+          : null,
         isDue: isDue(person, brokerId, now),
         recheckIntervalDays: getRecheckIntervalDays(brokerId),
       };
@@ -1932,6 +2162,15 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     if (body.jurisdictionId !== undefined) {
       if (typeof body.jurisdictionId !== "string" || !getJurisdiction(body.jurisdictionId)) {
         return c.json({ error: "Unknown jurisdictionId." }, 400);
+      }
+      if (body.jurisdictionId === "us-ca" && !isCaliforniaResident(person.addresses)) {
+        return c.json(
+          {
+            error:
+              "California CCPA / Delete Act requests require a current California residential address on the member's profile.",
+          },
+          400,
+        );
       }
     }
 
@@ -2000,6 +2239,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             authorizationRole: person.authorizationRole,
             writtenPermissionOnFile: person.writtenPermissionOnFile,
             replyToEmail: replyAlias,
+            brokerDisclosures: target.tierBEntry?.disclosures,
           });
         } else {
           draft = draftRegistryDeletionEmail({
@@ -2015,6 +2255,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             authorizationRole: person.authorizationRole,
             writtenPermissionOnFile: person.writtenPermissionOnFile,
             replyToEmail: replyAlias,
+            brokerDisclosures: target.tierBEntry?.disclosures,
           });
         }
       } else {
@@ -2141,48 +2382,54 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
     }
 
-    return serializeEmailStatus(`${personId}:${brokerId}`, async () => {
-      const household = await ctx.store.load();
-      const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
-      if (!target) return c.json({ error: "Broker not found." }, 404);
-      const person = household.people.find((entry) => entry.id === personId);
-      if (!person) return c.json({ error: "Person not found" }, 404);
-      const existing = person.brokerRunHistory[brokerId]?.emailRequest;
-      const logger = new JsonlRunLogger(ctx.logPath);
-      const now = new Date().toISOString();
-      const record = async (status: BrokerRunResult["status"], evidence: Record<string, string | number | boolean>) => {
-        try {
-          await logger.record({
-            personId: person.id,
-            result: { broker: brokerId, status, timestamp: now, evidence: { ...evidence, tier: target.tier } },
-          });
-        } catch {
-          // Audit log failure must not fail an already-persisted encrypted store update.
-        }
-      };
-
-      if (action === "mark_sent") {
-        const responseDeadlineDays =
-          typeof body.responseDeadlineDays === "number"
-            ? body.responseDeadlineDays
-            : resolveJurisdiction(
-                typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
-                person.addresses,
-              ).responseDeadlineDays;
-        const dueAt = new Date(Date.now() + responseDeadlineDays * 86_400_000).toISOString();
-        const emailRequest: BrokerEmailRequest = {
-          ref: body.referenceId as string,
-          state: "sent",
-          sentAt: now,
-          dueAt,
-          brokerTicketId: existing?.brokerTicketId,
-          refusalCount: existing?.refusalCount ?? 0,
-          lastUpdatedAt: now,
+    return withStoreWriteLock(() =>
+      serializeEmailStatus(`${personId}:${brokerId}`, async () => {
+        const household = await ctx.store.load();
+        const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
+        if (!target) return c.json({ error: "Broker not found." }, 404);
+        const person = household.people.find((entry) => entry.id === personId);
+        if (!person) return c.json({ error: "Person not found" }, 404);
+        const existing = person.brokerRunHistory[brokerId]?.emailRequest;
+        const logger = new JsonlRunLogger(ctx.logPath);
+        const now = new Date().toISOString();
+        const record = async (
+          status: BrokerRunResult["status"],
+          evidence: Record<string, string | number | boolean>,
+        ) => {
+          try {
+            await logger.record({
+              personId: person.id,
+              result: { broker: brokerId, status, timestamp: now, evidence: { ...evidence, tier: target.tier } },
+            });
+          } catch {
+            // Audit log failure must not fail an already-persisted encrypted store update.
+          }
         };
-        await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
-        await record("submitted", { method: "email", emailMarkedSent: true, ref: emailRequest.ref });
-        return c.json({ emailRequest });
-      }
+
+        if (action === "mark_sent") {
+          const resolvedJurisdiction = resolveJurisdiction(
+            typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+            person.addresses,
+          );
+          const responseDeadlineDays =
+            typeof body.responseDeadlineDays === "number"
+              ? body.responseDeadlineDays
+              : resolvedJurisdiction.responseDeadlineDays;
+          const dueAt = new Date(Date.now() + responseDeadlineDays * 86_400_000).toISOString();
+          const emailRequest: BrokerEmailRequest = {
+            ref: body.referenceId as string,
+            state: "sent",
+            sentAt: now,
+            dueAt,
+            brokerTicketId: existing?.brokerTicketId,
+            refusalCount: existing?.refusalCount ?? 0,
+            lastUpdatedAt: now,
+            jurisdictionId: resolvedJurisdiction.id,
+          };
+          await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
+          await record("submitted", { method: "email", emailMarkedSent: true, ref: emailRequest.ref });
+          return c.json({ emailRequest });
+        }
 
       if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
 
@@ -2226,7 +2473,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);
       await record("submitted", { method: "email", replyClass: classification.category, ref: existing.ref });
       return c.json({ classification, emailRequest });
-    });
+      }),
+    );
   });
 
   app.post("/api/people/:id/brokers/:brokerId/email-send", async (c) => {
@@ -2295,6 +2543,15 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
       const person = household.people.find((entry) => entry.id === personId);
       if (!person) return c.json({ error: "Person not found." }, 404);
+      if (body.jurisdictionId === "us-ca" && !isCaliforniaResident(person.addresses)) {
+        return c.json(
+          {
+            error:
+              "California CCPA / Delete Act requests require a current California residential address on the member's profile.",
+          },
+          400,
+        );
+      }
 
       const runtimeMail = resolveEmailTransportRuntimeConfig(household.settings, process.env);
       if (!runtimeMail.smtpConfigured || !runtimeMail.fromAddress) {
@@ -2355,9 +2612,10 @@ export function buildServer(options: WebServerOptions = {}): Hono {
               authorizationRole: person.authorizationRole,
               writtenPermissionOnFile: person.writtenPermissionOnFile,
               replyToEmail: replyAlias,
-            });
-          } else {
-            draft = draftRegistryDeletionEmail({
+              brokerDisclosures: target.tierBEntry?.disclosures,
+              });
+              } else {
+              draft = draftRegistryDeletionEmail({
               brokerId,
               brokerName: target.brokerName,
               legalEntityName: target.legalEntityName,
@@ -2370,7 +2628,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
               authorizationRole: person.authorizationRole,
               writtenPermissionOnFile: person.writtenPermissionOnFile,
               replyToEmail: replyAlias,
-            });
+              brokerDisclosures: target.tierBEntry?.disclosures,
+              });
           }
         } else {
           if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
@@ -2451,6 +2710,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           messageId: sent.messageId,
           replyAlias: sent.replyAlias,
           ...(existing?.lastReplyMessageId ? { lastReplyMessageId: existing.lastReplyMessageId } : {}),
+          jurisdictionId: existing?.jurisdictionId ?? draft.jurisdictionId,
         };
 
         await saveBrokerEmailRequest(ctx.store, person.id, brokerId, emailRequest);

@@ -1,14 +1,16 @@
 # Roadmap
 
-Where OptOutOS actually stands, and what's next. Updated 2026-12-16
-(PRs #62–#91 + Spec `005` — SAST/Gitleaks/Trivy/CodeQL `security-extended`
+Where OptOutOS actually stands, and what's next. Updated 2026-12-17
+(PRs #62–#94 + Specs `005`–`007` — SAST/Gitleaks/Trivy/CodeQL `security-extended`
 hardening, automated TLS SMTP/IMAPS email transport, built-in `patchright`
 Cloudflare & Turnstile solver, per-broker request throttling and cooldowns,
 Tier 1 PII-free MCP server (`stdio` + opt-in TLS Streamable HTTP, Spec
 `004`), Two-Tier Broker Catalog with 625 official CalPrivacy Data Broker
 Registry entries + encrypted custom brokers & exclusions (Spec `005`),
-15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`), and repo-native
-AI SDLC / Spec-First SDD harness).
+built-in opt-in recurring scheduler (Spec `006`), first-class CalPrivacy /
+CPPA & California Delete Act compliance (`docs/PRIVACY_COMPLIANCE.md`, Spec
+`007`), 15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`), and
+repo-native AI SDLC / Spec-First SDD harness).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for what still separates pre-alpha from a v0.1 release.
 

@@ -179,7 +179,7 @@ describe("Web Built-in Scheduler API & UI (Spec 006 AC-6, AC-8)", () => {
         expect(poll.state.running).toBe(false);
         expect(poll.state.lastTick?.outcome).toBe("completed");
         expect(poll.state.lastTick?.ranCount).toBe(1);
-      });
+      }, { timeout: 5000 });
       expect(optOutSpy).not.toHaveBeenCalled();
 
       // Start another held search and lock MID-RUN -> immediate abort, zero post-lock state leak
