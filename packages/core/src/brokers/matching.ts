@@ -56,10 +56,94 @@ export interface MatchScoreResult {
   matchedFields: string[];
   /** Per-field weighted breakdown for transparent human review in the UI. */
   signals: MatchSignal[];
+  /**
+   * Set ONLY when the candidate's observedName matched one of the profile's
+   * former/maiden names instead of the current primary legal name.
+   */
+  matchedName?: string;
   /** True when explicitly dismissed by the user on this broker. */
   dismissed?: boolean;
   /** Present when non-user facts corroborate a previously dismissed doppelgänger. */
   doppelgangerMatch?: DoppelgangerMatchInfo;
+}
+
+export interface NameVariant {
+  firstName: string;
+  lastName: string;
+  middleName?: string;
+  /** Display label for this variant (e.g. "Jane Reyes" or "Jenny Carter-Reyes"). */
+  label: string;
+  isPrimary: boolean;
+}
+
+/** Maximum secondary former-name search queries executed per broker run to respect rate limits. */
+export const MAX_FORMER_NAME_SEARCHES = 3;
+
+/**
+ * Expands a profile's current legal name and optional `formerNames` into a
+ * deduplicated list of searchable/matchable name variants.
+ *
+ * - Single-token former names (e.g. maiden surname `"Reyes"` or `"Carter-Reyes"`)
+ *   combine with the member's primary `firstName` (`"Jane Reyes"`).
+ * - Multi-token former names (e.g. `"Jenny Marie Carter-Reyes"`) use their own
+ *   first and last tokens (ignoring trailing generational suffixes like Jr/III).
+ */
+export function parseNameVariants(
+  profile: Pick<PiiProfile, "firstName" | "lastName" | "middleName" | "formerNames">,
+): NameVariant[] {
+  const variants: NameVariant[] = [];
+  const seen = new Set<string>();
+
+  const primaryFirst = profile.firstName.trim();
+  const primaryLast = profile.lastName.trim();
+  const primaryKey = `${normalize(primaryFirst)}|${normalize(primaryLast)}`;
+  if (primaryFirst && primaryLast) {
+    seen.add(primaryKey);
+    variants.push({
+      firstName: primaryFirst,
+      lastName: primaryLast,
+      ...(profile.middleName?.trim() ? { middleName: profile.middleName.trim() } : {}),
+      label: `${primaryFirst} ${primaryLast}`,
+      isPrimary: true,
+    });
+  }
+
+  for (const raw of profile.formerNames ?? []) {
+    const cleaned = raw.replace(/\s+/g, " ").trim();
+    if (!cleaned) continue;
+    const rawTokens = cleaned.split(" ").filter(Boolean);
+    const tokens = rawTokens.filter(
+      (tok, idx) => !(idx > 0 && idx === rawTokens.length - 1 && NAME_SUFFIXES.has(normalize(tok))),
+    );
+    if (tokens.length === 0) continue;
+
+    let firstName: string;
+    let lastName: string;
+    let middleName: string | undefined;
+    if (tokens.length === 1) {
+      firstName = primaryFirst;
+      lastName = tokens[0]!;
+    } else {
+      firstName = tokens[0]!;
+      lastName = tokens[tokens.length - 1]!;
+      if (tokens.length >= 3) {
+        middleName = tokens.slice(1, -1).join(" ");
+      }
+    }
+    if (!firstName || !lastName) continue;
+    const key = `${normalize(firstName)}|${normalize(lastName)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    variants.push({
+      firstName,
+      lastName,
+      ...(middleName ? { middleName } : {}),
+      label: `${firstName} ${lastName}`,
+      isPrimary: false,
+    });
+  }
+
+  return variants;
 }
 
 export interface ScoreCandidateOptions {
@@ -463,16 +547,75 @@ export function scoreCandidate(
     }
   };
 
-  // Name: require last name plus first name (or 3-char first-name prefix for nicknames like John/Johnathan)
-  const candName = normalize(candidate.observedName);
-  const firstNorm = normalize(fullProfile.firstName);
-  const lastNorm = normalize(fullProfile.lastName);
-  const nameMatch =
-    !!firstNorm &&
-    !!lastNorm &&
-    candName.includes(lastNorm) &&
-    (candName.includes(firstNorm) || (firstNorm.length >= 3 && candName.includes(firstNorm.slice(0, 3))));
+  // Name: compare against the primary legal name first, then any stored former/maiden names.
+  // Total name weight stays strictly capped at ONE 0.3 signal (never inflated by multiple aliases).
+  const variants = parseNameVariants(fullProfile);
+  const matchesVariant = (rawName: string | undefined, variant: NameVariant): boolean => {
+    const candNameNorm = normalize(rawName);
+    const firstNorm = normalize(variant.firstName);
+    const lastNorm = normalize(variant.lastName);
+    if (!candNameNorm || !firstNorm || !lastNorm) return false;
+    // Word-level surname check prevents unrelated substring hits (e.g. "Reyes" vs "Breyers")
+    // while still supporting hyphenated/compound surnames ("Carter-Reyes" or "Carter Reyes").
+    const rawTokens = (rawName ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+    const tokenNorms = rawTokens.map((t) => normalize(t)).filter(Boolean);
+    const lastMatched =
+      tokenNorms.includes(lastNorm) ||
+      (variant.lastName.includes("-") || variant.lastName.includes(" ")
+        ? candNameNorm.includes(lastNorm)
+        : rawTokens.some((t) => t.split("-").some((part) => normalize(part) === lastNorm)));
+    if (!lastMatched) return false;
+    const firstMatched =
+      tokenNorms.includes(firstNorm) ||
+      (firstNorm.length >= 3 &&
+        tokenNorms.some((t) => t.startsWith(firstNorm.slice(0, 3)))) ||
+      candNameNorm.includes(firstNorm);
+    return firstMatched;
+  };
+
+  let nameMatch = false;
+  let matchedName: string | undefined;
+  let matchedPrimary = false;
+  for (const variant of variants) {
+    if (matchesVariant(candidate.observedName, variant)) {
+      nameMatch = true;
+      if (variant.isPrimary) {
+        matchedPrimary = true;
+      } else {
+        matchedName = variant.label;
+      }
+      break;
+    }
+  }
   weight("name", !!candidate.observedName, 0.3, nameMatch, candidate.observedName);
+
+  // Broker-displayed "Also Known As" (extra.aliases) corroboration:
+  // Awarded AT MOST ONCE (0.15) when broker aliases corroborate a stored former name
+  // (or primary name when observedName was a former name). Never penalizes absent aliases,
+  // never inflates on duplicates, and does NOT bypass specific non-name corroboration.
+  const secondaryVariants = variants.filter((v) => !v.isPrimary);
+  const rawAliases = candidate.extra?.aliases?.trim();
+  if (rawAliases && secondaryVariants.length > 0) {
+    const aliasSegments = rawAliases
+      .split(/[,;\n|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const targets = matchedPrimary ? secondaryVariants : variants.filter((v) => v.isPrimary);
+    let corroboratedAlias: string | undefined;
+    for (const seg of aliasSegments) {
+      if (targets.some((v) => matchesVariant(seg, v))) {
+        corroboratedAlias = seg;
+        break;
+      }
+    }
+    if (corroboratedAlias) {
+      weight("alias", true, 0.15, true, corroboratedAlias);
+    }
+  }
 
   // Middle name / initial: only scored when BOTH the local profile and the broker
   // display a middle token. A mismatch carries extra weight so a different middle
@@ -637,6 +780,7 @@ export function scoreCandidate(
     score: normalizedScore,
     matchedFields,
     signals,
+    ...(matchedName ? { matchedName } : {}),
     ...(doppelgangerMatch ? { doppelgangerMatch } : {}),
   };
 }

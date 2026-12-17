@@ -190,6 +190,12 @@ export function collectHouseholdPiiTokens(household: Household): Set<string> {
     addToken(tokens, person.firstName, 3);
     addToken(tokens, person.lastName, 3);
     addToken(tokens, person.middleName, 3);
+    for (const former of person.formerNames ?? []) {
+      addToken(tokens, former, 3);
+      for (const word of former.split(/\s+/)) {
+        addToken(tokens, word, 3);
+      }
+    }
     addToken(tokens, person.dateOfBirth, 6);
     addToken(tokens, person.notes, 6);
 

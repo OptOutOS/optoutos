@@ -216,4 +216,64 @@ describe("personToPiiProfile", () => {
     });
     expect(profile.relatives).toEqual(["Jane Smith"]);
   });
+
+  it("AC-1: persists, normalizes, deduplicates, and rejects invalid formerNames across encrypted store round-trip", async () => {
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { LocalEncryptedFileStore } = await import("./local-file-store.js");
+
+    const dir = await mkdtemp(join(tmpdir(), "optoutos-former-names-"));
+    try {
+      const store = new LocalEncryptedFileStore(join(dir, "vault.enc"), "test-passphrase-123");
+      const created = await addPerson(store, {
+        firstName: "Jane",
+        lastName: "Doe",
+        formerNames: ["  Smith  ", "smith", "Jane   Miller", "", "   "],
+      });
+      expect(created.formerNames).toEqual(["Smith", "Jane Miller"]);
+
+      // Real encrypted disk reload round-trip
+      const reloadedStore = new LocalEncryptedFileStore(join(dir, "vault.enc"), "test-passphrase-123");
+      const reloaded = (await listPeople(reloadedStore))[0]!;
+      expect(reloaded.formerNames).toEqual(["Smith", "Jane Miller"]);
+
+      const profile = personToPiiProfile(reloaded);
+      expect(profile.formerNames).toEqual(["Smith", "Jane Miller"]);
+
+      // Edit updates and clears cleanly
+      const edited = await editPerson(reloadedStore, created.id, {
+        formerNames: ["Carter-Smith"],
+      });
+      expect(edited.formerNames).toEqual(["Carter-Smith"]);
+
+      const cleared = await editPerson(reloadedStore, created.id, { formerNames: [] });
+      expect(cleared.formerNames).toEqual([]);
+
+      // Adversarial validation: control chars, >120 chars, >10 entries — errors must never echo raw value
+      await expect(
+        addPerson(store, {
+          firstName: "Jane",
+          lastName: "Doe",
+          formerNames: ["Secret\nInjectedAlias"],
+        }),
+      ).rejects.toThrow();
+      await expect(
+        addPerson(store, {
+          firstName: "Jane",
+          lastName: "Doe",
+          formerNames: ["x".repeat(121)],
+        }),
+      ).rejects.toThrow();
+      await expect(
+        addPerson(store, {
+          firstName: "Jane",
+          lastName: "Doe",
+          formerNames: Array.from({ length: 11 }, (_, i) => `FormerName${i}`),
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

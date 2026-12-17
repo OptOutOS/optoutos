@@ -373,6 +373,7 @@ describe("scoreCandidate", () => {
       id: "11111111-1111-4111-8111-111111111111",
       firstName: "John",
       lastName: "Smith",
+      formerNames: [],
       emails: [],
       phones: [],
       addresses: [],
@@ -384,6 +385,7 @@ describe("scoreCandidate", () => {
       firstName: "Jane",
       middleName: "Marie",
       lastName: "Smith",
+      formerNames: [],
       emails: [],
       phones: [],
       addresses: [],
@@ -422,5 +424,220 @@ describe("pickPiiFields", () => {
     const picked = pickPiiFields(minimalProfile, ["firstName", "lastName", "dateOfBirth"]);
 
     expect(picked).toEqual({ firstName: "Jane", lastName: "Doe" });
+  });
+});
+
+describe("AC-2: former / maiden names and broker extra.aliases matching", () => {
+  const maidenProfile: PiiProfile = {
+    firstName: "Jane",
+    lastName: "Doe",
+    formerNames: ["Reyes", "Jenny Carter-Reyes"],
+    dateOfBirth: "1988-04-12",
+    emails: ["jane@example.com"],
+    phones: ["206-555-0199"],
+    addresses: [{ street: "456 Pine Ave", city: "Seattle", state: "WA", zip: "98101", country: "US" }],
+    relatives: ["Alex Doe"],
+  };
+
+  it("matches a broker listing published under a single-token maiden surname and exposes matchedName", () => {
+    const result = scoreCandidate(
+      {
+        candidateId: "maiden-card-1",
+        observedName: "Jane Reyes",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedZip: "98101",
+      },
+      maidenProfile,
+    );
+
+    expect(result.matchedFields).toContain("name");
+    expect(result.matchedName).toBe("Jane Reyes");
+    expect(result.score).toBeGreaterThanOrEqual(MATCH_CONFIDENCE_THRESHOLD);
+  });
+
+  it("matches a broker listing published under a multi-token full former name", () => {
+    const result = scoreCandidate(
+      {
+        candidateId: "full-former-1",
+        observedName: "Jenny Carter-Reyes",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedPhone: "(206) 555-0199",
+      },
+      maidenProfile,
+    );
+
+    expect(result.matchedFields).toContain("name");
+    expect(result.matchedName).toBe("Jenny Carter-Reyes");
+    expect(result.score).toBeGreaterThanOrEqual(MATCH_CONFIDENCE_THRESHOLD);
+  });
+
+  it("does NOT set matchedName when the candidate already matches the primary name, and corroborates broker extra.aliases", () => {
+    const withAlias = scoreCandidate(
+      {
+        candidateId: "aka-card-1",
+        observedName: "Jane Doe",
+        observedCity: "Seattle",
+        observedState: "WA",
+        extra: { aliases: "Jane Reyes, J. Doe" },
+      },
+      maidenProfile,
+    );
+    const withoutAlias = scoreCandidate(
+      {
+        candidateId: "no-aka-card-1",
+        observedName: "Jane Doe",
+        observedCity: "Seattle",
+        observedState: "WA",
+      },
+      maidenProfile,
+    );
+
+    expect(withAlias.matchedName).toBeUndefined();
+    expect(withAlias.matchedFields).toContain("alias");
+    expect(withAlias.score).toBeGreaterThan(withoutAlias.score);
+  });
+
+  it("never inflates scores with duplicate formerNames or repeated broker aliases, and never clears 60% on name+alias alone", () => {
+    const dupProfile: PiiProfile = {
+      ...maidenProfile,
+      formerNames: ["Reyes", "reyes", "Jane Reyes", "Jane Reyes", "Reyes"],
+    };
+    const singleScore = scoreCandidate(
+      {
+        candidateId: "dedup-1",
+        observedName: "Jane Doe",
+        observedCity: "Seattle",
+        observedState: "WA",
+        extra: { aliases: "Jane Reyes, Jane Reyes, Jane Reyes" },
+      },
+      { ...maidenProfile, formerNames: ["Reyes"] },
+    );
+    const dupScore = scoreCandidate(
+      {
+        candidateId: "dedup-2",
+        observedName: "Jane Doe",
+        observedCity: "Seattle",
+        observedState: "WA",
+        extra: { aliases: "Jane Reyes, Jane Reyes, Jane Reyes" },
+      },
+      dupProfile,
+    );
+    expect(dupScore.score).toBe(singleScore.score);
+    expect(dupScore.signals.filter((s) => s.field === "name")).toHaveLength(1);
+    expect(dupScore.signals.filter((s) => s.field === "alias")).toHaveLength(1);
+
+    // Name + alias + state alone (no city/zip/dob/phone/email/relatives) MUST NOT clear 60%
+    const nameAliasOnly = scoreCandidate(
+      {
+        candidateId: "weak-aka",
+        observedName: "Jane Doe",
+        observedState: "WA",
+        extra: { aliases: "Jane Reyes" },
+      },
+      maidenProfile,
+    );
+    expect(nameAliasOnly.score).toBeLessThan(MATCH_CONFIDENCE_THRESHOLD);
+  });
+
+  it("rejects high-similarity wrong-entity near-misses (same maiden surname, different first name)", () => {
+    const wrongPerson = scoreCandidate(
+      {
+        candidateId: "wrong-entity",
+        observedName: "Sarah Reyes",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedZip: "98101",
+        observedPhone: "(206) 555-0199",
+      },
+      maidenProfile,
+    );
+
+    expect(wrongPerson.matchedFields).not.toContain("name");
+    expect(wrongPerson.matchedName).toBeUndefined();
+    expect(wrongPerson.score).toBeLessThan(MATCH_CONFIDENCE_THRESHOLD);
+  });
+
+  it("handles surname substring non-collisions, compound hyphen/space variants, short prefixes, and middle-name mismatches cleanly", () => {
+    // Substring non-collision: "Breyers" contains "reyes" as letters only, NOT as surname token
+    const substringMiss = scoreCandidate(
+      {
+        candidateId: "substr-miss",
+        observedName: "Jane Breyers",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedZip: "98101",
+      },
+      maidenProfile,
+    );
+    expect(substringMiss.matchedFields).not.toContain("name");
+    expect(substringMiss.matchedName).toBeUndefined();
+
+    // Compound surname with space vs hyphen ("Jenny Carter Reyes" vs stored "Jenny Carter-Reyes")
+    const compoundHit = scoreCandidate(
+      {
+        candidateId: "compound-hit",
+        observedName: "Jenny Carter Reyes",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedZip: "98101",
+      },
+      maidenProfile,
+    );
+    expect(compoundHit.matchedFields).toContain("name");
+    expect(compoundHit.matchedName).toBe("Jenny Carter-Reyes");
+    expect(compoundHit.score).toBeGreaterThanOrEqual(MATCH_CONFIDENCE_THRESHOLD);
+
+    // 3-char first-name prefix matches ("Jan Reyes"), whereas 2-char stub ("Ja Reyes") does NOT
+    const prefix3Hit = scoreCandidate(
+      {
+        candidateId: "prefix-3",
+        observedName: "Jan Reyes",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedZip: "98101",
+      },
+      maidenProfile,
+    );
+    expect(prefix3Hit.matchedFields).toContain("name");
+    expect(prefix3Hit.matchedName).toBe("Jane Reyes");
+
+    const prefix2Miss = scoreCandidate(
+      {
+        candidateId: "prefix-2",
+        observedName: "Ja Reyes",
+        observedCity: "Seattle",
+        observedState: "WA",
+        observedZip: "98101",
+      },
+      maidenProfile,
+    );
+    expect(prefix2Miss.matchedFields).not.toContain("name");
+    expect(prefix2Miss.matchedName).toBeUndefined();
+
+    // Middle-name mismatch penalty still applies when matched via a former/maiden name
+    const profileWithMiddle: PiiProfile = { ...maidenProfile, middleName: "Marie" };
+    const matchingMiddle = scoreCandidate(
+      {
+        candidateId: "mid-hit",
+        observedName: "Jane M. Reyes",
+        observedCity: "Seattle",
+        observedState: "WA",
+      },
+      profileWithMiddle,
+    );
+    const mismatchedMiddle = scoreCandidate(
+      {
+        candidateId: "mid-miss",
+        observedName: "Jane X. Reyes",
+        observedCity: "Seattle",
+        observedState: "WA",
+      },
+      profileWithMiddle,
+    );
+    expect(matchingMiddle.matchedName).toBe("Jane Reyes");
+    expect(mismatchedMiddle.matchedName).toBe("Jane Reyes");
+    expect(mismatchedMiddle.score).toBeLessThan(matchingMiddle.score);
   });
 });

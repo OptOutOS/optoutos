@@ -10,6 +10,9 @@ import {
 import {
   DEFAULT_SEARCH_FIELDS,
   MATCH_CONFIDENCE_THRESHOLD,
+  MAX_FORMER_NAME_SEARCHES,
+  normalizeProfileUrlForDismissal,
+  parseNameVariants,
   scoreCandidate,
   type SearchCandidate,
   type MatchScoreResult,
@@ -20,6 +23,7 @@ const ALL_PII_FIELDS: readonly PiiField[] = [
   "firstName",
   "middleName",
   "lastName",
+  "formerNames",
   "dateOfBirth",
   "emails",
   "phones",
@@ -242,6 +246,8 @@ export async function runRemoval(
 
   const willMakeNetworkCall = requestDisclosure.transport !== "none";
   let candidates: SearchCandidate[];
+  let activeRequestDisclosure = requestDisclosure;
+  let secondarySearchBlockedCode: string | undefined;
   try {
     if (throttler && willMakeNetworkCall) {
       await throttler.beforeRequest(adapter, signal);
@@ -303,6 +309,82 @@ export async function runRemoval(
     };
   }
 
+  // Bounded minimal secondary searches for stored former / maiden names (Spec 008 AC-3).
+  // Only runs for name-based adapters (`searchFields` includes `lastName`), caps at
+  // MAX_FORMER_NAME_SEARCHES, respects throttler & AbortSignal, and stops immediately
+  // on any SearchBlockedError while preserving already-collected primary candidates.
+  const secondaryVariants = searchFields.includes("lastName")
+    ? parseNameVariants(fullProfile)
+        .filter((v) => !v.isPrimary)
+        .slice(0, MAX_FORMER_NAME_SEARCHES)
+    : [];
+
+  if (secondaryVariants.length > 0 && !signal?.aborted) {
+    const seenIds = new Set<string>(candidates.map((c) => c.candidateId));
+    const seenUrls = new Set<string>(
+      candidates
+        .map((c) => normalizeProfileUrlForDismissal(c.profileUrl))
+        .filter((u): u is string => Boolean(u)),
+    );
+    const queriedFormerNames: string[] = [];
+
+    for (const variant of secondaryVariants) {
+      if (signal?.aborted) break;
+      const variantMinimal: Partial<PiiProfile> = {
+        ...minimalProfile,
+        ...(searchFields.includes("firstName") ? { firstName: variant.firstName } : {}),
+        lastName: variant.lastName,
+      };
+      try {
+        if (throttler && willMakeNetworkCall) {
+          await throttler.beforeRequest(adapter, signal);
+        }
+        queriedFormerNames.push(variant.label);
+        const extraCandidates = await adapter.search(page, variantMinimal);
+        if (throttler && willMakeNetworkCall) {
+          throttler.recordOutcome(adapter, {
+            broker: adapter.brokerId,
+            status: "no_match_found",
+            timestamp,
+            evidence: { candidatesReturned: extraCandidates.length },
+          });
+        }
+        for (const cand of extraCandidates) {
+          const normUrl = normalizeProfileUrlForDismissal(cand.profileUrl);
+          if (seenIds.has(cand.candidateId) || (normUrl && seenUrls.has(normUrl))) {
+            continue;
+          }
+          seenIds.add(cand.candidateId);
+          if (normUrl) seenUrls.add(normUrl);
+          candidates.push(cand);
+        }
+      } catch (err) {
+        if (throttler && willMakeNetworkCall) {
+          throttler.recordOutcome(adapter, err);
+        }
+        if (err instanceof SearchBlockedError) {
+          secondarySearchBlockedCode = err.code;
+        }
+        // Fail-stop remaining secondary queries; preserve already-collected primary matches.
+        break;
+      }
+    }
+
+    if (queriedFormerNames.length > 0) {
+      activeRequestDisclosure = {
+        ...requestDisclosure,
+        fieldsSent: requestDisclosure.fieldsSent.includes("formerNames")
+          ? requestDisclosure.fieldsSent
+          : [...requestDisclosure.fieldsSent, "formerNames"],
+        valuesSent: {
+          ...requestDisclosure.valuesSent,
+          formerNamesQueried: queriedFormerNames.join(", "),
+        },
+        fieldsWithheld: requestDisclosure.fieldsWithheld.filter((f) => f !== "formerNames"),
+      };
+    }
+  }
+
   // Fall back to a paywall-bypass search ONLY if the caller has explicitly
   // opted in AND the free search found nothing AND the adapter actually
   // implements one. This never runs on the happy path — see
@@ -327,9 +409,12 @@ export async function runRemoval(
       broker: adapter.brokerId,
       status: "no_match_found",
       timestamp,
-      evidence: { candidatesReturned: 0 },
+      evidence: {
+        candidatesReturned: 0,
+        ...(secondarySearchBlockedCode ? { secondarySearchBlocked: secondarySearchBlockedCode } : {}),
+      },
       scoredCandidates: [],
-      requestDisclosure,
+      requestDisclosure: activeRequestDisclosure,
     };
   }
 
@@ -363,6 +448,7 @@ export async function runRemoval(
       evidence: {
         candidatesReturned: candidates.length,
         ...(dismissedCount > 0 ? { dismissedCount } : {}),
+        ...(secondarySearchBlockedCode ? { secondarySearchBlocked: secondarySearchBlockedCode } : {}),
         bestScore: Math.round((activeScored[0]?.score ?? 0) * 100) / 100,
         threshold: MATCH_CONFIDENCE_THRESHOLD,
         ...(candidateId && !selected
@@ -374,7 +460,7 @@ export async function runRemoval(
       },
       matchDetails: best,
       scoredCandidates: scored,
-      requestDisclosure,
+      requestDisclosure: activeRequestDisclosure,
     };
   }
 
@@ -388,12 +474,13 @@ export async function runRemoval(
       evidence: {
         candidatesReturned: candidates.length,
         ...(dismissedCount > 0 ? { dismissedCount } : {}),
+        ...(secondarySearchBlockedCode ? { secondarySearchBlocked: secondarySearchBlockedCode } : {}),
         bestScore: Math.round(selected.score * 100) / 100,
         threshold: MATCH_CONFIDENCE_THRESHOLD,
       },
       matchDetails: selected,
       scoredCandidates: scored,
-      requestDisclosure,
+      requestDisclosure: activeRequestDisclosure,
     };
   }
 

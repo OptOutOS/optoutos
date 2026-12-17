@@ -12,6 +12,8 @@ export const PiiProfileSchema = z.object({
   firstName: z.string(),
   lastName: z.string(),
   middleName: z.string().optional(),
+  /** Optional maiden, former legal names, or name aliases (encrypted vault only; never sent in full on search). */
+  formerNames: z.array(z.string().min(1)).optional(),
   dateOfBirth: z.string().optional(), // ISO 8601 date
   emails: z.array(z.string().email()).default([]),
   phones: z.array(z.string()).default([]),

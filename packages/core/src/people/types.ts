@@ -129,11 +129,22 @@ export const DropTrackingSchema = z.object({
 
 export type DropTracking = z.infer<typeof DropTrackingSchema>;
 
+export const MAX_FORMER_NAMES = 10;
+export const MAX_FORMER_NAME_LENGTH = 120;
+
+export const FormerNameSchema = z
+  .string()
+  .refine(noControlChars, "Former names must not contain control characters")
+  .transform((v) => v.replace(/\s+/g, " ").trim())
+  .pipe(z.string().min(1).max(MAX_FORMER_NAME_LENGTH));
+
 export const PersonRecordSchema = z.object({
   id: uuidSchema,
   firstName: z.string(),
   lastName: z.string(),
   middleName: z.string().optional(),
+  /** Encrypted maiden names, previous legal names, or aliases used for local scoring and bounded search. */
+  formerNames: z.array(FormerNameSchema).max(MAX_FORMER_NAMES).default([]),
   dateOfBirth: z.string().optional(), // ISO 8601 date
   /**
    * Legal capacity in which OptOutOS submits opt-out/deletion requests for this

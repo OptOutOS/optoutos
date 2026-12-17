@@ -233,4 +233,88 @@ describe("household management routes", () => {
     });
     expect(res.status).toBe(400);
   });
+
+  it("AC-6: creates, updates, clears, and validates formerNames with 400 on bad input and 423 when locked", async () => {
+    // Locked vault must reject POST with 423
+    const lockedRes = await app.request("/api/people", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ firstName: "Jane", lastName: "Doe", formerNames: ["Reyes"] }),
+    });
+    expect(lockedRes.status).toBe(423);
+
+    await unlock();
+
+    // Valid POST normalizes and deduplicates formerNames
+    const createRes = await app.request("/api/people", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        firstName: "Jane",
+        lastName: "Doe",
+        formerNames: ["  Reyes ", "reyes", "Jenny Carter"],
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    expect(created.formerNames).toEqual(["Reyes", "Jenny Carter"]);
+
+    // Reload via GET /api/people/:id
+    const getRes = await app.request(`/api/people/${created.id}`);
+    expect(getRes.status).toBe(200);
+    expect((await getRes.json()).formerNames).toEqual(["Reyes", "Jenny Carter"]);
+
+    // Valid PATCH updates and clears
+    const patchRes = await app.request(`/api/people/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ formerNames: ["Carter-Reyes"] }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect((await patchRes.json()).formerNames).toEqual(["Carter-Reyes"]);
+
+    // Adversarial invalid payloads -> HTTP 400 (never 500) and never echo raw secret input
+    const badControl = await app.request("/api/people", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        firstName: "Jane",
+        lastName: "Doe",
+        formerNames: ["Secret\nInjected"],
+      }),
+    });
+    expect(badControl.status).toBe(400);
+    expect(await badControl.text()).not.toContain("Injected");
+
+    const badType = await app.request(`/api/people/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ formerNames: "not-an-array" }),
+    });
+    expect(badType.status).toBe(400);
+
+    const badTooMany = await app.request(`/api/people/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        formerNames: Array.from({ length: 11 }, (_, i) => `Alias${i}`),
+      }),
+    });
+    expect(badTooMany.status).toBe(400);
+
+    // Malformed JSON and array payloads must fail closed with HTTP 400
+    const badJson = await app.request(`/api/people/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: "{not-valid-json",
+    });
+    expect(badJson.status).toBe(400);
+
+    const arrayBody = await app.request(`/api/people/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(["Reyes"]),
+    });
+    expect(arrayBody.status).toBe(400);
+  });
 });
