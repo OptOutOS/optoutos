@@ -23,13 +23,29 @@ import {
   unlinkPeople,
   RELATIONSHIP_TYPES,
   listBrokerIds,
+  loadBundledTierBCatalog,
+  queryBrokerCatalog,
+  resolveBrokerTarget,
+  findTierACoveredAdapterIds,
+  MAX_CPPA_CSV_BYTES,
+  sanitizeErrorText,
+  addCustomBroker,
+  editCustomBroker,
+  deleteCustomBroker,
+  excludeBroker,
+  restoreExcludedBroker,
+  isBrokerExcluded,
+  importTierBCatalogFromCsv,
+  resetTierBCatalogOverride,
   listJurisdictions,
   getJurisdiction,
   resolveJurisdiction,
   draftRemovalEmail,
+  draftRegistryDeletionEmail,
   draftFollowUpEmail,
   type FollowUpEmailKind,
   MatchThresholdError,
+  NonPublicBrokerAcknowledgementError,
   classifyBrokerReply,
   MAX_REPLY_CHARS,
   MATCH_CONFIDENCE_THRESHOLD,
@@ -584,6 +600,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       brokerThrottle: effective.brokerThrottle,
       activeCooldowns: isSessionUnlocked() ? brokerThrottler.getActiveCooldowns() : [],
       registeredBrokersCount: listBrokerIds().length,
+      tierBCatalogCount: loadBundledTierBCatalog().recordCount,
       activeRunId,
     });
   });
@@ -1233,6 +1250,255 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     return c.json({ jurisdictions: listJurisdictions() });
   });
 
+  app.get("/api/brokers/directory", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const tierRaw = c.req.query("tier") ?? "all";
+    if (!["all", "tier_a", "tier_b", "custom"].includes(tierRaw)) {
+      return c.json({ error: "Invalid tier filter. Expected all, tier_a, tier_b, or custom." }, 400);
+    }
+    const limitRaw = c.req.query("limit");
+    const offsetRaw = c.req.query("offset");
+    const limit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : 50;
+    const offset = offsetRaw !== undefined ? Number.parseInt(offsetRaw, 10) : 0;
+    if (!Number.isFinite(limit) || limit < 1 || limit > 500) {
+      return c.json({ error: "limit must be an integer between 1 and 500." }, 400);
+    }
+    if (!Number.isFinite(offset) || offset < 0) {
+      return c.json({ error: "offset must be a non-negative integer." }, 400);
+    }
+
+    const household = await ctx.store.load();
+    const flag = (name: string) => c.req.query(name) === "1" || c.req.query(name) === "true";
+    const result = queryBrokerCatalog(
+      household,
+      {
+        query: c.req.query("q") ?? undefined,
+        tier: tierRaw as "all" | "tier_a" | "tier_b" | "custom",
+        personId: c.req.query("personId") ?? undefined,
+        emailableOnly: flag("emailable"),
+        filterGenAi: flag("genai"),
+        filterGeolocation: flag("geolocation"),
+        filterLawEnforcement: flag("law_enforcement"),
+        filterBiometrics: flag("biometrics"),
+        filterExempt: flag("exempt"),
+        filterAsksTooMuch: flag("asks_too_much"),
+        excludedOnly: flag("excluded"),
+        hideExcluded: flag("hide_excluded"),
+        hideSkipped: flag("hide_skipped"),
+        limit,
+        offset,
+      },
+      resolveAdapter,
+    );
+    return c.json(result);
+  });
+
+  app.post("/api/brokers/custom", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const parsedBody = await c.req.json<unknown>().catch(() => undefined);
+    if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsedBody as Record<string, unknown>;
+    try {
+      const created = await withStoreWriteLock(() =>
+        addCustomBroker(ctx.store, {
+          name: typeof body.name === "string" ? body.name : "",
+          legalEntityName:
+            typeof body.legalEntityName === "string" || body.legalEntityName === null
+              ? body.legalEntityName
+              : undefined,
+          website:
+            typeof body.website === "string" || body.website === null ? body.website : undefined,
+          privacyUrl:
+            typeof body.privacyUrl === "string" || body.privacyUrl === null
+              ? body.privacyUrl
+              : undefined,
+          complianceEmail:
+            typeof body.complianceEmail === "string" || body.complianceEmail === null
+              ? body.complianceEmail
+              : undefined,
+          notes: typeof body.notes === "string" || body.notes === null ? body.notes : undefined,
+        }),
+      );
+      return c.json({ broker: created }, 201);
+    } catch (err) {
+      return c.json(
+        { error: sanitizeErrorText(err instanceof Error ? err.message : String(err)) },
+        400,
+      );
+    }
+  });
+
+  app.patch("/api/brokers/custom/:brokerId", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const parsedBody = await c.req.json<unknown>().catch(() => undefined);
+    if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsedBody as Record<string, unknown>;
+    try {
+      const updated = await withStoreWriteLock(() =>
+        editCustomBroker(ctx.store, c.req.param("brokerId"), {
+          name: typeof body.name === "string" ? body.name : undefined,
+          legalEntityName:
+            typeof body.legalEntityName === "string" || body.legalEntityName === null
+              ? body.legalEntityName
+              : undefined,
+          website:
+            typeof body.website === "string" || body.website === null ? body.website : undefined,
+          privacyUrl:
+            typeof body.privacyUrl === "string" || body.privacyUrl === null
+              ? body.privacyUrl
+              : undefined,
+          complianceEmail:
+            typeof body.complianceEmail === "string" || body.complianceEmail === null
+              ? body.complianceEmail
+              : undefined,
+          notes: typeof body.notes === "string" || body.notes === null ? body.notes : undefined,
+        }),
+      );
+      return c.json({ broker: updated });
+    } catch (err) {
+      const msg = sanitizeErrorText(err instanceof Error ? err.message : String(err));
+      if (msg.startsWith("Custom broker not found:")) {
+        return c.json({ error: msg }, 404);
+      }
+      return c.json({ error: msg }, 400);
+    }
+  });
+
+  app.delete("/api/brokers/custom/:brokerId", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const removed = await withStoreWriteLock(() =>
+      deleteCustomBroker(ctx.store, c.req.param("brokerId")),
+    );
+    if (!removed) return c.json({ error: "Custom broker not found." }, 404);
+    return c.json({ deleted: true });
+  });
+
+  app.put("/api/brokers/exclusions/:brokerId", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const parsedBody = await c.req.json<unknown>().catch(() => ({}));
+    const body =
+      parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)
+        ? (parsedBody as Record<string, unknown>)
+        : {};
+    try {
+      const exclusion = await withStoreWriteLock(() =>
+        excludeBroker(
+          ctx.store,
+          c.req.param("brokerId"),
+          typeof body.reason === "string" ? body.reason : undefined,
+        ),
+      );
+      return c.json({ exclusion });
+    } catch (err) {
+      const msg = sanitizeErrorText(err instanceof Error ? err.message : String(err));
+      if (msg.startsWith("Broker not found:")) {
+        return c.json({ error: msg }, 404);
+      }
+      return c.json({ error: msg }, 400);
+    }
+  });
+
+  app.delete("/api/brokers/exclusions/:brokerId", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    const restored = await withStoreWriteLock(() =>
+      restoreExcludedBroker(ctx.store, c.req.param("brokerId")),
+    );
+    return c.json({ restored });
+  });
+
+  app.post("/api/brokers/import-cppa", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    if (ctx.store instanceof BitwardenSecretsPeopleStore) {
+      return c.json(
+        {
+          error:
+            "Local CalPrivacy CSV overrides are only supported on local encrypted file stores (not BWS vaults). The built-in 625-broker catalog remains active.",
+        },
+        400,
+      );
+    }
+
+    const contentLengthHeader = c.req.header("content-length");
+    if (contentLengthHeader) {
+      const declaredBytes = Number.parseInt(contentLengthHeader, 10);
+      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_CPPA_CSV_BYTES + 4096) {
+        return c.json({ error: "CSV payload exceeds the 5 MiB limit." }, 413);
+      }
+    }
+
+    const rawText = await c.req.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_CPPA_CSV_BYTES + 4096) {
+      return c.json({ error: "CSV payload exceeds the 5 MiB limit." }, 413);
+    }
+
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(rawText);
+    } catch {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const body = parsedBody as Record<string, unknown>;
+
+    if (body.reset === true) {
+      const wasReset = await withStoreWriteLock(() => resetTierBCatalogOverride(ctx.store));
+      const bundled = loadBundledTierBCatalog();
+      return c.json({
+        reset: wasReset,
+        recordCount: bundled.recordCount,
+        lastModified: bundled.lastModified,
+      });
+    }
+
+    if (typeof body.csvText !== "string" || body.csvText.trim().length === 0) {
+      return c.json({ error: "csvText is required." }, 400);
+    }
+
+    try {
+      const snapshot = await withStoreWriteLock(() =>
+        importTierBCatalogFromCsv(ctx.store, body.csvText as string, {
+          lastModified:
+            typeof body.lastModified === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.lastModified)
+              ? body.lastModified
+              : undefined,
+          includeNonRoleEmails: body.includeNonRoleEmails === true,
+        }),
+      );
+      return c.json({
+        imported: {
+          recordCount: snapshot.recordCount,
+          lastModified: snapshot.lastModified,
+          emailableCount: snapshot.entries.filter((e) => Boolean(e.complianceEmail)).length,
+        },
+      });
+    } catch (err) {
+      return c.json(
+        { error: sanitizeErrorText(err instanceof Error ? err.message : String(err)) },
+        400,
+      );
+    }
+  });
+
   app.get("/api/dashboard", async (c) => {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
@@ -1273,8 +1539,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
 
-    const people = await listPeople(ctx.store);
-    const person = people.find((p) => p.id === c.req.param("id"));
+    const household = await ctx.store.load();
+    const person = household.people.find((p) => p.id === c.req.param("id"));
     if (!person) return c.json({ error: "Person not found" }, 404);
 
     // Read-only broker status + metadata for every registered broker.
@@ -1307,6 +1573,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         legalEntityName: adapter?.legalEntityName ?? null,
         complianceSource: adapter?.complianceSource ?? null,
         sharedPortalFamily: adapter?.sharedPortalFamily ?? null,
+        excluded: isBrokerExcluded(household, brokerId),
         lastRunAt: history?.lastRunAt ?? null,
         lastStatus: history?.lastStatus ?? null,
         emailRequest: history?.emailRequest ?? null,
@@ -1332,11 +1599,32 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     }
 
     const brokerId = c.req.param("brokerId");
-    const adapter = resolveAdapter(brokerId);
-    if (!adapter) return c.json({ error: "Broker not found." }, 404);
-    if (!adapter.complianceEmail) return c.json({ error: "This broker has no verified compliance email." }, 400);
-
     const household = await ctx.store.load();
+    const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
+    if (!target) return c.json({ error: "Broker not found." }, 404);
+    if (!target.complianceEmail) {
+      return c.json({ error: "This broker has no verified compliance email." }, 400);
+    }
+    if (target.tier !== "tier_a") {
+      const coveredTierA = findTierACoveredAdapterIds(target, resolveAdapter);
+      if (coveredTierA.length > 0) {
+        return c.json(
+          {
+            error: `${target.brokerName} is covered by live-searchable Tier A adapter(s) (${coveredTierA.join(", ")}). Use the Tier A workflow to search and confirm a >= 60% match before drafting.`,
+          },
+          409,
+        );
+      }
+    }
+    if (isBrokerExcluded(household, brokerId)) {
+      return c.json(
+        {
+          error: `${target.brokerName} is currently excluded. Restore it from your exclusion list before drafting.`,
+        },
+        409,
+      );
+    }
+
     const person = household.people.find((entry) => entry.id === c.req.param("id"));
     if (!person) return c.json({ error: "Person not found" }, 404);
     if (person.emails.length === 0) {
@@ -1349,19 +1637,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
     }
 
-    const allowedProfileHosts = Array.from(
-      new Set(
-        [adapter.optOutUrl, adapter.searchUrl].flatMap((raw) => {
-          if (!raw) return [];
-          try {
-            const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
-            return host ? [host] : [];
-          } catch {
-            return [];
-          }
-        }),
-      ),
-    );
+    const allowedProfileHosts = target.allowedProfileHosts;
 
     const existing = person.brokerRunHistory[brokerId]?.emailRequest;
     const runtimeMail = resolveEmailTransportRuntimeConfig(household.settings, process.env);
@@ -1387,64 +1663,98 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     let draft;
     try {
       if (kind === "initial") {
-        if (typeof body.candidateId !== "string" || body.candidateId.trim().length === 0) {
-          return c.json({ error: "candidateId is required for an initial email draft." }, 400);
-        }
-        const latestJob = Array.from(runJobs.values())
-          .filter((job) => job.personId === person.id)
-          .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-          .find((job) => job.results.some((result) =>
-            result.broker === brokerId && result.scoredCandidates?.some((candidate) =>
-              candidate.candidate.candidateId === body.candidateId,
-            ),
-          ));
-        const match = latestJob?.results
-          .filter((result) => result.broker === brokerId)
-          .flatMap((result) => result.scoredCandidates ?? [])
-          .find((candidate) => candidate.candidate.candidateId === body.candidateId);
-        if (!match) {
-          return c.json({ error: "No in-memory scored candidate found for this broker. Run a search first." }, 400);
-        }
-        draft = draftRemovalEmail({
-          brokerId,
-          brokerName: adapter.brokerName,
-          legalEntityName: adapter.legalEntityName,
-          complianceEmail: adapter.complianceEmail,
-          person: personToPiiProfile(person, household),
-          match,
-          jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
-          referenceId: existing?.ref,
-          allowedProfileHosts,
-          authorizationRole: person.authorizationRole,
-          writtenPermissionOnFile: person.writtenPermissionOnFile,
-          replyToEmail: replyAlias,
-        });
-      } else {
-        if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
-        let profileUrl: string | undefined;
-        if (typeof body.profileUrl === "string") {
-          try {
-            const parsed = new URL(body.profileUrl);
-            if (parsed.protocol === "https:" && !parsed.username && !parsed.password) profileUrl = parsed.toString();
-          } catch {
-            // Ignore invalid caller-provided URLs and fall back to a confirmed in-memory match.
+        if (target.tier === "tier_a") {
+          if (typeof body.candidateId !== "string" || body.candidateId.trim().length === 0) {
+            return c.json({ error: "candidateId is required for an initial email draft." }, 400);
           }
-        }
-        if (!profileUrl) {
-          const latestConfirmed = Array.from(runJobs.values())
+          const latestJob = Array.from(runJobs.values())
             .filter((job) => job.personId === person.id)
             .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-            .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+            .find((job) =>
+              job.results.some(
+                (result) =>
+                  result.broker === brokerId &&
+                  result.scoredCandidates?.some(
+                    (candidate) => candidate.candidate.candidateId === body.candidateId,
+                  ),
+              ),
+            );
+          const match = latestJob?.results
+            .filter((result) => result.broker === brokerId)
             .flatMap((result) => result.scoredCandidates ?? [])
-            .find((candidate) => candidate.score >= MATCH_CONFIDENCE_THRESHOLD && candidate.candidate.profileUrl);
-          profileUrl = latestConfirmed?.candidate.profileUrl;
+            .find((candidate) => candidate.candidate.candidateId === body.candidateId);
+          if (!match) {
+            return c.json(
+              { error: "No in-memory scored candidate found for this broker. Run a search first." },
+              400,
+            );
+          }
+          draft = draftRemovalEmail({
+            brokerId,
+            brokerName: target.brokerName,
+            legalEntityName: target.legalEntityName,
+            complianceEmail: target.complianceEmail,
+            person: personToPiiProfile(person, household),
+            match,
+            jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+            referenceId: existing?.ref,
+            allowedProfileHosts,
+            authorizationRole: person.authorizationRole,
+            writtenPermissionOnFile: person.writtenPermissionOnFile,
+            replyToEmail: replyAlias,
+          });
+        } else {
+          draft = draftRegistryDeletionEmail({
+            brokerId,
+            brokerName: target.brokerName,
+            legalEntityName: target.legalEntityName,
+            complianceEmail: target.complianceEmail,
+            person: personToPiiProfile(person, household),
+            acknowledgeNonPublicBroker: body.acknowledgeNonPublicBroker === true,
+            cppaBrokerId: target.tierBEntry?.cppaBrokerId,
+            jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+            referenceId: existing?.ref,
+            authorizationRole: person.authorizationRole,
+            writtenPermissionOnFile: person.writtenPermissionOnFile,
+            replyToEmail: replyAlias,
+          });
+        }
+      } else {
+        if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
+        if (target.tier !== "tier_a" && body.acknowledgeNonPublicBroker !== true) {
+          throw new NonPublicBrokerAcknowledgementError();
+        }
+        let profileUrl: string | undefined;
+        if (target.tier === "tier_a") {
+          if (typeof body.profileUrl === "string") {
+            try {
+              const parsed = new URL(body.profileUrl);
+              if (parsed.protocol === "https:" && !parsed.username && !parsed.password) {
+                profileUrl = parsed.toString();
+              }
+            } catch {
+              // Ignore invalid caller-provided URLs and fall back to a confirmed in-memory match.
+            }
+          }
+          if (!profileUrl) {
+            const latestConfirmed = Array.from(runJobs.values())
+              .filter((job) => job.personId === person.id)
+              .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+              .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+              .flatMap((result) => result.scoredCandidates ?? [])
+              .find(
+                (candidate) =>
+                  candidate.score >= MATCH_CONFIDENCE_THRESHOLD && candidate.candidate.profileUrl,
+              );
+            profileUrl = latestConfirmed?.candidate.profileUrl;
+          }
         }
         draft = draftFollowUpEmail({
           kind: kind as FollowUpEmailKind,
           brokerId,
-          brokerName: adapter.brokerName,
-          legalEntityName: adapter.legalEntityName,
-          complianceEmail: adapter.complianceEmail,
+          brokerName: target.brokerName,
+          legalEntityName: target.legalEntityName,
+          complianceEmail: target.complianceEmail,
           person: personToPiiProfile(person, household),
           referenceId: existing.ref,
           originalSentAt: existing.sentAt,
@@ -1458,19 +1768,27 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         });
       }
     } catch (err) {
-      if (err instanceof MatchThresholdError) return c.json({ error: err.message }, 400);
+      if (
+        err instanceof MatchThresholdError ||
+        err instanceof NonPublicBrokerAcknowledgementError
+      ) {
+        return c.json({ error: err.message }, 400);
+      }
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
 
     return c.json({
       draft,
       broker: {
-        brokerId: adapter.brokerId,
-        brokerName: adapter.brokerName,
-        legalEntityName: adapter.legalEntityName ?? null,
-        complianceEmail: adapter.complianceEmail,
-        complianceSource: adapter.complianceSource ?? null,
-        sharedPortalFamily: adapter.sharedPortalFamily ?? null,
+        brokerId: target.brokerId,
+        brokerName: target.brokerName,
+        tier: target.tier,
+        legalEntityName: target.legalEntityName ?? null,
+        complianceEmail: target.complianceEmail,
+        complianceSource:
+          target.adapter?.complianceSource ??
+          (target.tier === "tier_b" ? "CalPrivacy Data Broker Registry" : "User custom broker"),
+        sharedPortalFamily: target.adapter?.sharedPortalFamily ?? null,
       },
       existingEmailRequest: existing ?? null,
       emailTransport: {
@@ -1499,8 +1817,6 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     const brokerId = c.req.param("brokerId");
     const personId = c.req.param("id");
-    const adapter = resolveAdapter(brokerId);
-    if (!adapter) return c.json({ error: "Broker not found." }, 404);
 
     if (action === "mark_sent") {
       if (typeof body.referenceId !== "string" || !/^req-[0-9a-f]{8}$/.test(body.referenceId)) {
@@ -1529,6 +1845,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     return serializeEmailStatus(`${personId}:${brokerId}`, async () => {
       const household = await ctx.store.load();
+      const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
+      if (!target) return c.json({ error: "Broker not found." }, 404);
       const person = household.people.find((entry) => entry.id === personId);
       if (!person) return c.json({ error: "Person not found" }, 404);
       const existing = person.brokerRunHistory[brokerId]?.emailRequest;
@@ -1538,7 +1856,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         try {
           await logger.record({
             personId: person.id,
-            result: { broker: brokerId, status, timestamp: now, evidence },
+            result: { broker: brokerId, status, timestamp: now, evidence: { ...evidence, tier: target.tier } },
           });
         } catch {
           // Audit log failure must not fail an already-persisted encrypted store update.
@@ -1594,7 +1912,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
 
       const classification = classifyBrokerReply(body.replyText as string, {
-        brokerComplianceEmail: adapter.complianceEmail,
+        brokerComplianceEmail: target.complianceEmail,
         priorRefusalCount: existing.refusalCount,
       });
       const state: EmailRequestState = classification.category === "unclear" || classification.category === "moved"
@@ -1634,24 +1952,49 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     const personId = c.req.param("id");
     const brokerId = c.req.param("brokerId");
-    const adapter = resolveAdapter(brokerId);
-    if (!adapter) return c.json({ error: "Broker not found." }, 404);
-    if (!adapter.complianceEmail) {
-      return c.json({ error: `${adapter.brokerName} does not have a verified compliance email address.` }, 400);
-    }
 
-    const allowedProfileHosts = [adapter.optOutUrl, adapter.searchUrl]
-      .flatMap((raw) => {
-        if (!raw) return [];
-        try {
-          return [new URL(raw).hostname];
-        } catch {
-          return [];
+    return withStoreWriteLock(() =>
+      serializeEmailStatus(`${personId}:${brokerId}`, async () => {
+        const household = await ctx.store.load();
+        const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
+        if (!target) return c.json({ error: "Broker not found." }, 404);
+        if (!target.complianceEmail) {
+          return c.json(
+            { error: `${target.brokerName} does not have a verified compliance email address.` },
+            400,
+          );
         }
-      });
+        if (target.tier !== "tier_a") {
+          const coveredTierA = findTierACoveredAdapterIds(target, resolveAdapter);
+          if (coveredTierA.length > 0) {
+            return c.json(
+              {
+                error: `${target.brokerName} is covered by live-searchable Tier A adapter(s) (${coveredTierA.join(", ")}). Use the Tier A workflow to search and confirm a >= 60% match before sending.`,
+              },
+              409,
+            );
+          }
+        }
+        if (isBrokerExcluded(household, brokerId)) {
+          return c.json(
+            { error: `${target.brokerName} is currently excluded. Restore it from your exclusion list before sending.` },
+            409,
+          );
+        }
+        if (
+          typeof body.expectedComplianceEmail === "string" &&
+          body.expectedComplianceEmail.trim().toLowerCase() !==
+            target.complianceEmail.trim().toLowerCase()
+        ) {
+          return c.json(
+            {
+              error:
+                "This broker's compliance email changed since the draft was previewed. Regenerate the draft before sending.",
+            },
+            409,
+          );
+        }
 
-    return serializeEmailStatus(`${personId}:${brokerId}`, async () => {
-      const household = await ctx.store.load();
       const person = household.people.find((entry) => entry.id === personId);
       if (!person) return c.json({ error: "Person not found." }, 404);
 
@@ -1663,6 +2006,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         );
       }
 
+      const allowedProfileHosts = target.allowedProfileHosts;
       const existing = person.brokerRunHistory[brokerId]?.emailRequest;
       let replyAlias: string;
       try {
@@ -1684,46 +2028,76 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       let draft;
       try {
         if (kind === "initial") {
-          if (typeof body.candidateId !== "string" || body.candidateId.trim().length === 0) {
-            return c.json({ error: "candidateId is required for an initial removal email." }, 400);
+          if (target.tier === "tier_a") {
+            if (typeof body.candidateId !== "string" || body.candidateId.trim().length === 0) {
+              return c.json({ error: "candidateId is required for an initial removal email." }, 400);
+            }
+            const match = Array.from(runJobs.values())
+              .filter((job) => job.personId === person.id)
+              .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+              .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+              .flatMap((result) => result.scoredCandidates ?? [])
+              .find((candidate) => candidate.candidate.candidateId === body.candidateId);
+            if (!match) {
+              return c.json(
+                { error: "No in-memory scored candidate found for this broker. Run a search first." },
+                400,
+              );
+            }
+            draft = draftRemovalEmail({
+              brokerId,
+              brokerName: target.brokerName,
+              legalEntityName: target.legalEntityName,
+              complianceEmail: target.complianceEmail,
+              person: personToPiiProfile(person, household),
+              match,
+              jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+              referenceId: existing?.ref,
+              allowedProfileHosts,
+              authorizationRole: person.authorizationRole,
+              writtenPermissionOnFile: person.writtenPermissionOnFile,
+              replyToEmail: replyAlias,
+            });
+          } else {
+            draft = draftRegistryDeletionEmail({
+              brokerId,
+              brokerName: target.brokerName,
+              legalEntityName: target.legalEntityName,
+              complianceEmail: target.complianceEmail,
+              person: personToPiiProfile(person, household),
+              acknowledgeNonPublicBroker: body.acknowledgeNonPublicBroker === true,
+              cppaBrokerId: target.tierBEntry?.cppaBrokerId,
+              jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
+              referenceId: existing?.ref,
+              authorizationRole: person.authorizationRole,
+              writtenPermissionOnFile: person.writtenPermissionOnFile,
+              replyToEmail: replyAlias,
+            });
           }
-          const match = Array.from(runJobs.values())
-            .filter((job) => job.personId === person.id)
-            .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-            .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
-            .flatMap((result) => result.scoredCandidates ?? [])
-            .find((candidate) => candidate.candidate.candidateId === body.candidateId);
-          if (!match) {
-            return c.json({ error: "No in-memory scored candidate found for this broker. Run a search first." }, 400);
-          }
-          draft = draftRemovalEmail({
-            brokerId,
-            brokerName: adapter.brokerName,
-            legalEntityName: adapter.legalEntityName,
-            complianceEmail: adapter.complianceEmail!,
-            person: personToPiiProfile(person, household),
-            match,
-            jurisdictionId: typeof body.jurisdictionId === "string" ? body.jurisdictionId : undefined,
-            referenceId: existing?.ref,
-            allowedProfileHosts,
-            authorizationRole: person.authorizationRole,
-            writtenPermissionOnFile: person.writtenPermissionOnFile,
-            replyToEmail: replyAlias,
-          });
         } else {
           if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
-          const latestConfirmed = Array.from(runJobs.values())
-            .filter((job) => job.personId === person.id)
-            .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-            .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
-            .flatMap((result) => result.scoredCandidates ?? [])
-            .find((candidate) => candidate.score >= MATCH_CONFIDENCE_THRESHOLD && candidate.candidate.profileUrl);
+          if (target.tier !== "tier_a" && body.acknowledgeNonPublicBroker !== true) {
+            throw new NonPublicBrokerAcknowledgementError();
+          }
+          const latestConfirmed =
+            target.tier === "tier_a"
+              ? Array.from(runJobs.values())
+                  .filter((job) => job.personId === person.id)
+                  .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+                  .flatMap((job) => job.results.filter((result) => result.broker === brokerId))
+                  .flatMap((result) => result.scoredCandidates ?? [])
+                  .find(
+                    (candidate) =>
+                      candidate.score >= MATCH_CONFIDENCE_THRESHOLD &&
+                      candidate.candidate.profileUrl,
+                  )
+              : undefined;
           draft = draftFollowUpEmail({
             kind: kind as FollowUpEmailKind,
             brokerId,
-            brokerName: adapter.brokerName,
-            legalEntityName: adapter.legalEntityName,
-            complianceEmail: adapter.complianceEmail!,
+            brokerName: target.brokerName,
+            legalEntityName: target.legalEntityName,
+            complianceEmail: target.complianceEmail,
             person: personToPiiProfile(person, household),
             referenceId: existing.ref,
             originalSentAt: existing.sentAt,
@@ -1737,7 +2111,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           });
         }
       } catch (err) {
-        if (err instanceof MatchThresholdError) return c.json({ error: err.message }, 400);
+        if (
+          err instanceof MatchThresholdError ||
+          err instanceof NonPublicBrokerAcknowledgementError
+        ) {
+          return c.json({ error: err.message }, 400);
+        }
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
       }
 
@@ -1788,6 +2167,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
               evidence: {
                 method: "email",
                 transport: "smtp",
+                tier: target.tier,
                 kind,
                 emailState: nextState,
                 ref: emailRequest.ref,
@@ -1810,9 +2190,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         if (err instanceof EmailRateLimitError) {
           return c.json({ error: err.message }, 429);
         }
-        return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+        return c.json(
+          { error: sanitizeErrorText(err instanceof Error ? err.message : String(err)) },
+          502,
+        );
       }
-    });
+    }),
+    );
   });
 
   app.post("/api/people/:id/brokers/:brokerId/email-sync", async (c) => {
@@ -1821,14 +2205,18 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     const personId = c.req.param("id");
     const brokerId = c.req.param("brokerId");
-    const adapter = resolveAdapter(brokerId);
-    if (!adapter) return c.json({ error: "Broker not found." }, 404);
-    if (!adapter.complianceEmail) {
-      return c.json({ error: `${adapter.brokerName} does not have a verified compliance email address.` }, 400);
-    }
 
     return serializeEmailStatus(`${personId}:${brokerId}`, async () => {
       const household = await ctx.store.load();
+      const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
+      if (!target) return c.json({ error: "Broker not found." }, 404);
+      if (!target.complianceEmail) {
+        return c.json(
+          { error: `${target.brokerName} does not have a verified compliance email address.` },
+          400,
+        );
+      }
+
       const person = household.people.find((entry) => entry.id === personId);
       if (!person) return c.json({ error: "Person not found." }, 404);
 
@@ -1848,7 +2236,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       try {
         const synced = await syncBrokerRepliesViaImap({
           transport: runtimeMail,
-          brokerComplianceEmail: adapter.complianceEmail!,
+          brokerComplianceEmail: target.complianceEmail,
           existingRequest: existing,
           now: new Date(now()),
           fetchFn: options.fetchImapRepliesFn ?? fetchBrokerRepliesViaImap,
@@ -1867,6 +2255,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
                 evidence: {
                   method: "email",
                   transport: "imap",
+                  tier: target.tier,
                   replyClass: synced.classification.category,
                   ref: existing.ref,
                 },
@@ -2186,15 +2575,33 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       );
     }
 
-    const requestedIds =
-      Array.isArray(body.brokerIds) && body.brokerIds.length > 0 ? body.brokerIds : listBrokerIds();
+    const household = await ctx.store.load();
+    const explicitBrokerIds = Array.isArray(body.brokerIds) && body.brokerIds.length > 0;
+    const requestedIdsRaw = explicitBrokerIds ? body.brokerIds! : listBrokerIds();
     const candidateId = typeof body.candidateId === "string" && body.candidateId.trim()
       ? body.candidateId.trim()
       : undefined;
-    if (candidateId && requestedIds.length !== 1) {
+    if (candidateId && requestedIdsRaw.length !== 1) {
       return c.json(
         { error: "candidateId can only be used when targeting a single brokerId." },
         400,
+      );
+    }
+    const excludedRequested: string[] = [];
+    const requestedIds: string[] = [];
+    for (const brokerId of requestedIdsRaw) {
+      if (isBrokerExcluded(household, brokerId)) {
+        excludedRequested.push(brokerId);
+      } else {
+        requestedIds.push(brokerId);
+      }
+    }
+    if (explicitBrokerIds && excludedRequested.length > 0) {
+      return c.json(
+        {
+          error: `Broker(s) currently excluded: ${excludedRequested.join(", ")}. Restore from the exclusion list before running.`,
+        },
+        409,
       );
     }
     const adapters: BrokerAdapter[] = [];
@@ -2206,8 +2613,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       adapters.push(adapter);
     }
 
-    const people = await listPeople(ctx.store);
-    if (!people.some((p) => p.id === personId)) {
+    if (!household.people.some((p) => p.id === personId)) {
       return c.json({ error: "Person not found" }, 404);
     }
 

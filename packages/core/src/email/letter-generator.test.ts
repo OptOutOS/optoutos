@@ -4,8 +4,10 @@ import type { PiiProfile } from "../pii.js";
 import {
   MAX_MAILTO_URL_LENGTH,
   MatchThresholdError,
+  NonPublicBrokerAcknowledgementError,
   buildMailtoUrl,
   draftFollowUpEmail,
+  draftRegistryDeletionEmail,
   draftRemovalEmail,
   generateReferenceId,
   type DraftFollowUpEmailInput,
@@ -268,5 +270,55 @@ describe("letter generator", () => {
     expect(draft.mailtoUrl).toContain("mailto:privacy@example.com?subject=");
     expect(draft.mailtoUrl).toContain("%20");
     expect(draft.mailtoUrl).not.toContain("+");
+  });
+
+  it("AC-6: fails closed on Tier B/custom registry letters unless acknowledgeNonPublicBroker is true, withholds sensitive PII, and preserves Tier A score gate", () => {
+    // Missing explicit acknowledgement must fail closed
+    expect(() =>
+      draftRegistryDeletionEmail({
+        brokerId: "cppa-1000",
+        brokerName: "Registry Broker Inc.",
+        complianceEmail: "privacy@example.com",
+        person,
+        acknowledgeNonPublicBroker: false,
+      }),
+    ).toThrow(NonPublicBrokerAcknowledgementError);
+
+    // Tier A match-gated path still rejects sub-threshold scores
+    expect(() =>
+      draftRemovalEmail(
+        removalInput({
+          match: {
+            ...removalInput().match,
+            score: 0.45,
+          },
+        }),
+      ),
+    ).toThrow(MatchThresholdError);
+
+    const draft = draftRegistryDeletionEmail({
+      brokerId: "cppa-1000",
+      brokerName: "Registry Broker Inc.",
+      legalEntityName: "Registry Broker Holdings LLC",
+      complianceEmail: "privacy@example.com",
+      cppaBrokerId: "1000",
+      person,
+      acknowledgeNonPublicBroker: true,
+    });
+
+    expect(draft.to).toBe("privacy@example.com");
+    expect(draft.body).toContain("Registry Broker Holdings LLC");
+    expect(draft.body).toContain("California Data Broker Registry ID 1000");
+    expect(draft.body).toContain("Jordan Example");
+    expect(draft.body).toContain("Seattle, WA");
+    expect(draft.body).toContain("jordan@example.com");
+    // Sensitive fields MUST be withheld
+    expect(draft.body).not.toContain("1988-04-03");
+    expect(draft.body).not.toContain("123 Confidential Street");
+    expect(draft.body).not.toContain("+1-206-555-0198");
+    expect(draft.body).not.toContain("SensitiveMiddle");
+    expect(draft.fieldsWithheld).toEqual(
+      expect.arrayContaining(["middleName", "dateOfBirth", "phones", "relatives"]),
+    );
   });
 });

@@ -198,4 +198,51 @@ describe("MCP PII boundary guard (Spec 004 AC-2)", () => {
       complianceEmail: "privacy@spokeo.com",
     });
   });
+
+  it("AC-8: blocks custom broker names, emails, URLs, and notes from crossing the Tier 1 MCP PII boundary", () => {
+    const householdWithCustom: Household = {
+      ...sampleHousehold(),
+      customBrokers: [
+        {
+          id: "custom-stealth-clinic-dir",
+          name: "Stealth Clinic Directory",
+          legalEntityName: "Stealth Clinic Holdings LLC",
+          website: "https://stealth-clinic.example.com",
+          privacyUrl: "https://stealth-clinic.example.com/privacy",
+          complianceEmail: "dpo@stealth-clinic.example.com",
+          notes: "Sensitive local specialty provider",
+          createdAt: "2026-12-16T00:00:00.000Z",
+          updatedAt: "2026-12-16T00:00:00.000Z",
+        },
+      ],
+    };
+
+    expect(() =>
+      assertNoPiiInMcpOutput({ leaked: "Stealth Clinic Directory" }, householdWithCustom),
+    ).toThrow(McpPiiBoundaryError);
+    expect(() =>
+      assertNoPiiInMcpOutput({ leaked: "custom-stealth-clinic-dir" }, householdWithCustom),
+    ).toThrow(McpPiiBoundaryError);
+    expect(() =>
+      assertNoPiiInMcpOutput({ leaked: "dpo@stealth-clinic.example.com" }, householdWithCustom),
+    ).toThrow(McpPiiBoundaryError);
+    expect(() =>
+      assertNoPiiInMcpOutput({ leaked: "Sensitive local specialty provider" }, householdWithCustom),
+    ).toThrow(McpPiiBoundaryError);
+
+    // Safe aggregate summary with zero custom strings passes cleanly
+    expect(() =>
+      assertNoPiiInMcpOutput(
+        {
+          catalogSummary: {
+            tierACount: 16,
+            tierBCount: 625,
+            customBrokerCount: 1,
+            excludedBrokerCount: 0,
+          },
+        },
+        householdWithCustom,
+      ),
+    ).not.toThrow();
+  });
 });

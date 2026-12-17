@@ -3,6 +3,8 @@
 // SECURITY: Zero raw HTML injection — all dynamic strings use textContent / replaceChildren(),
 // and all icons use safe SVG DOM creation via createElementNS().
 
+import { initDirectoryView } from "./directory.js";
+
 const el = (id) => document.getElementById(id);
 
 // ==================== SAFE INLINE SVG ICONS ====================
@@ -19,6 +21,10 @@ const ICON_PATHS = {
     ["circle", { cx: "12", cy: "12", r: "6" }],
     ["circle", { cx: "12", cy: "12", r: "2" }],
     ["path", { d: "M12 2v4" }],
+  ],
+  book: [
+    ["path", { d: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20" }],
+    ["path", { d: "M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" }],
   ],
   link: [
     ["path", { d: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" }],
@@ -177,8 +183,10 @@ const lockButton = el("lock-button");
 const sidebarVaultLabel = el("sidebar-vault-label");
 const navCountPeople = el("nav-count-people");
 const navCountBrokers = el("nav-count-brokers");
+const navCountDirectory = el("nav-count-directory");
 const navCountRels = el("nav-count-rels");
 const navCountLogs = el("nav-count-logs");
+const directoryScreen = el("directory-screen");
 const statusFlaresolverr = el("status-flaresolverr");
 const statusTurnstile = el("status-turnstile");
 const statusPaywall = el("status-paywall");
@@ -447,10 +455,23 @@ async function refreshSystemStatus(opts = {}) {
       s.paywallBypassEnabled ? "dot-amber" : "dot-muted",
       s.paywallBypassEnabled ? "Opted in" : "Off",
     );
-    setStatusRow(statusBrokers, "dot-sky", `${s.registeredBrokersCount} total`);
+    const tierBCount = typeof s.tierBCatalogCount === "number" ? s.tierBCatalogCount : 0;
+    setStatusRow(
+      statusBrokers,
+      "dot-sky",
+      tierBCount > 0
+        ? `${s.registeredBrokersCount} live · ${tierBCount} dir`
+        : `${s.registeredBrokersCount} total`,
+    );
     navCountBrokers.textContent = String(s.registeredBrokersCount);
+    if (navCountDirectory && tierBCount > 0) {
+      navCountDirectory.textContent = String(s.registeredBrokersCount + tierBCount);
+    }
     kpiAdapters.textContent = String(s.registeredBrokersCount);
-    unlockBrokerCount.textContent = `${s.registeredBrokersCount} brokers registered`;
+    unlockBrokerCount.textContent =
+      tierBCount > 0
+        ? `${s.registeredBrokersCount} live adapters · ${tierBCount} registry brokers`
+        : `${s.registeredBrokersCount} brokers registered`;
     if (currentDashboardRows.length > 0) {
       renderBrokers(currentDashboardRows);
       updateRunModeUI();
@@ -461,10 +482,13 @@ async function refreshSystemStatus(opts = {}) {
 }
 
 // ==================== NAVIGATION ====================
+let directoryController = null;
+
 function setActiveView(viewName) {
   activeView = viewName;
   householdScreen.hidden = viewName !== "household";
   dashboardScreen.hidden = viewName !== "brokers";
+  if (directoryScreen) directoryScreen.hidden = viewName !== "directory";
   relationshipsScreen.hidden = viewName !== "relationships";
   logsScreen.hidden = viewName !== "logs";
 
@@ -485,6 +509,12 @@ for (const btn of document.querySelectorAll("[data-nav]")) {
       }
       setActiveView("brokers");
       await refreshDashboard();
+    } else if (target === "directory") {
+      if (!currentPersonId && cachedPeople.length > 0) {
+        currentPersonId = cachedPeople[0].id;
+      }
+      setActiveView("directory");
+      if (directoryController) await directoryController.refresh();
     } else if (target === "relationships") {
       setActiveView("relationships");
       await refreshHousehold();
@@ -556,6 +586,7 @@ async function refreshUnlockStatus() {
   if (status.locked) {
     activeReviewBrokerId = null;
     clearEmailModalState();
+    if (directoryController) directoryController.clearAndReset();
     reviewModalBackdrop.hidden = true;
     unlockScreen.hidden = false;
     appShell.hidden = true;
@@ -690,6 +721,7 @@ lockButton.addEventListener("click", async () => {
   latestResultsByBroker.clear();
   activeReviewBrokerId = null;
   clearEmailModalState();
+  if (directoryController) directoryController.clearAndReset();
   reviewModalBackdrop.hidden = true;
   activeView = "household";
   await api("/api/lock", { method: "POST" });
@@ -4025,6 +4057,26 @@ function initTooltips() {
 }
 
 // ==================== BOOT ====================
+directoryController = initDirectoryView({
+  api,
+  showToast,
+  getPeople: () => cachedPeople,
+  getCurrentPersonId: () => currentPersonId,
+  setCurrentPersonId: (id) => {
+    currentPersonId = id;
+    syncPersonSelectors();
+  },
+  openTierABrokersView: async () => {
+    if (!currentPersonId && cachedPeople.length > 0) {
+      currentPersonId = cachedPeople[0].id;
+    }
+    setActiveView("brokers");
+    await refreshDashboard();
+  },
+  onNavBadgeUpdate: (total) => {
+    if (navCountDirectory) navCountDirectory.textContent = String(total);
+  },
+});
 hydrateIcons();
 initTooltips();
 applyTheme(getTheme());

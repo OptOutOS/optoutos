@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TierBCatalogSnapshotSchema } from "../brokers/catalog-schema.js";
 
 /**
  * Types for the persistent, multi-person household PII store.
@@ -216,11 +217,36 @@ export const HouseholdSettingsSchema = z.object({
 
 export type HouseholdSettings = z.infer<typeof HouseholdSettingsSchema>;
 
+export const CustomBrokerSchema = z.object({
+  id: z.string().regex(/^custom-[a-z0-9][a-z0-9-]{0,62}$/),
+  name: z.string().trim().min(1).max(160),
+  legalEntityName: z.string().trim().min(1).max(200).optional(),
+  website: z.string().url().max(512).optional(),
+  privacyUrl: z.string().url().max(512).optional(),
+  complianceEmail: z.string().trim().email().max(254).optional(),
+  notes: z.string().max(500).optional(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+
+export type CustomBroker = z.infer<typeof CustomBrokerSchema>;
+
+export const BrokerExclusionSchema = z.object({
+  brokerId: z.string().trim().min(1).max(80),
+  reason: z.string().trim().max(240).optional(),
+  excludedAt: z.string().datetime(),
+});
+
+export type BrokerExclusion = z.infer<typeof BrokerExclusionSchema>;
+
 export const HouseholdSchema = z
   .object({
     people: z.array(PersonRecordSchema).default([]),
     relationships: z.array(RelationshipEdgeSchema).default([]),
     settings: HouseholdSettingsSchema.optional(),
+    customBrokers: z.array(CustomBrokerSchema).optional(),
+    excludedBrokers: z.array(BrokerExclusionSchema).optional(),
+    tierBCatalogOverride: TierBCatalogSnapshotSchema.optional(),
   })
   .superRefine((household, ctx) => {
     const seenIds = new Set<string>();
@@ -247,6 +273,28 @@ export const HouseholdSchema = z
           message: `Relationship references unknown personB id: ${edge.personB}`,
         });
       }
+    }
+
+    const seenCustomBrokerIds = new Set<string>();
+    for (const custom of household.customBrokers ?? []) {
+      if (seenCustomBrokerIds.has(custom.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Duplicate custom broker id in household: ${custom.id}`,
+        });
+      }
+      seenCustomBrokerIds.add(custom.id);
+    }
+
+    const seenExclusionIds = new Set<string>();
+    for (const exclusion of household.excludedBrokers ?? []) {
+      if (seenExclusionIds.has(exclusion.brokerId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Duplicate excluded broker id in household: ${exclusion.brokerId}`,
+        });
+      }
+      seenExclusionIds.add(exclusion.brokerId);
     }
   });
 

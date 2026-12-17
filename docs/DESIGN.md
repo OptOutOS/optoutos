@@ -393,10 +393,14 @@ headers, and CIS/DISA STIG container hardening.
   explicit allowlist limited to verified public broker compliance emails),
   failing CI if real PII or credentials ever enter the tree.
 - Zero-CDN, XSS-safe vanilla HTML/CSS/JS frontend (`public/index.html`,
-  `app.js`, `app.css`) with dark/light theme, honest broker capability
-  badges, Review & Request Transparency modal (including Section 4 Email
-  Deletion Letter & Follow-Up), live progress polling, manual opt-out
-  links, and audit log viewer.
+  `app.js`, `directory.js`, `app.css`) with dark/light theme, honest broker
+  capability badges, searchable **Two-Tier Broker Directory** (16 Tier A +
+  625 official CalPrivacy Data Broker Registry Tier B entries + encrypted
+  Custom Brokers & per-household Exclusions + California DROP banner + local
+  CSV refresh), Review & Request Transparency modal (including Section 4
+  Email Deletion Letter & Follow-Up), opt-in Non-Public Registry Deletion
+  Email modal, live progress polling, manual opt-out links, and audit log
+  viewer.
 
 ### 13. Repo-native Spec-First SDD & deterministic Vitest harness over external SDD CLIs (2026-12-15)
 **Decision:** Adopt a zero-dependency, repo-native AI-native SDLC
@@ -423,6 +427,33 @@ frameworks (`spec-kit`, `OpenSpec`, `BMAD`, or `Kiro`).
   `SHALL` criteria, zero unresolved `[OPEN:]` markers, and `AC-N` → test-file
   traceability are all checked deterministically on every `npm run verify` and
   CI run.
+
+### 14. Two-tier broker catalog, custom brokers, and skip-list hygiene (Spec 005, 2026-12-16)
+**Decision:** Split broker coverage into **(1) Tier A** hand-verified
+live-search TypeScript adapters (16), **(2) Tier B** the bundled official
+625-broker California Privacy Protection Agency (CalPrivacy / CPPA) Data
+Broker Registry snapshot (`packages/core/data/ca-registry-catalog.json`) with
+local CSV override support, and **(3) encrypted Custom Brokers &
+per-household Exclusions** inside `Household`.
+**Why:**
+- **Honest separation of public vs. non-public brokers:** Tier A adapters
+  keep the strict `MATCH_CONFIDENCE_THRESHOLD >= 0.60` search-first gate
+  untouched. Tier B and custom brokers lack public directories to verify
+  first, so `draftRegistryDeletionEmail()` requires explicit
+  `acknowledgeNonPublicBroker: true` and sends strictly minimized identity
+  fields (name, city/state, and reply email — never DOB, street address,
+  phone, or relatives).
+- **Zero individual employee emails in git:** Only validated public
+  role-based compliance mailboxes (522 entries) are committed in
+  `ca-registry-catalog.json`; the remaining 103 individual/non-role addresses
+  fall back to `contactKind: "privacy_portal"`, enforced by
+  `repo-hygiene.test.ts` on every CI run.
+- **Skip-list hygiene & California DROP:** Brokers covered by Tier A,
+  asking for excessive ID/biometrics (`asks_too_much`), or citing statutory
+  exemptions (`regulated_exempt`) receive clear advisory badges, and
+  explicitly excluded brokers fail closed with `409 Conflict` on both runs
+  and email sends. California residents are directed first to free one-click
+  California DROP (`consumer.drop.privacy.ca.gov`).
 
 ## Storage backends
 

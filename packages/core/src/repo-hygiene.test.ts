@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { isPublicRoleComplianceEmail } from "./brokers/catalog.js";
+import { TierBCatalogSnapshotSchema } from "./brokers/catalog-schema.js";
+
+const BUNDLED_TIER_B_CATALOG_REL_PATH = "packages/core/data/ca-registry-catalog.json";
 
 const ALLOWLISTED_PUBLIC_EMAILS = new Set([
   "privacy@spokeo.com",
@@ -104,6 +108,46 @@ function trackedFilesWithLeaks(): string[] {
     }
 
     const content = readFileSync(resolve(repositoryRoot, relPath), "utf8");
+    if (relPath === BUNDLED_TIER_B_CATALOG_REL_PATH) {
+      // Spec 005 AC-2: Official CalPrivacy public registry snapshot — enforce zero
+      // secret/path/RFC1918 leaks across raw text AND verify via strict schema that
+      // every committed email is a corporate role compliance mailbox (never an individual email).
+      const lines = content.split(/\r?\n/);
+      lines.forEach((line, index) => {
+        for (const [category, pattern] of LEAK_PATTERNS) {
+          pattern.lastIndex = 0;
+          if (pattern.test(line)) {
+            findings.push(`${relPath}:${index + 1}: ${category}`);
+          }
+        }
+      });
+      const snapshot = TierBCatalogSnapshotSchema.parse(JSON.parse(content));
+      for (const entry of snapshot.entries) {
+        if (entry.complianceEmail && !isPublicRoleComplianceEmail(entry.complianceEmail)) {
+          findings.push(
+            `${relPath}: entry ${entry.id} contains non-role compliance email`,
+          );
+        }
+        // Scan all other decoded text fields (name, DBA, URLs, skipReason) for unexpected emails.
+        const nonEmailFields = [
+          entry.name,
+          ...entry.dba,
+          ...entry.websites,
+          entry.privacyUrl ?? "",
+          entry.skipReason ?? "",
+        ];
+        for (const text of nonEmailFields) {
+          EMAIL_PATTERN.lastIndex = 0;
+          const match = EMAIL_PATTERN.exec(text);
+          if (match && !isPublicRoleComplianceEmail(match[0])) {
+            findings.push(
+              `${relPath}: entry ${entry.id} contains unexpected non-role email outside complianceEmail`,
+            );
+          }
+        }
+      }
+      continue;
+    }
     findings.push(...scanTextForLeaks(relPath, content));
   }
 

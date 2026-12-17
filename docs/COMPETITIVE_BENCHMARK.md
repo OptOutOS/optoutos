@@ -1,0 +1,68 @@
+# Competitive Feature Benchmark (Verified December 2026)
+
+> **Purpose:** Ground OptOutOS feature prioritization in verified, live market data rather than assumptions. Re-verify pricing, broker counts, and acquisitions before citing externally.
+> **Last verified:** 2026-12-16
+
+---
+
+## 1. Market Context (Late 2026)
+
+Four structural shifts in 2026 shape where OptOutOS competes:
+
+1. **Commercial consolidation:** Surfshark acquired a majority stake in **Optery** (September 2026, putting Optery and Incogni under one parent), Consumer Reports transferred **Permission Slip** to **DeleteMe** (May–July 2026), and **Mozilla Monitor Plus** shut down its broker-removal service.
+2. **State bulk-deletion portal went live:** California's **DROP** (Delete Request and Opt-out Platform) opened January 2026, and 600+ registered California data brokers began mandatory processing on **August 1, 2026** (every 45 days; tightening to **30 days on January 1, 2027** under AB 883).
+3. **Active self-hosted OSS peer cohort emerged:** Four active open-source removal tools launched or matured in 2026 (`Delistd`, `Fletcher Fortis`, `Doaky/optout`, and `Scrubbr`), demonstrating clear self-hosted user expectations (broad JSON/YAML registry catalogs, unified "Needs You" human-action queues, and guided setup).
+4. **AI / MCP integration arrived:** **Optery** launched its enterprise MCP server on December 8, 2026, and **Delistd** ships an experimental Codex `stdio` MCP. OptOutOS already leads with a structurally PII-free Tier 1 MCP boundary (Spec 004).
+
+---
+
+## 2. Evaluated Cohort (`n = 15` Active Solutions)
+
+- **Commercial Specialists (7):** Optery ($0 Free Basic; $39–$249/yr, 375–635+ sites), Incogni ($95.88–$179.88/yr, 420+ brokers, Deloitte ISAE 3000), DeleteMe ($129/yr+, 91 Std / 969 total; owns Permission Slip), Kanary ($250–$500/yr), Privacy Bee (~$96–$804/yr, 577–1,400+ sites), OneRep ($100–$191/yr, 318–877 sites), EasyOptOuts ($19.99/yr, 200+ sites).
+- **Commercial Local / Bundled (3):** DuckDuckGo Personal Information Removal (on-device local engine; proxies confirmation emails for 72h), Aura ($144/yr+, 425–525+ sites + ID/credit/VPN), Cloaked ($120/yr, 1,000+ sites + alias/masking).
+- **Open-Source / Self-Hosted (5):** Delistd (`drumandbytes/delistd`, formerly `eraser`, Go/Docker, MIT, 1,346 email/form brokers), Fletcher Fortis (`deanayoung3-droid/fletcher-fortis`, Python/Docker, MIT, 430+ Chromium-scanned sites, screenshots, e-sign PoA, "Needs you" queue), Doaky/optout (`Doaky/optout`, Python/uv, AGPL-3.0, ~600+ CA registry brokers, 7-step plan, AG complaint drafts), Scrubbr (`jamessk22/Scrubbr`, Python/SQLite, MIT, 130 US brokers, Playwright + IMAP), DrCaiola/optout (static localStorage tracker + state letters).
+
+---
+
+## 3. Feature Prevalence Rack-and-Stack (`n = 15`)
+
+| Rank | Feature | Category | Comm. | OSS | Total | OptOutOS Status (at `99703d0`) | Priority |
+|---:|---|---|---:|---:|---:|---|---|
+| 1 | Per-broker status & lifecycle dashboard | Core Workflow | 10/10 | 5/5 | **15/15 (100%)** | Shipped | Keep |
+| 2 | Broad broker catalog (100–1,300+ sites, public + registry) | Coverage | 10/10 | 5/5 | **15/15 (100%)** | Gap (16 adapters / 13 emails) | **Wave 1 (Spec 005)** |
+| 3 | Automated recurring re-scans & re-submissions | Automation | 10/10 | 4/5 | **14/15 (93%)** | Partial (CLI `schedule-run` only; no in-app daemon) | **Wave 1** |
+| 4 | Automated submission (email and/or web form) | Automation | 10/10 | 4/5 | **14/15 (93%)** | Partial (SMTP shipped; 0 verified live removals [#8]) | **Wave 1** |
+| 5 | Inbound reply triage + confirmation-link handling | Automation | 10/10 | 4/5 | **14/15 (93%)** | Partial (IMAPS triage shipped; no 1-click/auto confirm) | **Wave 2** |
+| 6 | Multi-identifier profiles (aliases, past addresses, phones, emails) | Core Workflow | 10/10 | 4/5 | **14/15 (93%)** | Shipped (+ USPS Pub 28 / Census validation) | Keep |
+| 7 | Guided first-run onboarding wizard & non-tech install | Onboarding / UX | 10/10 | 3/5 | **13/15 (87%)** | Gap (Docker/CLI works; no wizard or standalone binary) | **Wave 1** |
+| 8 | Periodic progress digests / notifications / summary reports | Reporting & Trust | 10/10 | 2/5 | **12/15 (80%)** | Gap | **Wave 2** |
+| 9 | Live people-search exposure scanning & match scoring | Discovery | 9/10 | 2/5 | **11/15 (73%)** | Partial (10/16 brokers; best-in-class scoring & "Not me") | Expand |
+| 10 | Multi-person / household / family support | Core Workflow | 8/10 | 2/5 | **10/15 (67%)** | Shipped | Keep |
+| 11 | Re-scan verification of removal (`verified_gone` vs. `reappeared`) | Reporting & Trust | 8/10 | 2/5 | **10/15 (67%)** | Gap | **Wave 2** |
+| 12 | Jurisdiction-aware legal deletion letters & deadlines | Legal & Escalation | 5/10 | 5/5 | **10/15 (67%)** | Shipped (25 jurisdictions + CA DROP note) | Keep |
+| 13 | Custom / ad-hoc broker additions & live list updates | Coverage | 7/10 | 3/5 | **10/15 (67%)** | Gap (hardcoded TS adapters) | **Wave 1 (Spec 005)** |
+| 14 | Unified "Needs You" human-action queue | Onboarding / UX | 4/10 | 4/5 | **8/15 (53% / 80% OSS)** | Gap | **Wave 1** |
+| 15 | Authorized-agent e-signature / PoA flow | Legal & Escalation | 7/10 | 1/5 | **8/15 (53%)** | Partial (`authorizationRole` exists) | Later |
+| 16 | Local-first zero-custody PII & encryption at rest | Privacy & Security | 1/10 | 5/5 | **6/15 (40%)** | Shipped (scrypt+AES-256-GCM, BWS, HTTPS, CIS) | Core Moat |
+| 17 | Parent-company / network cascade suppression | Coverage | 4/10 | 2/5 | **6/15 (40%)** | Partial (`sharedPortalFamily` metadata) | **Wave 2** |
+| 18 | Regulatory escalation & downloadable evidence packet | Legal & Escalation | 2/10 | 4/5 | **6/15 (40% / 80% OSS)** | Partial (regulator URLs + follow-ups) | **Wave 2** |
+| 19 | Breach / dark-web monitoring or account-deletion links | Adjacent Extras | 5/10 | 1/5 | **6/15 (40%)** | Out-of-Scope | Skip |
+| 20 | Before-and-after screenshot proof | Reporting & Trust | 3/10 | 2/5 | **5/15 (33%)** | Gap | **Wave 2** |
+| 21 | Search-engine de-indexing & Maps home blurring | Adjacent Extras | 5/10 | 0/5 | **5/15 (33%)** | Gap (guided checklist only) | **Wave 3** |
+| 22 | Per-broker email aliasing / spam-source attribution | Privacy & Security | 3/10 | 2/5 | **5/15 (33%)** | Shipped (`aliases.ts`) | Keep |
+| 23 | Broker hygiene: "Asks too much" skip-list, 1-click exclude, site health | Coverage | 2/10 | 3/5 | **5/15 (33%)** | Partial | **Wave 1 (Spec 005)** |
+| 24 | Credit monitoring, ID insurance, VPN/AV, card/phone masking, AI scrubbing | Adjacent Extras | 4/10 | 0/5 | **4/15 (27%)** | Out-of-Scope | Skip |
+| 25 | Encrypted backup / export & restore in UI | Privacy & Security | n/a | 2/5 | **2/5 (40% OSS)** | Gap | **Wave 1** |
+| 26 | MCP / AI-assistant integration | Ecosystem | 1/10 | 1/5 | **2/15 (13%)** | Shipped (only PII-free Tier 1 MCP) | Core Moat |
+
+---
+
+## 4. Prioritized Parity Waves
+
+- **Wave 1 (Core Parity & Non-Tech On-Ramp):**
+  1. **Spec 005 — Two-Tier Broker Catalog:** Tier A live-search adapters + Tier B 625-broker official California Data Broker Registry JSON catalog + user custom brokers + household exclusion / "Asks too much" & regulated-exemption skip-list + CPPA CSV refresh.
+  2. **Spec 006 — Built-in Scheduler & Unified "Needs You" Inbox:** In-app scheduled due checks/IMAP polling + one cross-household queue for verification clicks, CAPTCHA/form-only steps, and overdue escalations.
+  3. **Spec 007 — Guided First-Run Wizard & Encrypted Backup/Restore:** 5-step onboarding wizard, health checklist, and one-click encrypted backup export/restore.
+- **Wave 2 (Trust, Proof, & Escalation):** Removal re-scan verification (`verified_gone` / `reappeared`), encrypted before/after Playwright screenshots, zero-PII notifications/digests, parent-company cascade suppression, and 1-click HTML/PDF regulator complaint packets.
+- **Wave 3 (Consumer Polish):** Guided "Free Privacy Boosters" checklist (California DROP, Google Results About You, Google/Apple Maps home blurring) and non-Docker desktop packaging.
+- **Explicitly Out-of-Scope:** Credit monitoring, identity-theft insurance, VPN/antivirus, dark-web breach feeds, default paid CAPTCHA-solver farms, and social-media/AI-chatbot scrubbing.

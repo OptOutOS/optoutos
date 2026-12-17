@@ -290,6 +290,70 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
           ref: "req-1234abcd",
           newState: "done_claimed",
         });
+
+        // 5. Spec 005 AC-8 regression: list_brokers exposes aggregate catalogSummary,
+        // get_audit_log rejects custom-* filter probing and redacts custom entries to "custom_broker",
+        // and run_due_checks skips excluded brokers without calling adapter.search().
+        const listRes = await client.callTool({ name: "optoutos_list_brokers", arguments: {} });
+        expect(listRes.isError).not.toBe(true);
+        const listJson = JSON.parse((listRes.content as Array<{ text: string }>)[0].text) as {
+          catalogSummary: { tierACount: number; tierBCount: number; customCount: number; excludedCount: number };
+        };
+        expect(listJson.catalogSummary.tierBCount).toBe(625);
+
+        await logger.record({
+          personId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          result: {
+            broker: "custom-a1b2c3d4e5f60718",
+            status: "submitted",
+            timestamp: "2026-12-16T00:00:00.000Z",
+            evidence: { tier: "custom", ref: "req-deadbeef" },
+          },
+        });
+
+        const probeRes = await client.callTool({
+          name: "optoutos_get_audit_log",
+          arguments: { brokerId: "custom-a1b2c3d4e5f60718" },
+        });
+        expect(probeRes.isError).toBe(true);
+
+        const customCatRes = await client.callTool({
+          name: "optoutos_get_audit_log",
+          arguments: { brokerId: "custom_broker" },
+        });
+        expect(customCatRes.isError).not.toBe(true);
+        const customCatText = (customCatRes.content as Array<{ text: string }>)[0].text;
+        expect(customCatText).not.toContain("custom-a1b2c3d4e5f60718");
+        const customCatJson = JSON.parse(customCatText) as {
+          entries: Array<{ broker: string }>;
+        };
+        expect(customCatJson.entries).toHaveLength(1);
+        expect(customCatJson.entries[0]!.broker).toBe("custom_broker");
+
+        const loaded = await store.load();
+        await store.save({
+          ...loaded,
+          excludedBrokers: [
+            {
+              brokerId: "spokeo",
+              reason: "Excluded for MCP test",
+              excludedAt: "2026-12-16T00:00:00.000Z",
+            },
+          ],
+        });
+        const exclCheckRes = await client.callTool({
+          name: "optoutos_run_due_checks",
+          arguments: { personKey: "person_1", brokerIds: ["spokeo"], force: true },
+        });
+        expect(exclCheckRes.isError).not.toBe(true);
+        const exclCheck = JSON.parse((exclCheckRes.content as Array<{ text: string }>)[0].text) as {
+          results: Array<{ brokerId: string; status: string; skippedDueReason?: string }>;
+        };
+        expect(exclCheck.results[0]).toMatchObject({
+          brokerId: "spokeo",
+          status: "skipped_excluded",
+          skippedDueReason: "excluded",
+        });
       } finally {
         await close();
       }

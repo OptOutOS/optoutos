@@ -1,5 +1,6 @@
 import type { BrokerEmailRequest, Household } from "../people/types.js";
 import { getBrokerAdapter, listBrokerIds } from "../brokers/registry.js";
+import { loadBundledTierBCatalog } from "../brokers/catalog.js";
 
 /**
  * Thrown when any Tier 1 MCP tool response accidentally contains a raw
@@ -43,9 +44,11 @@ const ALLOWED_AUDIT_EVIDENCE_KEYS = new Set([
   "dryRun",
   "method",
   "transport",
+  "tier",
   "httpStatus",
   "blocker",
   "replyClass",
+  "emailState",
   "ref",
   "emailConfirmationRequired",
   "hasVerifiedListingUrl",
@@ -68,6 +71,15 @@ function getAllowedBrokerComplianceEmails(): Set<string> {
   for (const brokerId of listBrokerIds()) {
     const email = getBrokerAdapter(brokerId)?.complianceEmail?.trim().toLowerCase();
     if (email) allowed.add(email);
+  }
+  try {
+    const tierB = loadBundledTierBCatalog();
+    for (const entry of tierB.entries) {
+      const email = entry.complianceEmail?.trim().toLowerCase();
+      if (email) allowed.add(email);
+    }
+  } catch {
+    // Fail closed to Tier A allowlist only if bundled catalog is unavailable.
   }
   return allowed;
 }
@@ -221,6 +233,16 @@ export function collectHouseholdPiiTokens(household: Household): Set<string> {
     addToken(tokens, mail.password, 4);
     addToken(tokens, mail.imapPassword, 4);
     addToken(tokens, mail.aliasDomain, 4);
+  }
+
+  for (const custom of household.customBrokers ?? []) {
+    addToken(tokens, custom.id, 8);
+    addToken(tokens, custom.name, 4);
+    addToken(tokens, custom.legalEntityName, 4);
+    addToken(tokens, custom.complianceEmail, 4);
+    addToken(tokens, custom.website, 10);
+    addToken(tokens, custom.privacyUrl, 10);
+    addToken(tokens, custom.notes, 6);
   }
 
   return tokens;

@@ -19,10 +19,10 @@ OptOutOS enforces a hard two-tier boundary for AI integrations (Spec `004`):
 
 | Tool | Works while locked? | Purpose |
 | --- | --- | --- |
-| `optoutos_list_brokers` | Yes | Lists registered broker adapters, search/opt-out capabilities, compliance emails, and re-check cadence. |
+| `optoutos_list_brokers` | Yes | Lists registered Tier A broker adapters (capabilities, compliance emails, cadence) plus safe aggregate Tier B / custom `catalogSummary` counts. |
 | `optoutos_get_system_status` | Yes | Reports vault lock state, built-in/external solver readiness, and boolean SMTP/IMAP readiness (no URLs or secrets). |
-| `optoutos_get_dashboard_summary` | No (`vault_locked`) | Summarizes per-opaque-person broker coverage, due checks, and overdue statutory email deadlines. |
-| `optoutos_get_audit_log` | Yes (with log path) | Reads recent entries from the non-PII `.runs.jsonl` audit log using opaque person keys. |
+| `optoutos_get_dashboard_summary` | No (`vault_locked`) | Summarizes per-opaque-person Tier A broker coverage, due checks, aggregate Tier B / custom `registryRequests` counts, and overdue statutory email deadlines. |
+| `optoutos_get_audit_log` | Yes (with log path) | Reads recent entries from the non-PII `.runs.jsonl` audit log using opaque person keys (redacting any `custom-*` broker slug to `"custom_broker"`). |
 | `optoutos_run_due_checks` | No (`vault_locked`) | Runs search-only (`dryRun: true`) due checks and returns candidate counts + confidence bands only. |
 | `optoutos_sync_email_replies` | No (`vault_locked`) | Polls configured IMAPS inbox and returns non-PII request state transitions keyed by `personKey`, `brokerId`, and `ref`. |
 
