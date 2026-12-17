@@ -1,11 +1,11 @@
 ---
 id: "009"
 title: "Privacy Command Dashboard, Unified Needs You Inbox, & Unattended Scheduler"
-status: approved
+status: implemented
 lane: full
 created: "2026-12-17"
 updated: "2026-12-17"
-pr: ""
+pr: "https://github.com/OptOutOS/optoutos/pull/96"
 ---
 
 # Spec 009: Privacy Command Dashboard, Unified "Needs You" Inbox, & Unattended Scheduler
@@ -50,7 +50,8 @@ Two foundational gaps undermine OptOutOS's usability as an out-of-the-box, set-a
 
 ## Verification
 
-- Unit tests (`packages/core/src/dashboard/summary.test.ts` + `packages/core/src/people/settings.test.ts`): AC-1, AC-2 (empty household, pipeline buckets, excluded brokers skipped, urgency sorting across overdue clocks including 90-day statutory extensions, `click_link`/`wants_id`/`use_form`/`refused`, unaddressed matches, CA DROP pending, `keepRunningWhenLocked` setting defaults).
+- Unit tests (`packages/core/src/dashboard/summary.test.ts`): AC-1, AC-2 (empty household, pipeline buckets, excluded brokers skipped, urgency sorting across overdue clocks including 90-day statutory extensions, `click_link`/`wants_id`/`use_form`/`refused`, unaddressed matches, CA DROP pending).
 - Web integration tests (`apps/web/src/overview-dashboard-routes.test.ts`): AC-3, AC-4, AC-6 (423 locked / 401 unauth / 200 unlocked `GET /api/dashboard`, concurrent manual Lock fail-closed, idle-timeout UI lock + background tick still executes while scrubbing `savedSettings`, manual `POST /api/lock` wipes key & aborts tick/save, `keepRunningWhenLocked: false` stops scheduler on idle timeout, zero `innerHTML` UI assertions).
+- Supporting core regression tests (`packages/core/src/people/settings.test.ts`, `packages/core/src/people/local-file-store.test.ts`): `keepRunningWhenLocked` defaults and `AbortSignal` pre-rename save cancellation.
 - MCP test (`packages/core/src/mcp/server.test.ts`): AC-5 (`needsYou` + `pipeline` aggregates present with zero PII).
 - Full gate: `npm run verify`, fresh-context adversarial review (`delegate_task`), and hosted GitHub Actions CI.
