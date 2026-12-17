@@ -274,6 +274,7 @@ const personIdInput = el("person-id-input");
 const firstNameInput = el("first-name-input");
 const middleNameInput = el("middle-name-input");
 const lastNameInput = el("last-name-input");
+const formerNamesInput = el("former-names-input");
 const dobInput = el("dob-input");
 const authRoleSelect = el("auth-role-select");
 const writtenPermissionWrap = el("written-permission-wrap");
@@ -827,6 +828,9 @@ const EMAIL_FIELD_LABELS = {
   firstName: "First name",
   lastName: "Last name",
   middleName: "Middle name",
+  formerNames: "Former / maiden names",
+  matchedFormerName: "Listing name matched",
+  formerNamesQueried: "Former names searched",
   email: "Reply email",
   location: "City & state",
   profileUrl: "Listing URL",
@@ -1204,6 +1208,7 @@ function openPersonEditor(person = null) {
     firstNameInput.value = person.firstName || "";
     middleNameInput.value = person.middleName || "";
     lastNameInput.value = person.lastName || "";
+    if (formerNamesInput) formerNamesInput.value = (person.formerNames || []).join(", ");
     dobInput.value = person.dateOfBirth || "";
     if (authRoleSelect) authRoleSelect.value = person.authorizationRole || "self";
     if (writtenPermissionInput) writtenPermissionInput.checked = Boolean(person.writtenPermissionOnFile);
@@ -1290,6 +1295,7 @@ personForm.addEventListener("submit", async (e) => {
     firstName: firstNameInput.value.trim(),
     lastName: lastNameInput.value.trim(),
     middleName: middleNameInput.value.trim() || null,
+    formerNames: formerNamesInput ? parseLines(formerNamesInput.value) : [],
     dateOfBirth: dobInput.value.trim() || null,
     authorizationRole: selectedRole,
     writtenPermissionOnFile:
@@ -1409,6 +1415,10 @@ function renderHousehold(people, relationships) {
       row.append(lbl, val);
       meta.appendChild(row);
     };
+
+    if (Array.isArray(person.formerNames) && person.formerNames.length > 0) {
+      addMetaRow("Former names", person.formerNames.join(", "));
+    }
 
     const primaryEmail = (person.emails && person.emails[0]) || "—";
     const extraEmails = person.emails && person.emails.length > 1 ? ` (+${person.emails.length - 1})` : "";
@@ -2784,6 +2794,13 @@ function renderReviewModal() {
           : "shared non-user details";
         dopBanner.textContent = `Matches a record you dismissed on ${match.doppelgangerMatch.fromBrokerId} (${reasons}).`;
         card.appendChild(dopBanner);
+      }
+
+      if (match.matchedName) {
+        const formerBadge = document.createElement("div");
+        formerBadge.className = "badge badge-blue";
+        formerBadge.textContent = `Matched via former name: ${match.matchedName}`;
+        card.appendChild(formerBadge);
       }
 
       // Extra observed facts (prior addresses, relatives, counts)

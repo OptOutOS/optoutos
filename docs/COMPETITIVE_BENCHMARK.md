@@ -33,24 +33,24 @@ Four structural shifts in 2026 shape where OptOutOS competes:
 | 3 | Automated recurring re-scans & re-submissions | Automation | 10/10 | 4/5 | **14/15 (93%)** | Shipped (search-only in-app scheduler + IMAPS reply sync; opt-outs stay human-reviewed) | **Wave 1 (Spec 006 ✅)** |
 | 4 | Automated submission (email and/or web form) | Automation | 10/10 | 4/5 | **14/15 (93%)** | Partial (SMTP shipped; 0 verified live removals [#8]) | **Wave 1** |
 | 5 | Inbound reply triage + confirmation-link handling | Automation | 10/10 | 4/5 | **14/15 (93%)** | Partial (IMAPS triage shipped; no 1-click/auto confirm) | **Wave 2** |
-| 6 | Multi-identifier profiles (aliases, past addresses, phones, emails) | Core Workflow | 10/10 | 4/5 | **14/15 (93%)** | Shipped (+ USPS Pub 28 / Census validation) | Keep |
+| 6 | Multi-identifier profiles (maiden/former names & aliases, past addresses, phones, emails) | Core Workflow | 10/10 | 4/5 | **14/15 (93%)** | Shipped (`formerNames` bounded search + AKA scoring + USPS Pub 28 / Census validation) | **Wave 1 (Spec 008 ✅)** |
 | 7 | Guided first-run onboarding wizard & non-tech install | Onboarding / UX | 10/10 | 3/5 | **13/15 (87%)** | Gap (Docker/CLI works; no wizard or standalone binary) | **Wave 1** |
 | 8 | Periodic progress digests / notifications / summary reports | Reporting & Trust | 10/10 | 2/5 | **12/15 (80%)** | Gap | **Wave 2** |
 | 9 | Live people-search exposure scanning & match scoring | Discovery | 9/10 | 2/5 | **11/15 (73%)** | Partial (10/16 brokers; best-in-class scoring & "Not me") | Expand |
 | 10 | Multi-person / household / family support | Core Workflow | 8/10 | 2/5 | **10/15 (67%)** | Shipped | Keep |
 | 11 | Re-scan verification of removal (`verified_gone` vs. `reappeared`) | Reporting & Trust | 8/10 | 2/5 | **10/15 (67%)** | Gap | **Wave 2** |
-| 12 | Jurisdiction-aware legal deletion letters & deadlines | Legal & Escalation | 5/10 | 5/5 | **10/15 (67%)** | Shipped (25 jurisdictions + CA DROP note) | Keep |
-| 13 | Custom / ad-hoc broker additions & live list updates | Coverage | 7/10 | 3/5 | **10/15 (67%)** | Gap (hardcoded TS adapters) | **Wave 1 (Spec 005)** |
+| 12 | Jurisdiction-aware legal deletion letters & deadlines | Legal & Escalation | 5/10 | 5/5 | **10/15 (67%)** | Shipped (25 jurisdictions + first-class CPPA/CCPA/CPRA/Delete Act + DROP tracker) | **Wave 1 (Spec 007 ✅)** |
+| 13 | Custom / ad-hoc broker additions & live list updates | Coverage | 7/10 | 3/5 | **10/15 (67%)** | Shipped (custom brokers + CPPA CSV import/refresh) | **Wave 1 (Spec 005 ✅)** |
 | 14 | Unified "Needs You" human-action queue | Onboarding / UX | 4/10 | 4/5 | **8/15 (53% / 80% OSS)** | Gap | **Wave 1** |
-| 15 | Authorized-agent e-signature / PoA flow | Legal & Escalation | 7/10 | 1/5 | **8/15 (53%)** | Partial (`authorizationRole` exists) | Later |
+| 15 | Authorized-agent e-signature / PoA flow | Legal & Escalation | 7/10 | 1/5 | **8/15 (53%)** | Partial (`authorizationRole` + `11 CCR §§ 7063/7621` letter generator) | Later |
 | 16 | Local-first zero-custody PII & encryption at rest | Privacy & Security | 1/10 | 5/5 | **6/15 (40%)** | Shipped (scrypt+AES-256-GCM, BWS, HTTPS, CIS) | Core Moat |
 | 17 | Parent-company / network cascade suppression | Coverage | 4/10 | 2/5 | **6/15 (40%)** | Partial (`sharedPortalFamily` metadata) | **Wave 2** |
-| 18 | Regulatory escalation & downloadable evidence packet | Legal & Escalation | 2/10 | 4/5 | **6/15 (40% / 80% OSS)** | Partial (regulator URLs + follow-ups) | **Wave 2** |
+| 18 | Regulatory escalation & downloadable evidence packet | Legal & Escalation | 2/10 | 4/5 | **6/15 (40% / 80% OSS)** | Shipped (default-redacted Markdown/JSON complaint packets + CPPA statutory clocks) | **Wave 1 (Spec 007 ✅)** |
 | 19 | Breach / dark-web monitoring or account-deletion links | Adjacent Extras | 5/10 | 1/5 | **6/15 (40%)** | Out-of-Scope | Skip |
 | 20 | Before-and-after screenshot proof | Reporting & Trust | 3/10 | 2/5 | **5/15 (33%)** | Gap | **Wave 2** |
 | 21 | Search-engine de-indexing & Maps home blurring | Adjacent Extras | 5/10 | 0/5 | **5/15 (33%)** | Gap (guided checklist only) | **Wave 3** |
 | 22 | Per-broker email aliasing / spam-source attribution | Privacy & Security | 3/10 | 2/5 | **5/15 (33%)** | Shipped (`aliases.ts`) | Keep |
-| 23 | Broker hygiene: "Asks too much" skip-list, 1-click exclude, site health | Coverage | 2/10 | 3/5 | **5/15 (33%)** | Partial | **Wave 1 (Spec 005)** |
+| 23 | Broker hygiene: "Asks too much" skip-list, 1-click exclude, site health | Coverage | 2/10 | 3/5 | **5/15 (33%)** | Shipped (per-household exclude/restore + "Asks too much" & regulated filters) | **Wave 1 (Spec 005 ✅)** |
 | 24 | Credit monitoring, ID insurance, VPN/AV, card/phone masking, AI scrubbing | Adjacent Extras | 4/10 | 0/5 | **4/15 (27%)** | Out-of-Scope | Skip |
 | 25 | Encrypted backup / export & restore in UI | Privacy & Security | n/a | 2/5 | **2/5 (40% OSS)** | Gap | **Wave 1** |
 | 26 | MCP / AI-assistant integration | Ecosystem | 1/10 | 1/5 | **2/15 (13%)** | Shipped (only PII-free Tier 1 MCP) | Core Moat |
@@ -61,9 +61,11 @@ Four structural shifts in 2026 shape where OptOutOS competes:
 
 - **Wave 1 (Core Parity & Non-Tech On-Ramp):**
   1. **Spec 005 — Two-Tier Broker Catalog (✅ shipped, PR `#92`):** Tier A live-search adapters + Tier B 625-broker official California Data Broker Registry JSON catalog + user custom brokers + household exclusion / "Asks too much" & regulated-exemption skip-list + CPPA CSV refresh.
-  2. **Spec 006 — Built-in In-App Scheduler (✅ shipped):** Zero-dependency in-app recurring search-only re-scans + read-only IMAPS reply sync, vault-persisted settings, Settings UI + sidebar badge, fail-closed vault-lock abort, and MCP dashboard summary visibility.
-  3. **Spec 007 — Unified "Needs You" Inbox:** One cross-household queue for verification clicks, CAPTCHA/form-only steps, and overdue escalations.
-  4. **Spec 008 — Guided First-Run Wizard & Encrypted Backup/Restore:** 5-step onboarding wizard, health checklist, and one-click encrypted backup export/restore.
+  2. **Spec 006 — Built-in In-App Scheduler (✅ shipped, PR `#93`):** Zero-dependency in-app recurring search-only re-scans + read-only IMAPS reply sync, vault-persisted settings, Settings UI + sidebar badge, fail-closed vault-lock abort, and MCP dashboard summary visibility.
+  3. **Spec 007 — First-Class CPPA, CCPA/CPRA, & California Delete Act Compliance (✅ shipped, PR `#94`):** Multi-clock statutory deadlines, CA DROP encrypted tracker + AB 883 cycle countdown, § 1798.121 Sensitive PI opt-in gated on CA residency, `11 CCR §§ 7063/7621` authorized-agent letter, and default-redacted regulator evidence packets.
+  4. **Spec 008 — Maiden / Former Names & Name Aliases (✅ shipped):** Encrypted `formerNames` array, bounded minimal secondary searches, broker `extra.aliases` corroboration without score inflation, and zero-leak email letter minimization.
+  5. **Spec 009 — Unified "Needs You" Inbox:** One cross-household queue for verification clicks, CAPTCHA/form-only steps, and overdue escalations.
+  6. **Spec 010 — Guided First-Run Wizard & Encrypted Backup/Restore:** 5-step onboarding wizard, health checklist, and one-click encrypted backup export/restore.
 - **Wave 2 (Trust, Proof, & Escalation):** Removal re-scan verification (`verified_gone` / `reappeared`), encrypted before/after Playwright screenshots, zero-PII notifications/digests, parent-company cascade suppression, and 1-click HTML/PDF regulator complaint packets.
 - **Wave 3 (Consumer Polish):** Guided "Free Privacy Boosters" checklist (California DROP, Google Results About You, Google/Apple Maps home blurring) and non-Docker desktop packaging.
 - **Explicitly Out-of-Scope:** Credit monitoring, identity-theft insurance, VPN/antivirus, dark-web breach feeds, default paid CAPTCHA-solver farms, and social-media/AI-chatbot scrubbing.

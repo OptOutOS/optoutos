@@ -17,6 +17,7 @@ import {
   addPerson,
   editPerson,
   deletePerson,
+  FormerNameValidationError,
   updatePersonDropTracking,
   listPeople,
   type DropTrackingPatchInput,
@@ -1432,9 +1433,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
     const gen = unlockGeneration;
 
-    const body = await c.req.json<PersonFieldsInput>().catch(() => ({}) as PersonFieldsInput);
-    const firstName = body.firstName?.trim();
-    const lastName = body.lastName?.trim();
+    const rawBody: unknown = await c.req.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return c.json({ error: "Request body must be a valid JSON object." }, 400);
+    }
+    const body = rawBody as PersonFieldsInput;
+    const firstName = typeof body.firstName === "string" ? body.firstName.trim() : "";
+    const lastName = typeof body.lastName === "string" ? body.lastName.trim() : "";
     if (!firstName || !lastName) {
       return c.json({ error: "firstName and lastName are required" }, 400);
     }
@@ -1453,6 +1458,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         if (isZodError(err)) {
           return c.json({ error: formatZodError(err) }, 400);
         }
+        if (err instanceof FormerNameValidationError) {
+          return c.json({ error: err.message }, 400);
+        }
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
       }
     });
@@ -1463,7 +1471,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
     const gen = unlockGeneration;
 
-    const body = await c.req.json<PersonFieldsInput>().catch(() => ({}) as PersonFieldsInput);
+    const rawBody: unknown = await c.req.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return c.json({ error: "Request body must be a valid JSON object." }, 400);
+    }
+    const body = rawBody as PersonFieldsInput;
     const id = c.req.param("id");
     return withStoreWriteLock(async () => {
       if (gen !== unlockGeneration || !isSessionUnlocked()) {
@@ -1478,6 +1490,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       } catch (err) {
         if (isZodError(err)) {
           return c.json({ error: formatZodError(err) }, 400);
+        }
+        if (err instanceof FormerNameValidationError) {
+          return c.json({ error: err.message }, 400);
         }
         if (err instanceof Error && /not found/i.test(err.message)) {
           return c.json({ error: err.message }, 404);
@@ -2256,6 +2271,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             writtenPermissionOnFile: person.writtenPermissionOnFile,
             replyToEmail: replyAlias,
             brokerDisclosures: target.tierBEntry?.disclosures,
+            includeFormerNames: body.includeFormerNames === true,
           });
         }
       } else {
@@ -2629,9 +2645,10 @@ export function buildServer(options: WebServerOptions = {}): Hono {
               writtenPermissionOnFile: person.writtenPermissionOnFile,
               replyToEmail: replyAlias,
               brokerDisclosures: target.tierBEntry?.disclosures,
+              includeFormerNames: body.includeFormerNames === true,
               });
-          }
-        } else {
+              }
+              } else {
           if (!existing) return c.json({ error: "No prior sent email request exists for this broker." }, 400);
           if (target.tier !== "tier_a" && body.acknowledgeNonPublicBroker !== true) {
             throw new NonPublicBrokerAcknowledgementError();
