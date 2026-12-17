@@ -278,6 +278,18 @@ const dobInput = el("dob-input");
 const authRoleSelect = el("auth-role-select");
 const writtenPermissionWrap = el("written-permission-wrap");
 const writtenPermissionInput = el("written-permission-input");
+const authorizedAgentNameInput = el("authorized-agent-name-input");
+const authorizedAgentEmailInput = el("authorized-agent-email-input");
+const writtenPermissionSignedInput = el("written-permission-signed-input");
+const btnDownloadAgentPermission = el("btn-download-agent-permission");
+const caDropPanel = el("ca-drop-panel");
+const caDropCycleDesc = el("ca-drop-cycle-desc");
+const dropSubmittedDateInput = el("drop-submitted-date");
+const dropStatusSelect = el("drop-status-select");
+const dropResidencyVerifiedInput = el("drop-residency-verified");
+const dropAgentDisclosedInput = el("drop-agent-disclosed");
+const btnSaveDropTracking = el("btn-save-drop-tracking");
+const dropAmendLockText = el("drop-amend-lock-text");
 const emailsInput = el("emails-input");
 const phonesInput = el("phones-input");
 const addressesContainer = el("addresses-container");
@@ -1039,9 +1051,148 @@ function addAddressRow(addr = {}) {
 function syncAuthRoleVisibility() {
   if (!authRoleSelect || !writtenPermissionWrap) return;
   writtenPermissionWrap.hidden = authRoleSelect.value !== "authorized_adult";
+  if (btnDownloadAgentPermission) {
+    btnDownloadAgentPermission.disabled = !personIdInput.value;
+  }
 }
 if (authRoleSelect) {
   authRoleSelect.addEventListener("change", syncAuthRoleVisibility);
+}
+
+async function downloadMarkdownFromApi(url, fallbackFilename) {
+  const res = await fetch(url, { credentials: "same-origin" });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Download failed (${res.status})`);
+  }
+  const text = await res.text();
+  const disposition = res.headers.get("content-disposition") || "";
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = (match && match[1]) ? match[1] : fallbackFilename;
+  const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+}
+
+if (btnDownloadAgentPermission) {
+  btnDownloadAgentPermission.addEventListener("click", async () => {
+    const personId = personIdInput.value;
+    if (!personId) {
+      showToast("Save the household member first to download a personalized template.", "info");
+      return;
+    }
+    try {
+      await downloadMarkdownFromApi(
+        `/api/people/${personId}/authorized-agent-permission?format=markdown`,
+        "authorized-agent-permission.md",
+      );
+      showToast("Downloaded 11 CCR § 7063/7621 permission template.", "success");
+    } catch (err) {
+      showToast(err.message || "Could not download permission template.", "danger");
+    }
+  });
+}
+
+let dropPanelPersonId = null;
+let dashboardRefreshSeq = 0;
+
+function resetCaliforniaDropPanel() {
+  dropPanelPersonId = null;
+  if (caDropPanel) caDropPanel.hidden = true;
+  if (btnSaveDropTracking) btnSaveDropTracking.disabled = true;
+}
+
+function isCaliforniaPerson(person) {
+  if (!person) return false;
+  if (person.dropTracking) return true;
+  const primary = Array.isArray(person.addresses) ? person.addresses[0] : null;
+  if (!primary) return false;
+  const country = String(primary.country || "").trim().toUpperCase();
+  if (country && country !== "US" && country !== "USA" && country !== "UNITED STATES") {
+    return false;
+  }
+  const st = String(primary.state || "").trim().toUpperCase();
+  return st === "CA" || st === "CALIFORNIA";
+}
+
+function renderCaliforniaDropPanel(person, dashboardSummary) {
+  if (!caDropPanel) return;
+  if (!isCaliforniaPerson(person)) {
+    resetCaliforniaDropPanel();
+    return;
+  }
+  dropPanelPersonId = person.id;
+  caDropPanel.hidden = false;
+  if (btnSaveDropTracking) btnSaveDropTracking.disabled = false;
+  const activeCycleDays =
+    (dashboardSummary && dashboardSummary.compliance && dashboardSummary.compliance.activeDropCycleDays) ||
+    (Date.now() >= Date.UTC(2027, 0, 1) ? 30 : 45);
+  if (caDropCycleDesc) {
+    caDropCycleDesc.textContent =
+      activeCycleDays === 30
+        ? "CalPrivacy / CPPA DROP (SB 362 / AB 883): 30-day broker deletion cycle is active. Track submission, residency verification (11 CCR § 7620), and official broker status codes (11 CCR § 7614)."
+        : "CalPrivacy / CPPA DROP (SB 362 / AB 883): 45-day cycle in 2026, tightening to 30 days on Jan 1, 2027. Track submission, residency verification (11 CCR § 7620), and official broker status codes (11 CCR § 7614).";
+  }
+  const tracking = person.dropTracking || {};
+  if (dropSubmittedDateInput) {
+    dropSubmittedDateInput.value = tracking.submittedAt ? String(tracking.submittedAt).slice(0, 10) : "";
+  }
+  if (dropStatusSelect) {
+    dropStatusSelect.value = tracking.lastDropStatus || "";
+  }
+  if (dropResidencyVerifiedInput) {
+    dropResidencyVerifiedInput.checked = Boolean(tracking.residencyVerified);
+  }
+  if (dropAgentDisclosedInput) {
+    dropAgentDisclosedInput.checked = Boolean(tracking.authorizedAgentDisclosed);
+  }
+  if (dropAmendLockText) {
+    if (tracking.canAmendOrCancelAt) {
+      const unlockDate = new Date(tracking.canAmendOrCancelAt);
+      const locked = unlockDate.getTime() > Date.now();
+      dropAmendLockText.textContent = locked
+        ? `11 CCR § 7620(d) 45-day amend/cancel lock until ${unlockDate.toLocaleDateString()}.`
+        : `45-day amend/cancel window cleared on ${unlockDate.toLocaleDateString()}.`;
+    } else {
+      dropAmendLockText.textContent = "Record your DROP submission date to track the 45-day amend/cancel window (11 CCR § 7620(d)).";
+    }
+  }
+}
+
+if (btnSaveDropTracking) {
+  btnSaveDropTracking.addEventListener("click", async () => {
+    const targetPersonId = dropPanelPersonId;
+    if (!targetPersonId || targetPersonId !== currentPersonId) return;
+    btnSaveDropTracking.disabled = true;
+    try {
+      const dateStr = dropSubmittedDateInput ? dropSubmittedDateInput.value.trim() : "";
+      const submittedAt = dateStr ? new Date(`${dateStr}T12:00:00.000Z`).toISOString() : null;
+      const statusVal = dropStatusSelect ? dropStatusSelect.value.trim() : "";
+      await api(`/api/people/${targetPersonId}/drop-tracking`, {
+        method: "PUT",
+        body: JSON.stringify({
+          submittedAt,
+          lastDropStatus: statusVal || null,
+          residencyVerified: Boolean(dropResidencyVerifiedInput && dropResidencyVerifiedInput.checked),
+          authorizedAgentDisclosed: Boolean(dropAgentDisclosedInput && dropAgentDisclosedInput.checked),
+        }),
+      });
+      showToast("California DROP tracking saved to encrypted vault.", "success");
+      await refreshDashboard();
+    } catch (err) {
+      showToast(err.message || "Failed to save California DROP tracking.", "danger");
+    } finally {
+      if (dropPanelPersonId === currentPersonId && dropPanelPersonId) {
+        btnSaveDropTracking.disabled = false;
+      }
+    }
+  });
 }
 
 function openPersonEditor(person = null) {
@@ -1056,6 +1207,9 @@ function openPersonEditor(person = null) {
     dobInput.value = person.dateOfBirth || "";
     if (authRoleSelect) authRoleSelect.value = person.authorizationRole || "self";
     if (writtenPermissionInput) writtenPermissionInput.checked = Boolean(person.writtenPermissionOnFile);
+    if (authorizedAgentNameInput) authorizedAgentNameInput.value = person.authorizedAgentName || "";
+    if (authorizedAgentEmailInput) authorizedAgentEmailInput.value = person.authorizedAgentEmail || "";
+    if (writtenPermissionSignedInput) writtenPermissionSignedInput.value = person.writtenPermissionSignedAt || "";
     emailsInput.value = (person.emails || []).join("\n");
     phonesInput.value = (person.phones || []).join("\n");
     notesInput.value = person.notes || "";
@@ -1070,6 +1224,9 @@ function openPersonEditor(person = null) {
     personIdInput.value = "";
     if (authRoleSelect) authRoleSelect.value = "self";
     if (writtenPermissionInput) writtenPermissionInput.checked = false;
+    if (authorizedAgentNameInput) authorizedAgentNameInput.value = "";
+    if (authorizedAgentEmailInput) authorizedAgentEmailInput.value = "";
+    if (writtenPermissionSignedInput) writtenPermissionSignedInput.value = "";
     addAddressRow();
   }
   syncAuthRoleVisibility();
@@ -1139,6 +1296,18 @@ personForm.addEventListener("submit", async (e) => {
       selectedRole === "authorized_adult" && writtenPermissionInput
         ? Boolean(writtenPermissionInput.checked)
         : false,
+    authorizedAgentName:
+      selectedRole === "authorized_adult" && authorizedAgentNameInput
+        ? authorizedAgentNameInput.value.trim() || null
+        : null,
+    authorizedAgentEmail:
+      selectedRole === "authorized_adult" && authorizedAgentEmailInput
+        ? authorizedAgentEmailInput.value.trim() || null
+        : null,
+    writtenPermissionSignedAt:
+      selectedRole === "authorized_adult" && writtenPermissionSignedInput
+        ? writtenPermissionSignedInput.value.trim() || null
+        : null,
     emails: parseLines(emailsInput.value),
     phones: parseLines(phonesInput.value),
     addresses,
@@ -1946,6 +2115,31 @@ function renderEmailSection(row, person) {
     details.className = "email-lifecycle-details";
     details.textContent = `Sent ${sentAt} · Due ${dueAt ? dueAt.toLocaleDateString() : "unknown"}${emailRequest.brokerTicketId ? ` · Ticket ${emailRequest.brokerTicketId}` : ""}${emailRequest.refusalCount > 0 ? ` · Refusals ${emailRequest.refusalCount}` : ""}${overdue ? " · OVERDUE" : ""}`;
     banner.append(bannerHead, details);
+
+    const deadlines = row && row.statutoryDeadlines;
+    if (deadlines) {
+      const clocks = document.createElement("div");
+      clocks.className = "email-lifecycle-details";
+      const parts = [];
+      if (deadlines.confirmReceiptDueAt) {
+        parts.push(
+          `10bd Ack: ${new Date(deadlines.confirmReceiptDueAt).toLocaleDateString()}${deadlines.ackOverdue ? " (OVERDUE)" : ""}`,
+        );
+      }
+      if (deadlines.optOutDueAt) {
+        parts.push(
+          `15bd Opt-Out: ${new Date(deadlines.optOutDueAt).toLocaleDateString()}${deadlines.optOutOverdue ? " (OVERDUE)" : ""}`,
+        );
+      }
+      parts.push(
+        `${deadlines.jurisdictionId === "us-ca" ? "45d" : "Statutory"} Deletion: ${new Date(deadlines.deletionDueAt).toLocaleDateString()}${deadlines.deletionOverdue ? " (OVERDUE)" : ""}`,
+      );
+      if (deadlines.extendedDeletionDueAt) {
+        parts.push(`Max Ext (if broker notifies): ${new Date(deadlines.extendedDeletionDueAt).toLocaleDateString()}`);
+      }
+      clocks.textContent = parts.join(" · ");
+      banner.appendChild(clocks);
+    }
     section.appendChild(banner);
 
     const followups = document.createElement("div");
@@ -1962,6 +2156,45 @@ function renderEmailSection(row, person) {
       button.addEventListener("click", () => void requestEmailDraft(kind));
       followups.appendChild(button);
     }
+    const packetRedactedBtn = document.createElement("button");
+    packetRedactedBtn.type = "button";
+    packetRedactedBtn.className = "btn btn-secondary btn-sm";
+    packetRedactedBtn.textContent = "Evidence Packet (Redacted)";
+    packetRedactedBtn.addEventListener("click", async () => {
+      try {
+        const jParam = selectedEmailJurisdictionId
+          ? `&jurisdictionId=${encodeURIComponent(selectedEmailJurisdictionId)}`
+          : "";
+        await downloadMarkdownFromApi(
+          `/api/people/${currentPersonId}/brokers/${row.brokerId}/complaint-packet?format=markdown${jParam}`,
+          `complaint-packet-${row.brokerId}.md`,
+        );
+        showToast("Downloaded redacted regulator evidence packet.", "success");
+      } catch (err) {
+        showToast(err.message || "Could not export evidence packet.", "danger");
+      }
+    });
+    followups.appendChild(packetRedactedBtn);
+
+    const packetFullBtn = document.createElement("button");
+    packetFullBtn.type = "button";
+    packetFullBtn.className = "btn btn-secondary btn-sm";
+    packetFullBtn.textContent = "Filing Packet (With Name/Email)";
+    packetFullBtn.addEventListener("click", async () => {
+      try {
+        const jParam = selectedEmailJurisdictionId
+          ? `&jurisdictionId=${encodeURIComponent(selectedEmailJurisdictionId)}`
+          : "";
+        await downloadMarkdownFromApi(
+          `/api/people/${currentPersonId}/brokers/${row.brokerId}/complaint-packet?format=markdown&includePersonalDetails=true${jParam}`,
+          `complaint-packet-${row.brokerId}-filing.md`,
+        );
+        showToast("Downloaded regulator filing packet.", "success");
+      } catch (err) {
+        showToast(err.message || "Could not export filing packet.", "danger");
+      }
+    });
+    followups.appendChild(packetFullBtn);
     section.appendChild(followups);
 
     if (emailRequest.refusalCount >= 2 || ["final_notice_sent", "escalated"].includes(emailRequest.state)) {
@@ -2058,6 +2291,15 @@ function renderEmailSection(row, person) {
 
   if (activeEmailDraft) {
     const draft = activeEmailDraft;
+    if (Array.isArray(draft.sensitivePiCategoriesInvoked) && draft.sensitivePiCategoriesInvoked.length > 0) {
+      section.appendChild(
+        makeCallout(
+          "Cal. Civ. Code § 1798.121 Sensitive PI Limit Invoked",
+          `This California draft automatically limits use/disclosure of Sensitive PI categories reported in this broker's CPPA Registry filing (${draft.sensitivePiCategoriesInvoked.join(", ")}) without sending any extra personal data.`,
+          "info",
+        ),
+      );
+    }
     const disclosureGrid = document.createElement("div");
     disclosureGrid.className = "disclosure-grid";
     const included = document.createElement("div");
@@ -3244,15 +3486,20 @@ async function refreshDashboard() {
   dashboardPersonSelect.hidden = false;
   dashboardEditPersonButton.hidden = false;
 
+  const refreshSeq = ++dashboardRefreshSeq;
+  const targetPersonId = currentPersonId;
   try {
     const [person, rows, jobs, logs, dashboardSummary, jurisdictionResponse] = await Promise.all([
-      api(`/api/people/${currentPersonId}`),
-      api(`/api/people/${currentPersonId}/dashboard`),
-      api(`/api/people/${currentPersonId}/runs`),
-      api(`/api/people/${currentPersonId}/logs`),
+      api(`/api/people/${targetPersonId}`),
+      api(`/api/people/${targetPersonId}/dashboard`),
+      api(`/api/people/${targetPersonId}/runs`),
+      api(`/api/people/${targetPersonId}/logs`),
       api("/api/dashboard").catch(() => null),
       api("/api/jurisdictions").catch(() => null),
     ]);
+    if (refreshSeq !== dashboardRefreshSeq || targetPersonId !== currentPersonId) {
+      return;
+    }
     emailJurisdictions =
       (jurisdictionResponse && Array.isArray(jurisdictionResponse.jurisdictions) && jurisdictionResponse.jurisdictions) ||
       (dashboardSummary && Array.isArray(dashboardSummary.jurisdictions) && dashboardSummary.jurisdictions) ||
@@ -3284,6 +3531,7 @@ async function refreshDashboard() {
     }
 
     currentDashboardRows = rows;
+    renderCaliforniaDropPanel(person, dashboardSummary);
     renderBrokers(rows);
     renderLogs(logs);
     updateRunModeUI();
@@ -3327,6 +3575,7 @@ dashboardBackButton.addEventListener("click", async () => {
 dashboardPersonSelect.addEventListener("change", async () => {
   if (activeJobRunning) stopPolling();
   closeReviewModal();
+  resetCaliforniaDropPanel();
   currentPersonId = dashboardPersonSelect.value;
   runSummaryBox.hidden = true;
   runError.hidden = true;

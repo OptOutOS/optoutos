@@ -33,6 +33,7 @@ import { MATCH_CONFIDENCE_THRESHOLD } from "../brokers/matching.js";
 import type { PeopleStore } from "../people/store.js";
 import type { Household, PersonRecord } from "../people/types.js";
 import { countDueBrokerPairs, getRecheckIntervalDays, isDue } from "../scheduling/scheduler.js";
+import { summarizeHouseholdCompliance } from "../email/cppa-compliance.js";
 import {
   McpPiiBoundaryError,
   assertNoPiiInMcpOutput,
@@ -407,6 +408,16 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
         effective.scheduler.recheckIntervalDays,
       );
 
+      const filteredHousehold = personKey
+        ? {
+            ...household,
+            people: household.people.filter(
+              (person) => personMap.get(person.id)?.personKey === personKey,
+            ),
+          }
+        : household;
+      const compliance = summarizeHouseholdCompliance(filteredHousehold, now);
+
       return safePayloadResult(
         {
           generatedAt: now.toISOString(),
@@ -414,6 +425,7 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
           brokerCount: brokerIds.length,
           totalDueChecks,
           overdueEmailRequests,
+          compliance,
           scheduler: {
             enabled: effective.scheduler.enabled,
             tickIntervalMinutes: effective.scheduler.tickIntervalMinutes,

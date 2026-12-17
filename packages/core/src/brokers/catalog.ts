@@ -778,6 +778,9 @@ export function resolveBrokerTarget(
           .filter((h): h is string => Boolean(h)),
       ),
     );
+    const linkedTierB = resolveActiveTierBCatalog(household).entries.find((entry) =>
+      entry.tierAAdapterIds.includes(adapter.brokerId),
+    );
     return {
       brokerId: adapter.brokerId,
       brokerName: adapter.brokerName,
@@ -787,6 +790,7 @@ export function resolveBrokerTarget(
       privacyUrl: adapter.optOutUrl,
       allowedProfileHosts,
       adapter,
+      ...(linkedTierB ? { tierBEntry: linkedTierB } : {}),
     };
   }
 

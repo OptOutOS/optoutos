@@ -234,10 +234,26 @@ describe("OptOutOS Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
         const dash = JSON.parse(dashText) as {
           peopleCount: number;
           overdueEmailRequests: number;
+          compliance: {
+            californiaResidentsCount: number;
+            dropSubmittedCount: number;
+            overdueAckCount: number;
+            overdueOptOutCount: number;
+            overdueDeletionCount: number;
+            activeDropCycleDays: number;
+          };
           people: Array<{ personKey: string; dueBrokersCount: number }>;
         };
         expect(dash.peopleCount).toBe(1);
         expect(dash.overdueEmailRequests).toBe(1);
+        expect(dash.compliance).toEqual({
+          californiaResidentsCount: 0,
+          dropSubmittedCount: 0,
+          overdueAckCount: 0,
+          overdueOptOutCount: 0,
+          overdueDeletionCount: 1,
+          activeDropCycleDays: 45,
+        });
         expect(dash.people[0].personKey).toBe("person_1");
 
         // 2. Audit log

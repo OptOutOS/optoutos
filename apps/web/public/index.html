@@ -344,6 +344,50 @@
         </div>
 
         <div id="dashboard-content">
+          <!-- Spec 007: California Delete Act & DROP Tracker (shown for CA residents) -->
+          <div id="ca-drop-panel" class="panel" hidden>
+            <div class="panel-header-inline">
+              <div>
+                <h2 class="panel-title">California Delete Act &amp; DROP Compliance</h2>
+                <p id="ca-drop-cycle-desc" class="panel-desc">
+                  CalPrivacy / CPPA Delete Request and Opt-out Platform (SB 362 / AB 883; 11 CCR §§ 7612–7621).
+                </p>
+              </div>
+              <a class="btn btn-secondary btn-sm" href="https://consumer.drop.privacy.ca.gov/" target="_blank" rel="noopener noreferrer">Open CA DROP ↗</a>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="drop-submitted-date">DROP Submission Date</label>
+                <input id="drop-submitted-date" type="date" />
+              </div>
+              <div class="field">
+                <label for="drop-status-select">Latest CPPA DROP Status (11 CCR § 7614)</label>
+                <select id="drop-status-select">
+                  <option value="">Not submitted yet</option>
+                  <option value="submitted">Submitted (awaiting cycle)</option>
+                  <option value="record_deleted">Record deleted</option>
+                  <option value="record_opted_out_of_sale">Record opted out of sale</option>
+                  <option value="record_exempted">Record exempted</option>
+                  <option value="record_not_found">Record not found</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid-2">
+              <label class="checkbox-inline" for="drop-residency-verified">
+                <input id="drop-residency-verified" type="checkbox" />
+                <span>California residency verified via CalPrivacy (11 CCR § 7620(a))</span>
+              </label>
+              <label class="checkbox-inline" for="drop-agent-disclosed">
+                <input id="drop-agent-disclosed" type="checkbox" />
+                <span>Authorized agent identity disclosed in DROP (11 CCR § 7621(b))</span>
+              </label>
+            </div>
+            <div class="run-bar">
+              <button id="btn-save-drop-tracking" type="button" class="btn btn-secondary btn-sm">Save DROP Tracking</button>
+              <span id="drop-amend-lock-text" class="field-hint"></span>
+            </div>
+          </div>
+
           <!-- Issue #15 Run Control Card -->
           <div class="panel run-panel">
             <div class="panel-header-inline">
@@ -673,8 +717,28 @@
             <div id="written-permission-wrap" class="field" hidden>
               <label class="checkbox-inline" for="written-permission-input">
                 <input id="written-permission-input" type="checkbox" />
-                <span>Signed written permission on file (recommended for CCPA/CPRA authorized-agent requests; never submit for adults without permission)</span>
+                <span>Signed written permission on file (recommended for CCPA/CPRA authorized-agent requests under 11 CCR § 7063; never submit for adults without permission)</span>
               </label>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="authorized-agent-name-input">Authorized agent full name (11 CCR § 7621(b))</label>
+                  <input id="authorized-agent-name-input" placeholder="Optional" />
+                </div>
+                <div class="field">
+                  <label for="authorized-agent-email-input">Authorized agent email</label>
+                  <input id="authorized-agent-email-input" type="email" placeholder="agent@example.com" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="written-permission-signed-input">Written permission signed date</label>
+                  <input id="written-permission-signed-input" type="date" />
+                </div>
+                <div class="field">
+                  <label>&nbsp;</label>
+                  <button id="btn-download-agent-permission" type="button" class="btn btn-secondary btn-sm">Download 11 CCR § 7063/7621 Permission Template</button>
+                </div>
+              </div>
             </div>
             <div class="field">
               <label for="notes-input">Local notes (never sent to brokers)</label>

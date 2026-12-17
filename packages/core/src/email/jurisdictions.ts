@@ -9,6 +9,12 @@ export interface JurisdictionInfo {
   readonly legalDemandText: string;
   readonly idRefusalText: string;
   readonly responseDeadlineDays: number;
+  /** Optional statutory business-day deadline to confirm receipt (e.g., 10 business days under 11 CCR § 7021(a)). */
+  readonly confirmReceiptBusinessDays?: number;
+  /** Optional statutory business-day deadline to honor opt-out of sale/sharing (e.g., 15 business days under 11 CCR § 7026(f)). */
+  readonly optOutBusinessDays?: number;
+  /** Optional maximum extended calendar deadline with notice (e.g., 90 days under Cal. Civ. Code § 1798.130(a)(2)). */
+  readonly extendedDeadlineDays?: number;
   readonly regulatorName: string;
   readonly regulatorUrl: string;
   readonly extraPortalNote?: string;
@@ -27,9 +33,10 @@ const STATE_JURISDICTIONS: readonly StateJurisdiction[] = [
   {
     code: "CA",
     state: "California",
-    statuteName: "California Consumer Privacy Act (CCPA / CPRA)",
-    citation: "Cal. Civ. Code §§ 1798.105, 1798.120, 1798.130(a)(7); 11 CCR § 7026",
-    regulatorName: "California Privacy Protection Agency",
+    statuteName: "California Consumer Privacy Act (CCPA / CPRA) & Delete Act",
+    citation:
+      "Cal. Civ. Code §§ 1798.105, 1798.120, 1798.121, 1798.130, 1798.99.80-89; 11 CCR §§ 7021, 7026, 7027, 7612-7621",
+    regulatorName: "California Privacy Protection Agency (CalPrivacy / CPPA)",
     regulatorUrl: "https://cppa.ca.gov/webapplications/complaint",
   },
   {
@@ -180,6 +187,8 @@ const STATE_JURISDICTIONS: readonly StateJurisdiction[] = [
 
 const STATE_DEMAND =
   "I request deletion of personal data about me that you are required to delete and opt out of the sale of my personal data and, where applicable, its use for targeted advertising or sharing. Please confirm the action taken or explain any applicable limitation.";
+const CALIFORNIA_DEMAND =
+  "I request deletion of personal data about me (including inferences) and opt out of the sale or sharing of my personal information. Direct service providers and contractors to delete my data, suppress future re-sale/re-sharing, confirm receipt within 10 business days, and honor opt-out within 15 business days.";
 const GDPR_DEMAND =
   "I request erasure of my personal data where the right applies and object to processing for direct marketing, including any related profiling. Please notify recipients where required and confirm the action taken.";
 const GENERAL_DEMAND =
@@ -192,14 +201,19 @@ const stateEntries: JurisdictionInfo[] = STATE_JURISDICTIONS.map((state) => ({
   label: `${state.state} (${state.code})`,
   statuteName: state.statuteName,
   citation: state.citation,
-  legalDemandText: STATE_DEMAND,
+  legalDemandText: state.code === "CA" ? CALIFORNIA_DEMAND : STATE_DEMAND,
   idRefusalText: ID_REFUSAL,
   responseDeadlineDays: 45,
+  ...(state.code === "CA"
+    ? {
+        confirmReceiptBusinessDays: 10,
+        optOutBusinessDays: 15,
+        extendedDeadlineDays: 90,
+        extraPortalNote: "California DROP: https://privacy.ca.gov/drop/",
+      }
+    : {}),
   regulatorName: state.regulatorName,
   regulatorUrl: state.regulatorUrl,
-  ...(state.code === "CA"
-    ? { extraPortalNote: "California DROP: https://privacy.ca.gov/drop/" }
-    : {}),
 }));
 
 const JURISDICTIONS: readonly JurisdictionInfo[] = [
