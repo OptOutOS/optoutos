@@ -122,7 +122,7 @@
       <span class="dot-sep">·</span>
       <span>Search-only default</span>
       <span class="dot-sep">·</span>
-      <span id="unlock-broker-count">11 brokers registered</span>
+      <span id="unlock-broker-count">16 live adapters · 625 registry brokers</span>
     </div>
   </div>
 
@@ -155,7 +155,12 @@
         <button id="nav-brokers" type="button" class="nav-item" data-nav="brokers">
           <span class="nav-icon" data-icon="radar"></span>
           <span class="nav-text">Brokers &amp; Runs</span>
-          <span id="nav-count-brokers" class="nav-badge">11</span>
+          <span id="nav-count-brokers" class="nav-badge">16</span>
+        </button>
+        <button id="nav-directory" type="button" class="nav-item" data-nav="directory">
+          <span class="nav-icon" data-icon="book"></span>
+          <span class="nav-text">Broker Directory</span>
+          <span id="nav-count-directory" class="nav-badge">641</span>
         </button>
         <button id="nav-relationships" type="button" class="nav-item" data-nav="relationships">
           <span class="nav-icon" data-icon="link"></span>
@@ -205,7 +210,7 @@
           <div id="status-brokers" class="status-row">
             <span class="status-dot dot-sky"></span>
             <span class="status-name">Adapters</span>
-            <span class="status-val">11 total</span>
+            <span class="status-val">16 live · 625 dir</span>
           </div>
         </div>
       </div>
@@ -495,6 +500,82 @@
             <span id="relationships-count-badge" class="badge badge-muted">0 links</span>
           </div>
           <div id="relationships-list" class="rel-cards"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 5: TWO-TIER BROKER DIRECTORY ==================== -->
+      <section id="directory-screen" class="view" hidden>
+        <header class="page-header">
+          <div>
+            <h1 class="page-title">Broker Directory</h1>
+            <p class="page-subtitle">Browse 16 live-search adapters, 625 California Data Broker Registry entries, and your private custom brokers.</p>
+          </div>
+          <div class="page-actions">
+            <label for="dir-person-select" class="sr-only">Active household member</label>
+            <select id="dir-person-select" class="person-select" aria-label="Active household member"></select>
+            <button id="dir-import-cppa-button" type="button" class="btn btn-secondary">
+              <span class="btn-icon-slot" data-icon="download"></span>
+              <span>Import CSV</span>
+            </button>
+            <button id="dir-add-custom-button" type="button" class="btn btn-primary">
+              <span class="btn-icon-slot" data-icon="plus"></span>
+              <span>Add Custom Broker</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="callout callout-emerald dir-drop-callout">
+          <div class="dir-drop-row">
+            <div>
+              <div class="callout-title">California resident? Start with free one-click California DROP</div>
+              <p class="callout-body">
+                California’s official Delete Request and Opt-out Platform (DROP) sends a single statutory deletion request to 600+ registered data brokers at once. Use this directory for non-CA states, individual follow-ups, or custom brokers not in the registry.
+              </p>
+            </div>
+            <a id="dir-drop-link" class="btn btn-secondary btn-sm" href="https://consumer.drop.privacy.ca.gov/" target="_blank" rel="noopener noreferrer">Open CA DROP ↗</a>
+          </div>
+        </div>
+
+        <div class="panel dir-controls-panel">
+          <div class="dir-tabs" role="tablist" aria-label="Broker catalog tiers">
+            <button type="button" class="dir-tab active" data-dir-tier="all" role="tab" aria-selected="true">All <span id="dir-count-all" class="nav-badge">0</span></button>
+            <button type="button" class="dir-tab" data-dir-tier="tier_a" role="tab" aria-selected="false">Tier A · Live Search <span id="dir-count-tier-a" class="nav-badge">0</span></button>
+            <button type="button" class="dir-tab" data-dir-tier="tier_b" role="tab" aria-selected="false">Tier B · CA Registry <span id="dir-count-tier-b" class="nav-badge">0</span></button>
+            <button type="button" class="dir-tab" data-dir-tier="custom" role="tab" aria-selected="false">Custom Brokers <span id="dir-count-custom" class="nav-badge">0</span></button>
+          </div>
+
+          <div class="dir-search-row">
+            <label for="dir-search-input" class="sr-only">Search brokers</label>
+            <input id="dir-search-input" type="search" class="dir-search-input" placeholder="Search by company name, DBA, website, ID, or compliance email…" autocomplete="off" />
+            <span id="dir-meta-label" class="field-hint"></span>
+          </div>
+
+          <div class="dir-filter-chips" aria-label="Quick filters">
+            <button type="button" class="dir-chip" data-dir-filter="emailable" aria-pressed="false">Has Email</button>
+            <button type="button" class="dir-chip" data-dir-filter="genai" aria-pressed="false">Sells to GenAI</button>
+            <button type="button" class="dir-chip" data-dir-filter="geolocation" aria-pressed="false">Precise Geolocation</button>
+            <button type="button" class="dir-chip" data-dir-filter="law_enforcement" aria-pressed="false">Law Enforcement (No Subpoena)</button>
+            <button type="button" class="dir-chip" data-dir-filter="biometrics" aria-pressed="false">Biometrics</button>
+            <button type="button" class="dir-chip" data-dir-filter="asks_too_much" aria-pressed="false">Asks Too Much</button>
+            <button type="button" class="dir-chip" data-dir-filter="exempt" aria-pressed="false">Regulated / Exempt</button>
+            <button type="button" class="dir-chip" data-dir-filter="hide_excluded" aria-pressed="false">Hide Excluded</button>
+            <button type="button" class="dir-chip" data-dir-filter="excluded" aria-pressed="false">Excluded Only</button>
+          </div>
+        </div>
+
+        <div id="dir-error" class="callout callout-danger" hidden></div>
+
+        <div class="panel">
+          <div class="dir-list-header">
+            <span id="dir-summary-label" class="field-hint">Loading catalog…</span>
+            <div class="dir-pagination">
+              <button id="dir-prev-btn" type="button" class="btn btn-secondary btn-xs" disabled>← Prev</button>
+              <span id="dir-page-label" class="field-hint">Page 1</span>
+              <button id="dir-next-btn" type="button" class="btn btn-secondary btn-xs" disabled>Next →</button>
+            </div>
+          </div>
+          <div id="dir-empty" class="empty-inline" hidden>No brokers match the current search or filters.</div>
+          <div id="dir-list" class="dir-list"></div>
         </div>
       </section>
 
@@ -929,6 +1010,159 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ADD / EDIT CUSTOM BROKER ==================== -->
+  <div id="custom-broker-modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="custom-broker-modal-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="custom-broker-modal-title" class="modal-title">Add Custom Broker</h2>
+          <p class="modal-subtitle">Saved strictly inside your encrypted local vault. Never shared via MCP or audit logs.</p>
+        </div>
+        <button id="custom-broker-close" type="button" class="btn-icon" aria-label="Close modal">✕</button>
+      </div>
+      <form id="custom-broker-form" class="modal-form">
+        <input type="hidden" id="custom-broker-id-input" />
+        <div class="modal-body">
+          <div class="grid-2">
+            <div class="field">
+              <label for="custom-broker-name-input">Broker Name <span class="req">*</span></label>
+              <input id="custom-broker-name-input" required maxlength="160" placeholder="e.g., Regional People Index" />
+            </div>
+            <div class="field">
+              <label for="custom-broker-legal-input">Legal Entity Name (optional)</label>
+              <input id="custom-broker-legal-input" maxlength="200" placeholder="e.g., Regional Index Holdings LLC" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="custom-broker-website-input">Website URL (https://)</label>
+              <input id="custom-broker-website-input" type="url" maxlength="512" placeholder="https://broker.example.com" />
+            </div>
+            <div class="field">
+              <label for="custom-broker-privacy-input">Privacy / Opt-Out URL (https://)</label>
+              <input id="custom-broker-privacy-input" type="url" maxlength="512" placeholder="https://broker.example.com/privacy" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="custom-broker-email-input">Compliance / Privacy Email</label>
+            <input id="custom-broker-email-input" type="email" maxlength="254" placeholder="privacy@broker.example.com" />
+            <span class="field-hint">Provide at least one of website, privacy URL, or compliance email.</span>
+          </div>
+          <div class="field">
+            <label for="custom-broker-notes-input">Private Notes (local vault only)</label>
+            <textarea id="custom-broker-notes-input" rows="2" maxlength="500" placeholder="Optional context, portal instructions, or follow-up reminder…"></textarea>
+          </div>
+          <div id="custom-broker-error" class="callout callout-danger" hidden></div>
+        </div>
+        <div class="modal-footer">
+          <button id="custom-broker-cancel" type="button" class="btn btn-secondary">Cancel</button>
+          <button id="custom-broker-save" type="submit" class="btn btn-primary">Save Broker</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: REGISTRY / CUSTOM DELETION EMAIL ==================== -->
+  <div id="registry-email-modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-dialog-xl" role="dialog" aria-modal="true" aria-labelledby="registry-email-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="registry-email-title" class="modal-title">Deletion Request Email</h2>
+          <p id="registry-email-subtitle" class="modal-subtitle">Privacy-minimized statutory deletion request for a non-public broker.</p>
+        </div>
+        <button id="registry-email-close" type="button" class="btn-icon" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="callout callout-warn">
+          <div class="callout-title">Non-public broker privacy notice</div>
+          <p class="callout-body">
+            Unlike Tier A sites, this broker does not offer a public directory OptOutOS can verify first. To minimize exposure, OptOutOS only includes your <strong>name, city/state, and reply email</strong> — never your street address, ZIP, DOB, phone, or relatives.
+          </p>
+          <label class="checkbox-inline" for="registry-email-ack-input">
+            <input id="registry-email-ack-input" type="checkbox" />
+            <span>I understand this broker has no public search to verify first and want to draft this privacy-minimized deletion email.</span>
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="registry-email-jurisdiction">Statutory Framework</label>
+            <select id="registry-email-jurisdiction"></select>
+          </div>
+          <div class="field">
+            <label for="registry-email-kind">Letter Type</label>
+            <select id="registry-email-kind">
+              <option value="initial">Initial Deletion &amp; Do-Not-Sell Request</option>
+              <option value="refuse_id">Follow-up: Refuse Excessive ID Demand</option>
+              <option value="overdue_reminder">Follow-up: Statutory Deadline Overdue</option>
+              <option value="final_notice">Follow-up: Final Regulator Escalation Notice</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="dir-email-action-row">
+          <button id="registry-email-generate-btn" type="button" class="btn btn-primary btn-sm" disabled>Generate Privacy-Minimized Draft</button>
+          <span id="registry-email-status-pill" class="badge badge-muted" hidden></span>
+        </div>
+
+        <div id="registry-email-error" class="callout callout-danger" hidden></div>
+
+        <div id="registry-email-preview-wrap" hidden>
+          <div class="meta-chips" id="registry-email-meta-chips"></div>
+          <div class="field">
+            <label for="registry-email-subject">Subject</label>
+            <input id="registry-email-subject" readonly />
+          </div>
+          <div class="field">
+            <label for="registry-email-body">Letter Body</label>
+            <textarea id="registry-email-body" rows="11" readonly></textarea>
+          </div>
+          <div class="email-draft-actions">
+            <button id="registry-email-copy-btn" type="button" class="btn btn-secondary btn-sm">Copy Letter</button>
+            <a id="registry-email-mailto-link" class="btn btn-secondary btn-sm" hidden>Open in Mail App</a>
+            <button id="registry-email-send-smtp-btn" type="button" class="btn btn-primary btn-sm" hidden>Send via SMTP</button>
+            <button id="registry-email-mark-sent-btn" type="button" class="btn btn-secondary btn-sm">Mark Sent Manually</button>
+            <button id="registry-email-sync-imap-btn" type="button" class="btn btn-secondary btn-sm" hidden>Sync IMAP Replies</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="registry-email-done-btn" type="button" class="btn btn-secondary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: IMPORT LOCAL CALPRIVACY CSV ==================== -->
+  <div id="import-cppa-modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-dialog-sm" role="dialog" aria-modal="true" aria-labelledby="import-cppa-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="import-cppa-title" class="modal-title">Import CalPrivacy Registry CSV</h2>
+          <p class="modal-subtitle">Refresh Tier B locally from an official registry.csv file — zero outbound requests.</p>
+        </div>
+        <button id="import-cppa-close" type="button" class="btn-icon" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="field-hint">
+          Download the latest official CSV from <strong>cppa.ca.gov/data_broker_registry/registry.csv</strong> and select it below (max 5 MiB). Parsed locally and stored inside your encrypted vault.
+        </p>
+        <div class="field">
+          <label for="import-cppa-file-input">Select registry.csv</label>
+          <input id="import-cppa-file-input" type="file" accept=".csv,text/csv" />
+        </div>
+        <div id="import-cppa-error" class="callout callout-danger" hidden></div>
+        <div id="import-cppa-success" class="callout callout-emerald" hidden></div>
+      </div>
+      <div class="modal-footer modal-footer-between">
+        <button id="import-cppa-reset-btn" type="button" class="btn btn-ghost btn-sm">Reset to Bundled Snapshot</button>
+        <div class="modal-footer-right">
+          <button id="import-cppa-cancel-btn" type="button" class="btn btn-secondary">Close</button>
+          <button id="import-cppa-submit-btn" type="button" class="btn btn-primary" disabled>Import CSV</button>
+        </div>
+      </div>
     </div>
   </div>
 
