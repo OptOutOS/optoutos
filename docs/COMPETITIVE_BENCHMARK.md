@@ -1,7 +1,7 @@
 # Competitive Feature Benchmark (Verified December 2026)
 
 > **Purpose:** Ground Abrogare feature prioritization in verified, live market data rather than assumptions. Re-verify pricing, broker counts, and acquisitions before citing externally.
-> **Last verified:** 2026-12-16
+> **Last verified:** 2026-12-17
 
 ---
 
@@ -10,8 +10,8 @@
 Four structural shifts in 2026 shape where Abrogare competes:
 
 1. **Commercial consolidation:** Surfshark acquired a majority stake in **Optery** (September 2026, putting Optery and Incogni under one parent), Consumer Reports transferred **Permission Slip** to **DeleteMe** (May–July 2026), and **Mozilla Monitor Plus** shut down its broker-removal service.
-2. **State bulk-deletion portal went live:** California's **DROP** (Delete Request and Opt-out Platform) opened January 2026, and 600+ registered California data brokers began mandatory processing on **August 1, 2026** (every 45 days; tightening to **30 days on January 1, 2027** under AB 883).
-3. **Active self-hosted OSS peer cohort emerged:** Four active open-source removal tools launched or matured in 2026 (`Delistd`, `Fletcher Fortis`, `Doaky/optout`, and `Scrubbr`), demonstrating clear self-hosted user expectations (broad JSON/YAML registry catalogs, unified "Needs You" human-action queues, and guided setup).
+2. **State bulk-deletion & multi-state public registries matured:** California's **DROP** (Delete Request and Opt-out Platform) opened January 2026, and 600+ registered California data brokers began mandatory processing on **August 1, 2026** (every 45 days; tightening to **30 days on January 1, 2027** under AB 883). Meanwhile, **Oregon DFR** publishes a daily login-free export of ~395–400 licensed brokers, **Texas SOS** publishes ~452 filings (with ~96% populated consumer-rights links plus child-data and breach disclosures), and **Vermont SOS** is mandated to publish a downloadable deletion-URL spreadsheet starting **January 1, 2027**.
+3. **Active self-hosted & client-side OSS peer cohort emerged:** Open-source removal tools (`Delistd`, `Fletcher Fortis`, `Doaky/optout`, `Scrubbr`, and `dontcarryanumbrella/optout-tracker`) plus community lists like **BADBOOL** (`yaelwrites/Big-Ass-Data-Broker-Opt-Out-List`) demonstrate clear user expectations: broad multi-state & people-search coverage, state-first onboarding, unified "Needs You" queues, parent-company cascade tracking, and client-side encrypted backup.
 4. **AI / MCP integration arrived:** **Optery** launched its enterprise MCP server on December 8, 2026, and **Delistd** ships an experimental Codex `stdio` MCP. Abrogare already leads with a structurally PII-free Tier 1 MCP boundary (Spec 004).
 
 ---
@@ -57,15 +57,21 @@ Four structural shifts in 2026 shape where Abrogare competes:
 
 ---
 
-## 4. Prioritized Parity Waves
+## 4. Prioritized Parity Waves (Synced with [`docs/VISION.md`](./VISION.md))
 
-- **Wave 1 (Core Parity & Non-Tech On-Ramp):**
+- **Shipped Foundation (`Specs 001–010`, plus `Spec 011` in PR `#98`):**
   1. **Spec 005 — Two-Tier Broker Catalog (✅ shipped, PR `#92`):** Tier A live-search adapters + Tier B 625-broker official California Data Broker Registry JSON catalog + user custom brokers + household exclusion / "Asks too much" & regulated-exemption skip-list + CPPA CSV refresh.
   2. **Spec 006 — Built-in In-App Scheduler (✅ shipped, PR `#93`):** Zero-dependency in-app recurring search-only re-scans + read-only IMAPS reply sync, vault-persisted settings, Settings UI + sidebar badge, fail-closed vault-lock abort, and MCP dashboard summary visibility.
   3. **Spec 007 — First-Class CPPA, CCPA/CPRA, & California Delete Act Compliance (✅ shipped, PR `#94`):** Multi-clock statutory deadlines, CA DROP encrypted tracker + AB 883 cycle countdown, § 1798.121 Sensitive PI opt-in gated on CA residency, `11 CCR §§ 7063/7621` authorized-agent letter, and default-redacted regulator evidence packets.
   4. **Spec 008 — Maiden / Former Names & Name Aliases (✅ shipped, PR `#95`):** Encrypted `formerNames` array, bounded minimal secondary searches, broker `extra.aliases` corroboration without score inflation, and zero-leak email letter minimization.
-  5. **Spec 009 — Privacy Command Dashboard, Unified "Needs You" Inbox, & Unattended Scheduler (✅ shipped):** Household-wide executive dashboard with stacked pipeline bar, 6 KPIs, filterable cross-household "Needs You" action queue with one-click deep links, per-member health cards, recent activity feed, and unattended search-only scheduling that keeps running across UI inactivity auto-lock (while manual Lock still wipes RAM immediately).
-  6. **Spec 010 — Guided First-Run Wizard & Encrypted Backup/Restore:** 5-step onboarding wizard, health checklist, and one-click encrypted backup export/restore.
-- **Wave 2 (Trust, Proof, & Escalation):** Removal re-scan verification (`verified_gone` / `reappeared`), encrypted before/after Playwright screenshots, zero-PII notifications/digests, parent-company cascade suppression, and 1-click HTML/PDF regulator complaint packets.
-- **Wave 3 (Consumer Polish):** Guided "Free Privacy Boosters" checklist (California DROP, Google Results About You, Google/Apple Maps home blurring) and non-Docker desktop packaging.
-- **Explicitly Out-of-Scope:** Credit monitoring, identity-theft insurance, VPN/antivirus, dark-web breach feeds, default paid CAPTCHA-solver farms, and social-media/AI-chatbot scrubbing.
+  5. **Spec 009 — Privacy Command Dashboard, Unified "Needs You" Inbox, & Unattended Scheduler (✅ shipped, PR `#96`):** Household-wide executive dashboard, filterable cross-household "Needs You" action queue with one-click deep links, per-member health cards, and unattended search-only scheduling across UI inactivity auto-lock.
+  6. **Spec 010 — Rebrand to Abrogare ("Privacy as a Right.") (✅ shipped, PR `#97`):** Full `ABROGARE_*` env/CLI/MCP/Docker/TLS identity with backward-compatible `OPTOUTOS_*` fallback.
+  7. **Spec 011 — Anti-Enrichment & Observed-Only Disclosure Gate (PR `#98`, open):** Structural enforcement that Tier A removal forms and emails transmit strictly broker-observed fields plus a reply alias.
+- **Next Execution Sequence (`Specs 012–017` — see [`docs/VISION.md`](./VISION.md)):**
+  - **Spec 012 (Issue `#12`):** Built-In Local ONNX reCAPTCHA v2 Solver (`onnxruntime-node` + SHA-256-pinned AGPL-3.0 14-class tile classifier) + optional FOSS sidecar for both `search()` and `optOut()`.
+  - **Spec 013:** Multi-State Statutory Registry Fusion (CA + OR DFR + TX SOS + VT 2027 hook → ~700–960+ deduplicated brokers) & Clean-Room Master Catalog covering all BADBOOL / `optout-tracker` brokers, priority tiers, parent-company cascades, and dark-pattern/state-law tags.
+  - **Spec 014:** Declarative Tier A Adapter Expansion (`16` → `45+` active live-verified people-search brokers).
+  - **Spec 015 (Wave 2 — Full-Loop Automation & Proof):** Automatic IMAPS email confirmation-link clicking, removal re-scan verification (`verified_gone` / `reappeared`), encrypted before/after Playwright screenshots, parent-company cascade auto-suppression, zero-PII digests, 1-click HTML/PDF regulator complaint packets (CA/OR/TX/VT/FTC), and live NAS verification (`#8`, `#7`).
+  - **Spec 016 (Wave 3 — Consumer UX & Complete Privacy Shield):** State-first Guided Onboarding Wizard, Encrypted Backup/Restore UI, repeating calendar check-ins, and guided Full Privacy Shield modules (Google/Bing de-indexing, PimEyes/FaceCheck biometric opt-out, 5-bureau credit freezes, OptOutPrescreen / Do Not Call / direct mail, Healthcare NPI, and state ACP resources).
+  - **Spec 017 (Mass-Market Zero-Knowledge Distribution):** 1-click Desktop Companion app (no Docker required) + free Zero-Knowledge E2EE Cloud Sync & Signed Daily Catalog/Adapter Update Hub (`AGPL-3.0`, donation/grant-funded).
+- **Explicitly Out-of-Scope:** Paid SaaS paywalls, credit monitoring, identity-theft insurance, VPN/antivirus, dark-web breach feeds, paid CAPTCHA-solver farms, cloud audio-transcription APIs, and social-media/AI-chatbot scrubbing.

@@ -1,0 +1,61 @@
+# Abrogare — Product Vision & Master Plan
+
+> *"Privacy as a Right."* — Free, zero-knowledge, donation-funded open-source software (`AGPL-3.0`) built to become the go-to personal data-broker removal product for everyone, not just homelab operators.
+>
+> **Status:** Strategic roadmap approved 2026-12-17. Describes both shipped foundations (`Specs 001–011`) and planned milestones (`Specs 012–017`). Check [`docs/BROKER_STATUS.md`](./BROKER_STATUS.md) and [`docs/ROADMAP.md`](./ROADMAP.md) for what is shipped today vs. planned.
+
+---
+
+## 1. Mission & Core Commitments
+
+1. **Free, OSI-Approved FOSS Forever (`AGPL-3.0`):**
+   - No user is ever charged for Abrogare. Keeping **`AGPL-3.0`** guarantees that no commercial competitor can fork Abrogare into a closed-source paid SaaS, while preserving eligibility for non-dilutive privacy grants (**NLnet NGI0 Commons Fund**, **Open Technology Fund**, **Mozilla Technology Fund**) and mainstream Linux/desktop package ecosystems.
+   - Ongoing infrastructure, domains, code signing, and CI costs are designed to be covered through voluntary community donations (**GitHub Sponsors**, **Liberapay**, **Open Collective** with optional 501(c)(3) fiscal sponsorship) and privacy-tech grants.
+2. **Zero-Knowledge by Architecture (Local-First Today, Client-Side E2EE Always):**
+   - Abrogare servers **never** receive plaintext household PII, broker findings, or credentials.
+   - **Self-Hosted (Shipped Today):** Runs 100% locally via Docker, Synology NAS, or CLI with scrypt + AES-256-GCM encryption at rest, HTTPS in transit, and zero telemetry.
+   - **Future Hosted Model (Hybrid Zero-Knowledge — Spec 017):** Rather than traditional server-side SaaS scraping (which forces the cloud operator to decrypt PII in RAM and triggers datacenter IP bans), Abrogare pairs a **1-click Desktop / Local Companion App** (running `packages/core` locally on the user's device and residential IP) with a **free Zero-Knowledge E2EE Cloud Sync & Signed Catalog Hub**. The hosted hub stores only client-side encrypted vault blobs and pushes daily signed broker-selector, registry, and ONNX model updates — costing pennies per thousand users while remaining mathematically zero-knowledge even under compromise or subpoena.
+3. **Anti-Enrichment & Observed-Only Disclosure (Non-Negotiable):**
+   - Never submit a removal request to a searchable broker unless a local match clears `MATCH_CONFIDENCE_THRESHOLD` (`0.6`) and `MIN_EVIDENCE_WEIGHT` (`0.85`).
+   - Send strictly broker-observed fields plus a reply alias — never hand a data broker fresher addresses, legal names, phone numbers, or emails than it already published (`Spec 011`).
+4. **Zero Paid or Cloud CAPTCHA APIs:**
+   - Paid CAPTCHA farms (`2Captcha`, `Anti-Captcha`, `CapSolver`, `CapMonster`, `Scrappey`) and cloud audio-transcription APIs (e.g., Meta `wit.ai`) are permanently forbidden and mechanically blocked in CI. All Cloudflare, Turnstile, and reCAPTCHA v2 solving runs locally in-process (`patchright` + `onnxruntime-node`) or through an optional self-hosted FOSS sidecar.
+
+---
+
+## 2. Clean-Room Universal Broker & Privacy Coverage Strategy
+
+To make Abrogare genuinely comprehensive while preserving pure `AGPL-3.0` licensing across the entire repository:
+
+- **Zero `CC BY-NC-SA` Copy-Paste:** Community lists such as Yael Grauer's **Big Ass Data Broker Opt-Out List (BADBOOL)** and **`dontcarryanumbrella/optout-tracker`** are licensed `CC BY-NC-SA 4.0` (legally incompatible with `AGPL-3.0`). Abrogare **never** copies prose or data tables from those repositories. Instead, we maintain Abrogare's own **clean-room, live-verified catalog and adapters** under `AGPL-3.0`, independently verifying domains, URLs, selectors, compliance contacts, and corporate trees, and crediting community researchers prominently in [`ACKNOWLEDGMENTS.md`](../ACKNOWLEDGMENTS.md).
+- **Multi-State Statutory Data Broker Registry Fusion (Public Domain Government Data):**
+  - **California (CalPrivacy / CPPA):** `625` registered brokers — *shipped (`Spec 005`)*.
+  - **Oregon (DFR — ORS 646A.593):** `~395–400` active licensed brokers published in a daily login-free, CAPTCHA-free tab-delimited export (`DATA-00XXX`), plus published consumer opt-out narratives and DFR enforcement routing.
+  - **Texas (SOS — Bus. & Com. Code Ch. 510):** `~452` filings with compliance emails, consumer-rights links (`~96%` populated), known-child flags, and prior-year breach counts.
+  - **Vermont (SOS — 9 V.S.A. § 2446):** Integration slot ready for Vermont's statutory downloadable deletion-URL spreadsheet taking effect **January 1, 2027**.
+  - Deduplicating CA + OR + TX (+ VT) yields **~700–960+ official registered brokers**, each tagged with every applicable state registration ID and enforcement authority (CalPrivacy, OR DFR, TX AG, VT AG, FTC).
+- **Full People-Search Coverage & Parent-Company Cascades:**
+  - Expand Tier A live-verified search + removal adapters from `16` to **`45+` active people-search sites** using a declarative, fixture-tested adapter kit so dozens of sites stay maintainable.
+  - Encode **parent-company cascade trees** (Intelius / PeopleConnect 19-brand suppression, BeenVerified / PeopleLooker / PeopleSmart, Whitepages / 411, Spokeo / FreePeopleDirectory, SmartBackgroundChecks / PeopleFinders) so suppressing a parent tracks every subsidiary automatically.
+  - Tag **dark patterns and jurisdiction gates** cleanly (`id_required`, `phone_required`, `paywalled`, `state_law_only` — including brokers that restrict address removals to residents of states with comprehensive privacy laws).
+- **Complete Privacy Shield (Non-Broker Guided Modules):**
+  - Search-engine de-indexing (Google *Results About You* and Bing removal).
+  - Biometric / face-search opt-outs (`PimEyes`, `FaceCheck.id`, with explicit ID-redaction safety instructions).
+  - Five-bureau credit freezes (`Equifax`, `Experian`, `TransUnion`, `Innovis`, `ChexSystems`, plus minor / incapacitated-adult freeze letter generator).
+  - Direct mail, telemarketing, prescreened credit, and ad opt-outs (`OptOutPrescreen`, `Do Not Call`, `DMAchoice`, `CatalogChoice`, `Valpak`, `DAA AboutAds`).
+  - Special-circumstance resources (Healthcare NPI `OpenNPI` / `Doximity` and state Address Confidentiality Programs).
+
+---
+
+## 3. Ordered Master Roadmap (`Specs 012–017`)
+
+Each milestone unlocks the next cleanly without rework:
+
+| Spec | Title | Core Unlock |
+| --- | --- | --- |
+| **Spec 012** *(Issue `#12`, Next)* | **Built-In Local ONNX reCAPTCHA v2 Solver + Optional FOSS Sidecar** | Unblocks both `search()` and `optOut()` on reCAPTCHA v2 sites locally via `onnxruntime-node` + SHA-256-pinned AGPL-3.0 14-class tile classifier (`VeyraAgent/recaptcha_cls_s.onnx`, `19.5 MB`, `4/5` live solves in 7.5–38.5s during Lane 0 spike) + optional internal Compose sidecar (`ABROGARE_RECAPTCHA_SOLVER_URL`). Zero paid or cloud APIs. |
+| **Spec 013** | **Multi-State Statutory Registry Fusion & Clean-Room Master Catalog** | Deduplicated CA + OR + TX (+ VT 2027 hook) statutory catalog (~700–960+ brokers), priority tiers (Crucial → High → Standard → Specialized), parent-company cascade graph, and dark-pattern / state-law tags. |
+| **Spec 014** | **Declarative Tier A Adapter Expansion (`16` → `45+` People-Search Sites)** | Reusable declarative adapter kit + Wave A (Crucial/High-Priority: MyLife, SmartBackgroundChecks, FamilyTreeNow, FastPeopleSearch, TruePeopleSearch, CyberBackgroundChecks, Clustal, Men Stopping Violence, Acxiom, Ancestry) and Wave B (remaining ~22 active people-search sites). |
+| **Spec 015** | **Full-Loop Automation, Proof, & Escalation (Wave 2)** | Automatic IMAPS email confirmation-link clicking, re-scan removal verification (`verified_gone` / `reappeared`), encrypted before/after Playwright screenshots, parent-company cascade auto-suppression, zero-PII progress digests, 1-click HTML/PDF regulator complaint packets (CA/OR/TX/VT/FTC), and live NAS verification (`#8`, `#7`). |
+| **Spec 016** | **Intuitive Consumer UX & Complete Privacy Shield** | State-first Guided Onboarding Wizard (auto-wiring statutory clocks & CA DROP), 1-click "Protect My Household" autopilot, encrypted cross-device backup/restore UI, repeating calendar check-ins, and Full Privacy Shield guided modules. |
+| **Spec 017** | **1-Click Desktop Companion & Free Zero-Knowledge E2EE Cloud Sync** | Standalone macOS / Windows / Linux app (zero Docker required) + free client-side E2EE vault sync & daily signed catalog/adapter/ONNX update hub + donation/grant sustainability setup. |
