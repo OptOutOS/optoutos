@@ -181,11 +181,13 @@ const unlockBrokerCount = el("unlock-broker-count");
 const appShell = el("app-shell");
 const lockButton = el("lock-button");
 const sidebarVaultLabel = el("sidebar-vault-label");
+const navCountNeedsYou = el("nav-count-needs-you");
 const navCountPeople = el("nav-count-people");
 const navCountBrokers = el("nav-count-brokers");
 const navCountDirectory = el("nav-count-directory");
 const navCountRels = el("nav-count-rels");
 const navCountLogs = el("nav-count-logs");
+const overviewScreen = el("overview-screen");
 const directoryScreen = el("directory-screen");
 const statusFlaresolverr = el("status-flaresolverr");
 const statusTurnstile = el("status-turnstile");
@@ -315,7 +317,9 @@ const reviewModalDone = el("review-modal-done");
 const reviewModalBody = el("review-modal-body");
 
 // ==================== STATE ====================
-let activeView = "household";
+let activeView = "overview";
+let cachedDashboard = null;
+let activeNeedsFilter = "all";
 let cachedPeople = [];
 let cachedRelationships = [];
 let currentPersonId = null;
@@ -490,6 +494,8 @@ async function refreshSystemStatus(opts = {}) {
               ? `On · ${hrs / 24}d`
               : `On · ${hrs}h`;
         setStatusRow(statusSchedulerEl, "dot-emerald", label);
+      } else if (sched && sched.backgroundActive) {
+        setStatusRow(statusSchedulerEl, "dot-emerald", "Bg active");
       } else {
         setStatusRow(statusSchedulerEl, "dot-muted", "Off");
       }
@@ -517,6 +523,7 @@ let directoryController = null;
 
 function setActiveView(viewName) {
   activeView = viewName;
+  if (overviewScreen) overviewScreen.hidden = viewName !== "overview";
   householdScreen.hidden = viewName !== "household";
   dashboardScreen.hidden = viewName !== "brokers";
   if (directoryScreen) directoryScreen.hidden = viewName !== "directory";
@@ -531,7 +538,10 @@ function setActiveView(viewName) {
 for (const btn of document.querySelectorAll("[data-nav]")) {
   btn.addEventListener("click", async () => {
     const target = btn.dataset.nav;
-    if (target === "household") {
+    if (target === "overview") {
+      setActiveView("overview");
+      await refreshOverview();
+    } else if (target === "household") {
       setActiveView("household");
       await refreshHousehold();
     } else if (target === "brokers") {
@@ -615,6 +625,11 @@ async function refreshUnlockStatus() {
   const status = await api("/api/unlock/status");
 
   if (status.locked) {
+    cachedDashboard = null;
+    if (navCountNeedsYou) {
+      navCountNeedsYou.textContent = "0";
+      navCountNeedsYou.className = "nav-badge";
+    }
     activeReviewBrokerId = null;
     clearEmailModalState();
     if (directoryController) directoryController.clearAndReset();
@@ -695,11 +710,16 @@ async function refreshUnlockStatus() {
     sidebarVaultLabel.textContent =
       status.source === "bws" ? "Bitwarden Vault" : "Local AES-256-GCM";
 
-    await Promise.all([refreshHousehold(), refreshSystemStatus({ probe: true })]);
+    await Promise.all([refreshHousehold(), refreshOverview(), refreshSystemStatus({ probe: true })]);
     if (activeView === "brokers") {
+      setActiveView("brokers");
       await refreshDashboard();
     } else if (activeView === "logs") {
+      setActiveView("logs");
       await refreshLogs();
+    } else if (activeView === "directory") {
+      setActiveView("directory");
+      if (directoryController) await directoryController.refresh();
     } else {
       setActiveView(activeView);
     }
@@ -1331,7 +1351,7 @@ personForm.addEventListener("submit", async (e) => {
       showToast(`Added ${payload.firstName} ${payload.lastName} to vault.`);
     }
     closePersonEditor();
-    await refreshHousehold();
+    await Promise.all([refreshHousehold(), refreshOverview()]);
     if (activeView === "brokers" && currentPersonId) {
       await refreshDashboard();
     }
@@ -1503,7 +1523,7 @@ function renderHousehold(people, relationships) {
             await api(`/api/people/${person.id}`, { method: "DELETE" });
             if (currentPersonId === person.id) currentPersonId = null;
             showToast(`Removed ${fullName(person)}.`, "info");
-            await refreshHousehold();
+            await Promise.all([refreshHousehold(), refreshOverview()]);
           } catch (err) {
             peopleError.textContent = err.message;
             peopleError.hidden = false;
@@ -3936,6 +3956,7 @@ const settingThrottleMinDelayS = document.getElementById("setting-throttle-min-d
 const settingThrottleJitterS = document.getElementById("setting-throttle-jitter-s");
 const settingThrottleCooldownMin = document.getElementById("setting-throttle-cooldown-min");
 const settingSchedulerEnabled = document.getElementById("setting-scheduler-enabled");
+const settingSchedulerKeepLocked = document.getElementById("setting-scheduler-keep-locked");
 const settingSchedulerInterval = document.getElementById("setting-scheduler-interval");
 const settingSchedulerRecheckDays = document.getElementById("setting-scheduler-recheck-days");
 const settingSchedulerSyncImap = document.getElementById("setting-scheduler-sync-imap");
@@ -4025,6 +4046,9 @@ function populateSettingsForm(data) {
   const sched = eff.scheduler || {};
   if (settingSchedulerEnabled) {
     settingSchedulerEnabled.checked = Boolean(sched.enabled);
+  }
+  if (settingSchedulerKeepLocked) {
+    settingSchedulerKeepLocked.checked = sched.keepRunningWhenLocked !== false;
   }
   if (settingSchedulerInterval) {
     const mins = String(sched.tickIntervalMinutes ?? 360);
@@ -4396,6 +4420,9 @@ if (settingsForm) {
           },
           scheduler: {
             enabled: Boolean(settingSchedulerEnabled && settingSchedulerEnabled.checked),
+            keepRunningWhenLocked: Boolean(
+              !settingSchedulerKeepLocked || settingSchedulerKeepLocked.checked,
+            ),
             tickIntervalMinutes: Math.round(schedulerTickMinutes),
             recheckIntervalDays: Math.round(schedulerRecheckDays),
             syncImapReplies: Boolean(!settingSchedulerSyncImap || settingSchedulerSyncImap.checked),
@@ -4404,7 +4431,7 @@ if (settingsForm) {
         }),
       });
       populateSettingsForm(data);
-      await refreshSystemStatus({ probe: true });
+      await Promise.all([refreshSystemStatus({ probe: true }), refreshOverview()]);
       showToast("Encrypted settings saved.");
       closeSettingsModal();
     } catch (err) {
@@ -4485,6 +4512,449 @@ function initTooltips() {
       if (!tipEl.hidden) hideTooltip();
       else if (settingsModalBackdrop && !settingsModalBackdrop.hidden) closeSettingsModal();
     }
+  });
+}
+
+// ==================== PRIVACY COMMAND DASHBOARD (SPEC 009) ====================
+const overviewSubtitle = document.getElementById("overview-subtitle");
+const overviewError = document.getElementById("overview-error");
+const overviewEmpty = document.getElementById("overview-empty");
+const overviewContent = document.getElementById("overview-content");
+const overviewRunDueButton = document.getElementById("overview-run-due-button");
+const overviewAddPersonButton = document.getElementById("overview-add-person-button");
+const overviewEmptyAddBtn = document.getElementById("overview-empty-add-btn");
+const overviewSettingsButton = document.getElementById("overview-settings-button");
+const overviewGoHouseholdBtn = document.getElementById("overview-go-household-btn");
+const overviewGoLogsBtn = document.getElementById("overview-go-logs-btn");
+const overviewCoveragePct = document.getElementById("overview-coverage-pct");
+const overviewPipelineCaption = document.getElementById("overview-pipeline-caption");
+const pipeSegRemoved = document.getElementById("pipe-seg-removed");
+const pipeSegProgress = document.getElementById("pipe-seg-progress");
+const pipeSegAction = document.getElementById("pipe-seg-action");
+const pipeSegUnchecked = document.getElementById("pipe-seg-unchecked");
+const legendRemoved = document.getElementById("legend-removed");
+const legendProgress = document.getElementById("legend-progress");
+const legendAction = document.getElementById("legend-action");
+const legendUnchecked = document.getElementById("legend-unchecked");
+const ovKpiNeedsYou = document.getElementById("ov-kpi-needs-you");
+const ovKpiNeedsYouSub = document.getElementById("ov-kpi-needs-you-sub");
+const ovKpiOverdue = document.getElementById("ov-kpi-overdue");
+const ovKpiOverdueSub = document.getElementById("ov-kpi-overdue-sub");
+const ovKpiRemoved = document.getElementById("ov-kpi-removed");
+const ovKpiRemovedSub = document.getElementById("ov-kpi-removed-sub");
+const ovKpiInProgress = document.getElementById("ov-kpi-in-progress");
+const ovKpiInProgressSub = document.getElementById("ov-kpi-in-progress-sub");
+const ovKpiDue = document.getElementById("ov-kpi-due");
+const ovKpiDueSub = document.getElementById("ov-kpi-due-sub");
+const ovKpiScheduler = document.getElementById("ov-kpi-scheduler");
+const ovKpiSchedulerSub = document.getElementById("ov-kpi-scheduler-sub");
+const needsYouFilters = document.getElementById("needs-you-filters");
+const needsYouEmpty = document.getElementById("needs-you-empty");
+const needsYouList = document.getElementById("needs-you-list");
+const overviewPeopleGrid = document.getElementById("overview-people-grid");
+const overviewActivityEmpty = document.getElementById("overview-activity-empty");
+const overviewActivityList = document.getElementById("overview-activity-list");
+
+function setSegmentWidths(segEls, pipeline) {
+  const total = pipeline?.totalTrackedPairs || 0;
+  const pct = (n) => (total > 0 ? `${((n / total) * 100).toFixed(2)}%` : "0%");
+  if (segEls.removed) segEls.removed.style.width = pct(pipeline?.removedOrClear || 0);
+  if (segEls.progress) segEls.progress.style.width = pct(pipeline?.inProgress || 0);
+  if (segEls.action) segEls.action.style.width = pct(pipeline?.needsAction || 0);
+  if (segEls.unchecked) segEls.unchecked.style.width = pct(pipeline?.notCheckedOrDue || 0);
+}
+
+function severityBadgeClass(sev) {
+  if (sev === "critical") return "badge badge-xs badge-danger";
+  if (sev === "high") return "badge badge-xs badge-amber";
+  if (sev === "medium") return "badge badge-xs badge-sky";
+  return "badge badge-xs badge-muted";
+}
+
+function severityLabel(sev) {
+  if (sev === "critical") return "URGENT";
+  if (sev === "high") return "ACTION";
+  if (sev === "medium") return "REVIEW";
+  return "INFO";
+}
+
+async function handleNeedsYouAction(item) {
+  if (!item) return;
+  if (item.personId) {
+    currentPersonId = item.personId;
+    syncPersonSelectors();
+  }
+  if (item.actionKind === "open_ca_drop") {
+    setActiveView("brokers");
+    await refreshDashboard();
+    const dropPanel = document.getElementById("ca-drop-panel");
+    if (dropPanel && !dropPanel.hidden) {
+      dropPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    return;
+  }
+  // Tier A broker -> jump to Brokers & Runs and open Review / Email modal directly
+  setActiveView("brokers");
+  await refreshDashboard();
+  const hasTierARow = currentDashboardRows.some((r) => r.brokerId === item.brokerId);
+  if (hasTierARow) {
+    openReviewModal(item.brokerId);
+    return;
+  }
+  // Tier B / custom broker -> jump to Broker Directory so user can open the registry email thread
+  setActiveView("directory");
+  if (directoryController) {
+    await directoryController.refresh();
+  }
+}
+
+function renderNeedsYouList() {
+  if (!needsYouList || !needsYouEmpty) return;
+  const allItems = Array.isArray(cachedDashboard?.needsYou) ? cachedDashboard.needsYou : [];
+  const filtered =
+    activeNeedsFilter === "all"
+      ? allItems
+      : activeNeedsFilter === "match_review"
+        ? allItems.filter(
+            (i) => i.category === "match_review" || i.category === "manual_optout",
+          )
+        : allItems.filter((i) => i.category === activeNeedsFilter);
+
+  needsYouList.replaceChildren();
+  needsYouEmpty.hidden = filtered.length > 0;
+  if (filtered.length === 0) return;
+
+  for (const item of filtered) {
+    const row = document.createElement("div");
+    row.className = `needs-you-item needs-you-sev-${item.severity || "medium"}`;
+
+    const main = document.createElement("div");
+    main.className = "needs-you-main";
+
+    const head = document.createElement("div");
+    head.className = "needs-you-head";
+
+    const sevPill = document.createElement("span");
+    sevPill.className = severityBadgeClass(item.severity);
+    sevPill.textContent = severityLabel(item.severity);
+    head.appendChild(sevPill);
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "needs-you-title";
+    titleEl.textContent = item.title;
+    head.appendChild(titleEl);
+
+    const personPill = document.createElement("span");
+    personPill.className = "badge badge-xs badge-muted";
+    personPill.textContent = item.personName;
+    head.appendChild(personPill);
+
+    const brokerPill = document.createElement("span");
+    brokerPill.className = "badge badge-xs badge-sky";
+    brokerPill.textContent = item.brokerName;
+    head.appendChild(brokerPill);
+
+    if (item.overdueDays) {
+      const overduePill = document.createElement("span");
+      overduePill.className = "badge badge-xs badge-danger";
+      overduePill.textContent = `${item.overdueDays}d overdue`;
+      head.appendChild(overduePill);
+    }
+
+    const detailEl = document.createElement("div");
+    detailEl.className = "needs-you-detail";
+    detailEl.textContent = item.detail;
+
+    main.append(head, detailEl);
+
+    const actions = document.createElement("div");
+    actions.className = "needs-you-actions";
+    const ctaBtn = document.createElement("button");
+    ctaBtn.type = "button";
+    ctaBtn.className =
+      item.severity === "critical" || item.severity === "high"
+        ? "btn btn-primary btn-sm"
+        : "btn btn-secondary btn-sm";
+    ctaBtn.textContent = item.ctaLabel || "Open";
+    ctaBtn.addEventListener("click", () => {
+      void handleNeedsYouAction(item);
+    });
+    actions.appendChild(ctaBtn);
+
+    row.append(main, actions);
+    needsYouList.appendChild(row);
+  }
+}
+
+function renderOverview(data) {
+  cachedDashboard = data;
+  const totalNeeds = data?.totals?.needsYou || 0;
+  const totalOverdue = data?.totals?.overdueDeadlines || 0;
+
+  if (navCountNeedsYou) {
+    navCountNeedsYou.textContent = String(totalNeeds);
+    navCountNeedsYou.className =
+      totalOverdue > 0
+        ? "nav-badge nav-badge-danger"
+        : totalNeeds > 0
+          ? "nav-badge nav-badge-alert"
+          : "nav-badge";
+  }
+
+  const isEmpty = !data || data.peopleCount === 0;
+  if (overviewEmpty) overviewEmpty.hidden = !isEmpty;
+  if (overviewContent) overviewContent.hidden = isEmpty;
+
+  if (overviewSubtitle) {
+    if (isEmpty) {
+      overviewSubtitle.textContent =
+        "Add your first household member to start tracking data-broker exposure and removals.";
+    } else if (totalNeeds > 0) {
+      overviewSubtitle.textContent = `${totalNeeds} ${totalNeeds === 1 ? "item needs" : "items need"} your attention across ${data.peopleCount} household ${data.peopleCount === 1 ? "member" : "members"}.`;
+    } else {
+      overviewSubtitle.textContent = `All caught up across ${data.peopleCount} household ${data.peopleCount === 1 ? "member" : "members"} · ${data.pipeline.resolvedPct}% confirmed clear.`;
+    }
+  }
+  if (isEmpty) return;
+
+  const pipe = data.pipeline;
+  if (overviewCoveragePct) overviewCoveragePct.textContent = `${pipe.coveragePct}%`;
+  if (overviewPipelineCaption) {
+    overviewPipelineCaption.textContent = `${pipe.removedOrClear} clear or removed · ${pipe.inProgress} awaiting broker · ${pipe.needsAction} need action · ${pipe.notCheckedOrDue} unchecked (${pipe.totalTrackedPairs} total member–broker pairs)`;
+  }
+  setSegmentWidths(
+    {
+      removed: pipeSegRemoved,
+      progress: pipeSegProgress,
+      action: pipeSegAction,
+      unchecked: pipeSegUnchecked,
+    },
+    pipe,
+  );
+  if (legendRemoved) legendRemoved.textContent = `${pipe.removedOrClear} Confirmed Removed / Clear`;
+  if (legendProgress) legendProgress.textContent = `${pipe.inProgress} Awaiting Broker`;
+  if (legendAction) legendAction.textContent = `${pipe.needsAction} Needs Action`;
+  if (legendUnchecked) legendUnchecked.textContent = `${pipe.notCheckedOrDue} Not Checked Yet`;
+
+  if (ovKpiNeedsYou) ovKpiNeedsYou.textContent = String(totalNeeds);
+  if (ovKpiNeedsYouSub) {
+    ovKpiNeedsYouSub.textContent =
+      totalNeeds === 0
+        ? "Nothing waiting on you"
+        : `${data.needsYouBySeverity.critical || 0} urgent · ${data.needsYouBySeverity.high || 0} high priority`;
+  }
+  if (ovKpiOverdue) ovKpiOverdue.textContent = String(totalOverdue);
+  if (ovKpiOverdueSub) {
+    ovKpiOverdueSub.textContent =
+      totalOverdue > 0 ? "Past statutory response deadline" : "All active emails on schedule";
+  }
+  if (ovKpiRemoved) ovKpiRemoved.textContent = String(data.totals.confirmedRemoved);
+  if (ovKpiRemovedSub) ovKpiRemovedSub.textContent = `${pipe.resolvedPct}% of tracked broker pairs`;
+  if (ovKpiInProgress) ovKpiInProgress.textContent = String(data.totals.inProgress);
+  if (ovKpiInProgressSub) {
+    ovKpiInProgressSub.textContent = `${data.totals.activeEmailRequests} active email requests`;
+  }
+  if (ovKpiDue) ovKpiDue.textContent = String(data.totals.dueChecks);
+  if (ovKpiDueSub) {
+    ovKpiDueSub.textContent =
+      data.totals.dueChecks > 0 ? "Click Run Due Checks Now" : "All active brokers recently checked";
+  }
+
+  const sched = data.scheduler || {};
+  if (ovKpiScheduler) {
+    ovKpiScheduler.textContent = sched.running
+      ? "Scanning…"
+      : sched.enabled
+        ? sched.keepRunningWhenLocked
+          ? "Active (Unattended)"
+          : "Active (Unlocked Only)"
+        : "Off";
+  }
+  if (ovKpiSchedulerSub) {
+    if (sched.enabled && sched.nextTickAt) {
+      ovKpiSchedulerSub.textContent = `Next: ${new Date(sched.nextTickAt).toLocaleString()}${sched.keepRunningWhenLocked ? " · runs across UI auto-lock" : ""}`;
+    } else if (sched.enabled) {
+      ovKpiSchedulerSub.textContent = `Every ${sched.tickIntervalMinutes} min`;
+    } else {
+      ovKpiSchedulerSub.textContent = "Enable automatic re-scans in Settings";
+    }
+  }
+
+  renderNeedsYouList();
+
+  if (overviewPeopleGrid) {
+    overviewPeopleGrid.replaceChildren();
+    for (const p of data.people || []) {
+      const card = document.createElement("div");
+      card.className = "overview-person-card";
+
+      const top = document.createElement("div");
+      top.className = "overview-person-top";
+
+      const leftGroup = document.createElement("div");
+      leftGroup.className = "needs-you-head";
+      const nameEl = document.createElement("span");
+      nameEl.className = "overview-person-name";
+      nameEl.textContent = p.personName;
+      leftGroup.appendChild(nameEl);
+
+      const jurBadge = document.createElement("span");
+      jurBadge.className = "badge badge-xs badge-muted";
+      jurBadge.textContent = p.jurisdictionName;
+      leftGroup.appendChild(jurBadge);
+
+      if (p.formerNamesCount > 0) {
+        const fnBadge = document.createElement("span");
+        fnBadge.className = "badge badge-xs badge-sky";
+        fnBadge.textContent = `+${p.formerNamesCount} former ${p.formerNamesCount === 1 ? "name" : "names"}`;
+        leftGroup.appendChild(fnBadge);
+      }
+
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "btn btn-secondary btn-xs";
+      openBtn.textContent = "Open Brokers →";
+      openBtn.addEventListener("click", async () => {
+        currentPersonId = p.personId;
+        syncPersonSelectors();
+        setActiveView("brokers");
+        await refreshDashboard();
+      });
+
+      top.append(leftGroup, openBtn);
+
+      const miniBar = document.createElement("div");
+      miniBar.className = "mini-pipeline-bar";
+      const segR = document.createElement("span");
+      segR.className = "pipeline-seg pipeline-seg-removed";
+      const segP = document.createElement("span");
+      segP.className = "pipeline-seg pipeline-seg-progress";
+      const segA = document.createElement("span");
+      segA.className = "pipeline-seg pipeline-seg-action";
+      const segU = document.createElement("span");
+      segU.className = "pipeline-seg pipeline-seg-unchecked";
+      setSegmentWidths({ removed: segR, progress: segP, action: segA, unchecked: segU }, p.pipeline);
+      miniBar.append(segR, segP, segA, segU);
+
+      const meta = document.createElement("div");
+      meta.className = "overview-person-meta";
+      const parts = [
+        `${p.pipeline.removedOrClear} clear`,
+        `${p.pipeline.inProgress} waiting`,
+        `${p.needsYouCount} action needed`,
+        `${p.dueChecksCount} due`,
+      ];
+      if (p.overdueEmailRequests > 0) parts.push(`${p.overdueEmailRequests} overdue`);
+      for (const txt of parts) {
+        const sp = document.createElement("span");
+        sp.textContent = txt;
+        meta.appendChild(sp);
+      }
+
+      card.append(top, miniBar, meta);
+      overviewPeopleGrid.appendChild(card);
+    }
+  }
+
+  if (overviewActivityList && overviewActivityEmpty) {
+    const activity = Array.isArray(data.recentActivity) ? data.recentActivity : [];
+    overviewActivityList.replaceChildren();
+    overviewActivityEmpty.hidden = activity.length > 0;
+    for (const act of activity.slice(0, 8)) {
+      const row = document.createElement("div");
+      row.className = "activity-row";
+
+      const main = document.createElement("div");
+      main.className = "activity-main";
+      const title = document.createElement("span");
+      title.className = "activity-title";
+      title.textContent = `${act.personName} · ${act.brokerName}`;
+      const ts = document.createElement("span");
+      ts.className = "activity-time";
+      ts.textContent = `${new Date(act.timestamp).toLocaleString()}${act.dryRun ? " · search-only" : ""}`;
+      main.append(title, ts);
+
+      const statusBadge = document.createElement("span");
+      statusBadge.className =
+        act.status === "no_match_found" || act.status === "submitted"
+          ? "badge badge-xs badge-emerald"
+          : act.status === "matched" || act.status === "requires_manual_verification"
+            ? "badge badge-xs badge-amber"
+            : "badge badge-xs badge-muted";
+      statusBadge.textContent = String(act.status || "checked").replace(/_/g, " ");
+
+      row.append(main, statusBadge);
+      overviewActivityList.appendChild(row);
+    }
+  }
+}
+
+async function refreshOverview() {
+  if (!overviewScreen) return;
+  if (overviewError) overviewError.hidden = true;
+  try {
+    const data = await api("/api/dashboard");
+    renderOverview(data);
+  } catch (err) {
+    if (overviewError) {
+      overviewError.textContent = err.message || "Failed to load privacy dashboard.";
+      overviewError.hidden = false;
+    }
+  }
+}
+
+if (needsYouFilters) {
+  for (const btn of needsYouFilters.querySelectorAll("[data-needs-filter]")) {
+    btn.addEventListener("click", () => {
+      activeNeedsFilter = btn.dataset.needsFilter || "all";
+      for (const b of needsYouFilters.querySelectorAll("[data-needs-filter]")) {
+        const selected = b.dataset.needsFilter === activeNeedsFilter;
+        b.className = selected ? "btn btn-xs btn-primary" : "btn btn-xs btn-secondary";
+      }
+      renderNeedsYouList();
+    });
+  }
+}
+
+if (overviewRunDueButton) {
+  overviewRunDueButton.addEventListener("click", async () => {
+    overviewRunDueButton.disabled = true;
+    try {
+      await api("/api/scheduler/run-now", { method: "POST", body: JSON.stringify({}) });
+      showToast("Started a search-only background check pass for due brokers.");
+      await Promise.all([refreshOverview(), refreshSystemStatus({ probe: false })]);
+      scheduleSchedulerStatusPoll();
+    } catch (err) {
+      showToast(err.message || "Could not start due checks.", "danger");
+    } finally {
+      overviewRunDueButton.disabled = false;
+    }
+  });
+}
+
+if (overviewAddPersonButton) {
+  overviewAddPersonButton.addEventListener("click", () => openPersonEditor(null));
+}
+if (overviewEmptyAddBtn) {
+  overviewEmptyAddBtn.addEventListener("click", () => openPersonEditor(null));
+}
+if (overviewSettingsButton) {
+  overviewSettingsButton.addEventListener("click", () => {
+    void openSettingsModal();
+  });
+}
+if (overviewGoHouseholdBtn) {
+  overviewGoHouseholdBtn.addEventListener("click", async () => {
+    setActiveView("household");
+    await refreshHousehold();
+  });
+}
+if (overviewGoLogsBtn) {
+  overviewGoLogsBtn.addEventListener("click", async () => {
+    if (!currentPersonId && cachedPeople.length > 0) currentPersonId = cachedPeople[0].id;
+    setActiveView("logs");
+    syncPersonSelectors();
+    await refreshLogs();
   });
 }
 

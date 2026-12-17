@@ -67,7 +67,13 @@ export class LocalEncryptedFileStore implements PeopleStore {
     return HouseholdSchema.parse(decrypted);
   }
 
-  async save(household: Household): Promise<void> {
+  async save(household: Household, options?: { signal?: AbortSignal }): Promise<void> {
+    const assertNotAborted = () => {
+      if (options?.signal?.aborted) {
+        throw new Error("Vault save aborted before commit.");
+      }
+    };
+    assertNotAborted();
     // Validate BEFORE encrypting — never persist data that doesn't satisfy
     // the schema (including the relationship-referential-integrity checks
     // in HouseholdSchema.superRefine).
@@ -76,6 +82,7 @@ export class LocalEncryptedFileStore implements PeopleStore {
     const salt = randomBytes(SALT_LENGTH);
     const kdf: ScryptKdfParams = { ...DEFAULT_SCRYPT_PARAMS };
     const key = await deriveKeyFromPassphrase(this.passphrase, salt, kdf);
+    assertNotAborted();
     const envelope = encryptJson(validated, key);
 
     const onDisk: OnDiskFormat = {
@@ -97,6 +104,7 @@ export class LocalEncryptedFileStore implements PeopleStore {
       } finally {
         await handle.close();
       }
+      assertNotAborted();
       await rename(tmpPath, this.filePath);
     } catch (err) {
       await unlink(tmpPath).catch(() => {});

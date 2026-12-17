@@ -12,5 +12,5 @@ import type { Household } from "./types.js";
 export interface PeopleStore {
   readonly name: string;
   load(): Promise<Household>;
-  save(household: Household): Promise<void>;
+  save(household: Household, options?: { signal?: AbortSignal }): Promise<void>;
 }

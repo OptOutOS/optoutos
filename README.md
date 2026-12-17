@@ -55,12 +55,14 @@ packages/core   — two-tier broker catalog (16 live-search Tier A adapters + 62
                   household store (AES-256-GCM / BWS), automated TLS SMTP / IMAPS legal-
                   deletion email engine, Tier 1 PII-free MCP server, scheduling engine, and
                   PII-free JSONL audit logger
-apps/web        — Hono 5 local/LAN HTTPS Web UI (vault unlock, household & relationship CRUD,
-                  per-person broker dashboard, searchable Two-Tier Broker Directory with CA
-                  DROP guidance, custom brokers & exclusions, search-only-by-default run
-                  control, Review & Request Transparency modal, "Not me" cross-broker
-                  doppelgänger suppression, automated SMTP/IMAPS email deletion, opt-in
-                  HTTPS MCP route, and audit log export)
+apps/web        — Hono 5 local/LAN HTTPS Web UI (vault unlock, Privacy Command Dashboard
+                  with household removal pipeline & unified "Needs You" action queue,
+                  household & relationship CRUD, per-person broker view, searchable Two-Tier
+                  Broker Directory with CA DROP guidance, custom brokers & exclusions,
+                  unattended search-only background scheduler across UI idle auto-lock,
+                  Review & Request Transparency modal, "Not me" cross-broker doppelgänger
+                  suppression, automated SMTP/IMAPS email deletion, opt-in HTTPS MCP route,
+                  and audit log export)
 ```
 
 ---
@@ -71,7 +73,7 @@ apps/web        — Hono 5 local/LAN HTTPS Web UI (vault unlock, household & rel
 - **Automated SMTP + IMAPS email deletion** works across Tier A (≥ 60% match-gated), Tier B, and encrypted Custom Brokers (requiring explicit non-public broker acknowledgement and sending strictly minimized identity fields — name, city/state, and reply email only), with per-broker alias generation, daily send caps, reply classification, follow-up/final-notice state machine, and vault-only masked credentials.
 - **First-class CalPrivacy / CPPA & California Delete Act compliance:** California deletion letters cite CCPA/CPRA & Delete Act (SB 362 / AB 883; `11 CCR §§ 7021, 7026, 7027, 7612-7621`), automatically invoke `Cal. Civ. Code § 1798.121` Sensitive PI limits for flagged CPPA Registry brokers without expanding disclosed PII, track multi-milestone statutory clocks (10bd receipt ack, 15bd opt-out, 45d/90d deletion, AB 883 30-day DROP cycle), provide encrypted per-person California DROP & `11 CCR §§ 7063/7621` Authorized Agent permission tracking, and export default-redacted regulator complaint evidence packets. See [docs/PRIVACY_COMPLIANCE.md](docs/PRIVACY_COMPLIANCE.md).
 - **Maiden / former names & name aliases:** Members can store encrypted `formerNames` (maiden surnames or full previous legal names); name-based adapters run bounded minimal secondary searches under `BrokerThrottler`, local scoring checks both `observedName` and broker-displayed "Also Known As" (`extra.aliases`) without score inflation, and deletion letters never disclose unused former names.
-- **Built-in in-app recurring scheduler (opt-in):** Configure recurring search-only re-scans (every 1h to weekly, customizable 7–365 day broker cadence) and read-only IMAPS reply polling directly in **Settings**, with a live sidebar status badge, one-click **Run Due Checks Now**, hardcoded `dryRun: true` safety (never auto-submits opt-outs or sends emails), and immediate abort + state scrub on vault lock. See [docs/SCHEDULING.md](docs/SCHEDULING.md).
+- **Built-in in-app recurring scheduler (opt-in):** Configure recurring search-only re-scans (every 1h to weekly, customizable 7–365 day broker cadence) and read-only IMAPS reply polling directly in **Settings**, with a live sidebar status badge, one-click **Run Due Checks Now**, hardcoded `dryRun: true` safety (never auto-submits opt-outs or sends emails), optional unattended scanning across UI idle auto-lock (`keepRunningWhenLocked`, default on), and immediate abort + full server RAM wipe on manual **Lock**. See [docs/SCHEDULING.md](docs/SCHEDULING.md).
 - **Search-only dry run is the default.** Interactive web-form opt-out automation and first real end-to-end removal verification remain tracked in [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/BROKER_STATUS.md](docs/BROKER_STATUS.md).
 
 ---

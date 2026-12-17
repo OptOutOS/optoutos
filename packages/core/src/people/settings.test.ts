@@ -194,6 +194,7 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
       const defaults = resolveEffectiveSettings({}, {});
       expect(defaults.scheduler).toEqual({
         enabled: false,
+        keepRunningWhenLocked: true,
         tickIntervalMinutes: 360,
         recheckIntervalDays: 100,
         syncImapReplies: true,
@@ -204,6 +205,7 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
       const saved = await updateHouseholdSettings(store1, {
         scheduler: {
           enabled: true,
+          keepRunningWhenLocked: false,
           tickIntervalMinutes: 120,
           recheckIntervalDays: 30,
           syncImapReplies: false,
@@ -212,6 +214,7 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
       });
       expect(saved.scheduler).toEqual({
         enabled: true,
+        keepRunningWhenLocked: false,
         tickIntervalMinutes: 120,
         recheckIntervalDays: 30,
         syncImapReplies: false,
@@ -224,6 +227,7 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
       const effective = resolveEffectiveSettings(reloaded, {});
       expect(effective.scheduler).toEqual({
         enabled: true,
+        keepRunningWhenLocked: false,
         tickIntervalMinutes: 120,
         recheckIntervalDays: 30,
         syncImapReplies: false,
@@ -258,6 +262,7 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
       });
       expect(envEff.scheduler).toEqual({
         enabled: true,
+        keepRunningWhenLocked: true,
         tickIntervalMinutes: 180,
         recheckIntervalDays: 45,
         syncImapReplies: true,
