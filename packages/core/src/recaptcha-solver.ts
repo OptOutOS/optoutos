@@ -32,32 +32,18 @@ const SITEKEY_PATTERN = /^[A-Za-z0-9_-]{10,128}$/;
 
 /**
  * Permanently forbidden commercial/hosted CAPTCHA-solving and cloud speech-to-text
- * service domains. Matches exact host or any subdomain.
+ * service hostname patterns. Blocks all TLDs and subdomains so paid CAPTCHA farms
+ * and cloud audio-transcription APIs can never be configured as sidecars.
  */
-const FORBIDDEN_CAPTCHA_SERVICE_DOMAINS = [
-  "2captcha.com",
-  "rucaptcha.com",
-  "anti-captcha.com",
-  "anticaptcha.com",
-  "capsolver.com",
-  "capmonster.cloud",
-  "deathbycaptcha.com",
-  "nopecha.com",
-  "scrappey.com",
-  "imagetyperz.com",
-  "azcaptcha.com",
-  "anycaptcha.com",
-  "bestcaptchasolver.com",
-  "solvecaptcha.com",
-  "wit.ai",
-  "speech.googleapis.com",
-] as const;
+const FORBIDDEN_CAPTCHA_SERVICE_PATTERNS: readonly RegExp[] = [
+  /^(?:.+\.)?(?:2captcha|rucaptcha|anti-?captcha|capsolver|capmonster|deathbycaptcha|nopecha|scrappey|imagetyperz|azcaptcha|anycaptcha|bestcaptchasolver|solvecaptcha)\.[a-z]{2,}$/i,
+  /^(?:.+\.)?wit\.ai$/i,
+  /^(?:.+\.)?speech\.googleapis\.com$/i,
+];
 
 function isForbiddenCaptchaServiceHost(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/\.$/, "");
-  return FORBIDDEN_CAPTCHA_SERVICE_DOMAINS.some(
-    (domain) => lower === domain || lower.endsWith(`.${domain}`),
-  );
+  return FORBIDDEN_CAPTCHA_SERVICE_PATTERNS.some((re) => re.test(lower));
 }
 
 function isPrivateOrLocalIpAddress(ip: string): boolean {

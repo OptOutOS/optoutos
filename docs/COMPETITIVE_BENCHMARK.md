@@ -59,16 +59,16 @@ Four structural shifts in 2026 shape where Abrogare competes:
 
 ## 4. Prioritized Parity Waves (Synced with [`docs/VISION.md`](./VISION.md))
 
-- **Shipped Foundation (`Specs 001–010`, plus `Spec 011` in PR `#98`):**
+- **Shipped Foundation (`Specs 001–012`):**
   1. **Spec 005 — Two-Tier Broker Catalog (✅ shipped, PR `#92`):** Tier A live-search adapters + Tier B 625-broker official California Data Broker Registry JSON catalog + user custom brokers + household exclusion / "Asks too much" & regulated-exemption skip-list + CPPA CSV refresh.
   2. **Spec 006 — Built-in In-App Scheduler (✅ shipped, PR `#93`):** Zero-dependency in-app recurring search-only re-scans + read-only IMAPS reply sync, vault-persisted settings, Settings UI + sidebar badge, fail-closed vault-lock abort, and MCP dashboard summary visibility.
   3. **Spec 007 — First-Class CPPA, CCPA/CPRA, & California Delete Act Compliance (✅ shipped, PR `#94`):** Multi-clock statutory deadlines, CA DROP encrypted tracker + AB 883 cycle countdown, § 1798.121 Sensitive PI opt-in gated on CA residency, `11 CCR §§ 7063/7621` authorized-agent letter, and default-redacted regulator evidence packets.
   4. **Spec 008 — Maiden / Former Names & Name Aliases (✅ shipped, PR `#95`):** Encrypted `formerNames` array, bounded minimal secondary searches, broker `extra.aliases` corroboration without score inflation, and zero-leak email letter minimization.
   5. **Spec 009 — Privacy Command Dashboard, Unified "Needs You" Inbox, & Unattended Scheduler (✅ shipped, PR `#96`):** Household-wide executive dashboard, filterable cross-household "Needs You" action queue with one-click deep links, per-member health cards, and unattended search-only scheduling across UI inactivity auto-lock.
   6. **Spec 010 — Rebrand to Abrogare ("Privacy as a Right.") (✅ shipped, PR `#97`):** Full `ABROGARE_*` env/CLI/MCP/Docker/TLS identity with backward-compatible `OPTOUTOS_*` fallback.
-  7. **Spec 011 — Anti-Enrichment & Observed-Only Disclosure Gate (PR `#98`, open):** Structural enforcement that Tier A removal forms and emails transmit strictly broker-observed fields plus a reply alias.
-- **Next Execution Sequence (`Specs 012–017` — see [`docs/VISION.md`](./VISION.md)):**
-  - **Spec 012 (Issue `#12`):** Built-In Local ONNX reCAPTCHA v2 Solver (`onnxruntime-node` + SHA-256-pinned AGPL-3.0 14-class tile classifier) + optional FOSS sidecar for both `search()` and `optOut()`.
+  7. **Spec 011 — Anti-Enrichment & Observed-Only Disclosure Gate (✅ shipped, PR `#98`):** Structural enforcement that Tier A removal forms and emails transmit strictly broker-observed fields plus a reply alias.
+  8. **Spec 012 — Built-In Local ONNX reCAPTCHA v2 Solver & Optional FOSS Sidecar (✅ shipped, Issue `#12`):** Zero-API CPU ONNX tile classifier (`onnxruntime-node` + SHA-256-pinned 14-class `recaptcha_cls_s.onnx` pre-baked in Docker) plus optional self-hosted FOSS sidecar (`ABROGARE_RECAPTCHA_SOLVER_URL`) with DNS-rebinding SSRF guards, paid-CAPTCHA bans, lockout fail-closed, and live `4/5` Google demo verification.
+- **Next Execution Sequence (`Specs 013–017` — see [`docs/VISION.md`](./VISION.md)):**
   - **Spec 013:** Multi-State Statutory Registry Fusion (CA + OR DFR + TX SOS + VT 2027 hook → ~700–960+ deduplicated brokers) & Clean-Room Master Catalog covering all BADBOOL / `optout-tracker` brokers, priority tiers, parent-company cascades, and dark-pattern/state-law tags.
   - **Spec 014:** Declarative Tier A Adapter Expansion (`16` → `45+` active live-verified people-search brokers).
   - **Spec 015 (Wave 2 — Full-Loop Automation & Proof):** Automatic IMAPS email confirmation-link clicking, removal re-scan verification (`verified_gone` / `reappeared`), encrypted before/after Playwright screenshots, parent-company cascade auto-suppression, zero-PII digests, 1-click HTML/PDF regulator complaint packets (CA/OR/TX/VT/FTC), and live NAS verification (`#8`, `#7`).

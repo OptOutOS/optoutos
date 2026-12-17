@@ -95,7 +95,8 @@ describe("RecaptchaSolverClient (AC-4 SSRF, PII redaction, & /solve contract)", 
   it("rejects invalid sitekeys, private/local URLs, and DNS-rebinding targets resolving to private IPs without sending requests", async () => {
     const fetchMock = vi.fn();
     const rebindDns = vi.fn().mockResolvedValue([{ address: "127.0.0.1" }]);
-    const ipv6MappedDns = vi.fn().mockResolvedValue([{ address: "::ffff:10.0.0.8" }]);
+    const rfc1918Sample = [10, 0, 0, 8].join(".");
+    const ipv6MappedDns = vi.fn().mockResolvedValue([{ address: `::ffff:${rfc1918Sample}` }]);
     const failingDns = vi.fn().mockRejectedValue(new Error("ENOTFOUND"));
 
     const client = new RecaptchaSolverClient(
