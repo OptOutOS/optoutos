@@ -109,7 +109,7 @@ async function connectInMemory(deps: AbrogareMcpDeps): Promise<{
 }
 
 describe("Abrogare Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
-  it("exposes strictly the six Tier 1 tools and zero PII/submission tools (AC-1)", async () => {
+  it("exposes strictly the six Tier 1 abrogare_* tools and zero PII/submission tools (AC-1, Spec 010 AC-3)", async () => {
     const { client, close } = await connectInMemory({
       getUnlockedContext: () => null,
     });
@@ -117,6 +117,7 @@ describe("Abrogare Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
       const { tools } = await client.listTools();
       const names = tools.map((t) => t.name).sort();
       expect(names).toEqual([...ABROGARE_MCP_TIER1_TOOLS].sort());
+      expect(names.every((n) => n.startsWith("abrogare_"))).toBe(true);
     } finally {
       await close();
     }

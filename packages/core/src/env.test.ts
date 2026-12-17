@@ -1,8 +1,45 @@
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { readAppEnv, resolveDefaultDataDir } from "./env.js";
 
-describe("readAppEnv & resolveDefaultDataDir (Spec 010 AC-2)", () => {
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+describe("readAppEnv & resolveDefaultDataDir (Spec 010 AC-1, AC-2, AC-5)", () => {
+  it("AC-1: workspace manifests use @abrogare/* names and expose abrogare-* + legacy optoutos-* bins", () => {
+    const rootPkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
+      name: string;
+      homepage?: string;
+    };
+    const corePkg = JSON.parse(readFileSync(join(REPO_ROOT, "packages/core/package.json"), "utf8")) as {
+      name: string;
+    };
+    const webPkg = JSON.parse(readFileSync(join(REPO_ROOT, "apps/web/package.json"), "utf8")) as {
+      name: string;
+      bin: Record<string, string>;
+      dependencies: Record<string, string>;
+    };
+    expect(rootPkg.name).toBe("@abrogare/monorepo");
+    expect(rootPkg.homepage).toBeUndefined();
+    expect(corePkg.name).toBe("@abrogare/core");
+    expect(webPkg.name).toBe("@abrogare/web");
+    expect(webPkg.dependencies["@abrogare/core"]).toBe("*");
+    expect(webPkg.bin["abrogare-web"]).toBe("./dist/cli.js");
+    expect(webPkg.bin["abrogare-mcp"]).toBe("./dist/mcp-cli.js");
+    expect(webPkg.bin["optoutos-web"]).toBe("./dist/cli.js");
+    expect(webPkg.bin["optoutos-mcp"]).toBe("./dist/mcp-cli.js");
+  });
+
+  it("AC-5: container and canonical metadata reference abrogare/abrogare with zero dead website links", () => {
+    const dockerfile = readFileSync(join(REPO_ROOT, "Dockerfile"), "utf8");
+    const compose = readFileSync(join(REPO_ROOT, "compose.yml"), "utf8");
+    const readme = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
+    expect(dockerfile).toContain('org.opencontainers.image.source="https://github.com/abrogare/abrogare"');
+    expect(compose).toContain("ghcr.io/abrogare/abrogare:latest");
+    expect(dockerfile).not.toContain("abrogare.org");
+    expect(readme).not.toContain("abrogare.org");
+  });
   it("AC-2: prefers ABROGARE_* over legacy OPTOUTOS_* when both are set", () => {
     const env = {
       ABROGARE_WEB_PORT: "5000",

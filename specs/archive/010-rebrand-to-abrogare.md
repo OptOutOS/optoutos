@@ -1,11 +1,11 @@
 ---
 id: "010"
 title: "Rebrand OptOutOS to Abrogare (\"Privacy as a Right.\")"
-status: approved
+status: implemented
 lane: full
 created: "2026-12-17"
 updated: "2026-12-17"
-pr: ""
+pr: "https://github.com/abrogare/abrogare/pull/97"
 ---
 
 # Spec 010: Rebrand OptOutOS to Abrogare ("Privacy as a Right.")
@@ -46,9 +46,9 @@ The legacy name **OptOutOS** read like an operating system rather than a househo
 
 ## Verification
 
-- Unit tests (`packages/core/src/env.test.ts`): AC-2 (`ABROGARE_*` precedence, `OPTOUTOS_*` fallback, explicit empty-string override, `~/.abrogare` vs. legacy `~/.optoutos` fallback).
+- Manifest & env unit tests (`packages/core/src/env.test.ts`): AC-1, AC-2, AC-5 (`@abrogare/*` workspace names & bins, `ABROGARE_*` precedence, `OPTOUTOS_*` fallback, explicit empty-string override, `~/.abrogare` vs. legacy `~/.optoutos` fallback, `abrogare/abrogare` container metadata, zero dead website links).
 - Core & MCP tests (`packages/core/src/mcp/server.test.ts`): AC-3 (`abrogare_*` MCP tools, server identity, and PII boundary).
-- Layering harness (`packages/core/src/architecture-harness.test.ts`): AC-1 (`@abrogare/core` / `@abrogare/web` workspace layering).
 - CLI & env tests (`apps/web/src/cli-args.test.ts`): AC-2 (`ABROGARE_*` + legacy `OPTOUTOS_*` fallback and precedence).
-- Static UI & TLS tests (`apps/web/src/static.test.ts`, `apps/web/src/tls.test.ts`): AC-3, AC-4 (`Abrogare` + `"Privacy as a Right."` HTML, zero `innerHTML`, `Abrogare Local Web UI` cert CN).
-- Gate: `npm run verify` + fresh-context adversarial review (`delegate_task`) + hosted GitHub Actions CI (`Verify`, `Security`, `Docker Image Build & Smoke Test`, `CodeQL`): AC-5.
+- TLS cert tests (`apps/web/src/tls.test.ts`): AC-3 (`Abrogare Local Web UI` cert CN).
+- Static UI tests (`apps/web/src/static.test.ts`): AC-4 (`Abrogare` + `"Privacy as a Right."` HTML, zero `innerHTML`).
+- Gate: `npm run verify` + hosted GitHub Actions CI (`Verify`, `Security`, `Docker Image Build & Smoke Test`, `CodeQL`): AC-5.

@@ -59,7 +59,7 @@ describe("collectTlsSans", () => {
 });
 
 describe("generateSelfSignedCertificate", () => {
-  it("creates a valid, self-verifying ECDSA P-256 X.509 v3 leaf cert with DNS, IPv4, and IPv6 SANs", () => {
+  it("AC-3: creates a valid, self-verifying ECDSA P-256 X.509 v3 leaf cert with Abrogare CN and DNS, IPv4, and IPv6 SANs", () => {
     const { cert, key } = generateSelfSignedCertificate([
       "localhost",
       "127.0.0.1",
