@@ -31,6 +31,8 @@ export interface ImapReplyQuery {
   sinceDate?: Date;
   /** Max candidate messages to fetch and inspect (default 15, hard cap 30). */
   maxMessages?: number;
+  /** Optional AbortSignal to tear down the IMAPS socket immediately (e.g. on vault lock). */
+  signal?: AbortSignal;
 }
 
 export interface FetchedImapReply {
@@ -502,12 +504,26 @@ export async function fetchBrokerRepliesViaImap(
   config: ImapTransportConfig,
   query: ImapReplyQuery,
 ): Promise<FetchedImapReply[]> {
+  if (query.signal?.aborted) {
+    throw new ImapTransportError("IMAP reply sync aborted.");
+  }
+
   const mailbox = config.mailbox?.trim() || "INBOX";
   const since = query.sinceDate ?? new Date(Date.now() - 60 * 86_400_000);
   const sinceToken = formatImapSearchDate(since);
   const maxMessages = Math.min(Math.max(query.maxMessages ?? 15, 1), 30);
 
   const session = await openAuthenticatedImapSession(config);
+  const onAbort = () => {
+    session.destroy();
+  };
+  if (query.signal) {
+    if (query.signal.aborted) {
+      session.destroy();
+      throw new ImapTransportError("IMAP reply sync aborted.");
+    }
+    query.signal.addEventListener("abort", onAbort, { once: true });
+  }
   try {
     await session.command(`EXAMINE ${escapeImapQuoted(mailbox)}`, "EXAMINE");
 
@@ -527,6 +543,9 @@ export async function fetchBrokerRepliesViaImap(
     }
 
     for (const clause of searchClauses) {
+      if (query.signal?.aborted) {
+        throw new ImapTransportError("IMAP reply sync aborted.");
+      }
       const res = await session.command(`SEARCH ${clause}`, "SEARCH");
       for (const seq of parseSearchSequenceNumbers(res.raw)) {
         candidateSeqs.add(seq);
@@ -540,6 +559,9 @@ export async function fetchBrokerRepliesViaImap(
 
     const replies: FetchedImapReply[] = [];
     for (const seq of sortedSeqs) {
+      if (query.signal?.aborted) {
+        throw new ImapTransportError("IMAP reply sync aborted.");
+      }
       const headerRes = await session.command(
         `FETCH ${seq} (BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-TRANSFER-ENCODING)])`,
         "FETCH HEADER",
@@ -548,6 +570,9 @@ export async function fetchBrokerRepliesViaImap(
       const headerText = headerLiterals[0]?.toString("utf-8") ?? "";
       const headers = parseHeaderBlock(headerText);
 
+      if (query.signal?.aborted) {
+        throw new ImapTransportError("IMAP reply sync aborted.");
+      }
       const bodyRes = await session.command(`FETCH ${seq} (BODY.PEEK[TEXT])`, "FETCH BODY");
       const bodyLiterals = extractImapLiterals(bodyRes.raw);
       const rawBody = bodyLiterals[0]?.toString("utf-8") ?? "";
@@ -579,5 +604,7 @@ export async function fetchBrokerRepliesViaImap(
       `IMAP reply fetch failed: ${err instanceof Error ? err.message : String(err)}`,
       { cause: err },
     );
+  } finally {
+    query.signal?.removeEventListener("abort", onAbort);
   }
 }

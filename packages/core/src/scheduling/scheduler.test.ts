@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { isDue, DEFAULT_RECHECK_INTERVAL_DAYS, getRecheckIntervalDays } from "./scheduler.js";
-import type { PersonRecord } from "../people/types.js";
+import {
+  isDue,
+  countDueBrokerPairs,
+  DEFAULT_RECHECK_INTERVAL_DAYS,
+  getRecheckIntervalDays,
+} from "./scheduler.js";
+import type { Household, PersonRecord } from "../people/types.js";
 
 function makePerson(brokerRunHistory: PersonRecord["brokerRunHistory"] = {}): PersonRecord {
   return {
@@ -73,5 +78,40 @@ describe("isDue", () => {
       advancedbackgroundchecks: { lastRunAt: longAgo, lastStatus: "submitted" },
     });
     expect(isDue(person, "advancedbackgroundchecks", now)).toBe(true);
+  });
+
+  it("AC-2: honors household recheckIntervalDays override and excludes excluded/alias-excluded brokers in countDueBrokerPairs", () => {
+    const thirtyFiveDaysAgo = new Date(now.getTime() - 35 * 24 * 60 * 60 * 1000).toISOString();
+    const person = makePerson({
+      spokeo: { lastRunAt: thirtyFiveDaysAgo, lastStatus: "no_match_found" },
+      advancedbackgroundchecks: { lastRunAt: thirtyFiveDaysAgo, lastStatus: "no_match_found" },
+      usphonebook: { lastRunAt: "2026-09-08T00:00:00.000Z", lastStatus: "no_match_found" },
+    });
+
+    // Under default 100d, 35 days ago is NOT due; under 30d override, it IS due.
+    expect(isDue(person, "spokeo", now)).toBe(false);
+    expect(isDue(person, "spokeo", now, 30)).toBe(true);
+
+    const household: Household = {
+      people: [person],
+      relationships: [],
+      // Excluding cppa-1366 must also exclude linked Tier A adapter advancedbackgroundchecks
+      excludedBrokers: [
+        {
+          brokerId: "cppa-1366",
+          reason: "Alias exclusion test",
+          excludedAt: "2026-09-01T00:00:00.000Z",
+        },
+      ],
+    };
+
+    expect(
+      countDueBrokerPairs(
+        household,
+        ["spokeo", "advancedbackgroundchecks", "usphonebook"],
+        now,
+        30,
+      ),
+    ).toBe(1); // Only spokeo is due (advancedbackgroundchecks excluded via cppa-1366, usphonebook recent)
   });
 });

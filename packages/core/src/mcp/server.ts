@@ -32,7 +32,7 @@ import { saveBrokerEmailRequest } from "../people/person-commands.js";
 import { MATCH_CONFIDENCE_THRESHOLD } from "../brokers/matching.js";
 import type { PeopleStore } from "../people/store.js";
 import type { Household, PersonRecord } from "../people/types.js";
-import { getRecheckIntervalDays, isDue } from "../scheduling/scheduler.js";
+import { countDueBrokerPairs, getRecheckIntervalDays, isDue } from "../scheduling/scheduler.js";
 import {
   McpPiiBoundaryError,
   assertNoPiiInMcpOutput,
@@ -395,6 +395,18 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
         return errorResult("person_not_found", "Requested opaque personKey was not found.");
       }
 
+      const effective = resolveEffectiveSettings(household.settings);
+      const activeSchedulerBrokers =
+        effective.scheduler.includeBrokerIds.length > 0
+          ? brokerIds.filter((id) => effective.scheduler.includeBrokerIds.includes(id))
+          : brokerIds;
+      const duePairsCount = countDueBrokerPairs(
+        household,
+        activeSchedulerBrokers,
+        now,
+        effective.scheduler.recheckIntervalDays,
+      );
+
       return safePayloadResult(
         {
           generatedAt: now.toISOString(),
@@ -402,6 +414,13 @@ export function createOptOutOsMcpServer(deps: OptOutOsMcpDeps): McpServer {
           brokerCount: brokerIds.length,
           totalDueChecks,
           overdueEmailRequests,
+          scheduler: {
+            enabled: effective.scheduler.enabled,
+            tickIntervalMinutes: effective.scheduler.tickIntervalMinutes,
+            recheckIntervalDays: effective.scheduler.recheckIntervalDays,
+            syncImapReplies: effective.scheduler.syncImapReplies,
+            duePairsCount,
+          },
           people: peopleSummaries,
         },
         household,

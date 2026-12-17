@@ -183,4 +183,89 @@ describe("Encrypted HouseholdSettings persistence & runtime override", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("AC-1: persists scheduler settings through encrypted vault round-trip, applies safe opt-in defaults, and rejects out-of-range bounds", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "optoutos-scheduler-settings-"));
+    try {
+      const storePath = join(dir, "household.enc.json");
+      const pass = ["sched", "vault", "passphrase", "006"].join("-");
+      const store1 = new LocalEncryptedFileStore(storePath, pass);
+
+      const defaults = resolveEffectiveSettings({}, {});
+      expect(defaults.scheduler).toEqual({
+        enabled: false,
+        tickIntervalMinutes: 360,
+        recheckIntervalDays: 100,
+        syncImapReplies: true,
+        includeBrokerIds: [],
+        source: "default",
+      });
+
+      const saved = await updateHouseholdSettings(store1, {
+        scheduler: {
+          enabled: true,
+          tickIntervalMinutes: 120,
+          recheckIntervalDays: 30,
+          syncImapReplies: false,
+          includeBrokerIds: ["spokeo", "usphonebook"],
+        },
+      });
+      expect(saved.scheduler).toEqual({
+        enabled: true,
+        tickIntervalMinutes: 120,
+        recheckIntervalDays: 30,
+        syncImapReplies: false,
+        includeBrokerIds: ["spokeo", "usphonebook"],
+      });
+
+      // Re-open encrypted store from disk to verify ciphertext round-trip
+      const store2 = new LocalEncryptedFileStore(storePath, pass);
+      const reloaded = await getHouseholdSettings(store2);
+      const effective = resolveEffectiveSettings(reloaded, {});
+      expect(effective.scheduler).toEqual({
+        enabled: true,
+        tickIntervalMinutes: 120,
+        recheckIntervalDays: 30,
+        syncImapReplies: false,
+        includeBrokerIds: ["spokeo", "usphonebook"],
+        source: "vault",
+      });
+
+      await expect(
+        updateHouseholdSettings(store2, { scheduler: { tickIntervalMinutes: 5 } }),
+      ).rejects.toThrow();
+      await expect(
+        updateHouseholdSettings(store2, { scheduler: { tickIntervalMinutes: 10_081 } }),
+      ).rejects.toThrow();
+      await expect(
+        updateHouseholdSettings(store2, { scheduler: { tickIntervalMinutes: 30.5 } }),
+      ).rejects.toThrow();
+      await expect(
+        updateHouseholdSettings(store2, { scheduler: { recheckIntervalDays: 3 } }),
+      ).rejects.toThrow();
+      await expect(
+        updateHouseholdSettings(store2, { scheduler: { recheckIntervalDays: 400 } }),
+      ).rejects.toThrow();
+
+      // Null reset clears vault scheduler and falls back to env overrides, then defaults
+      await updateHouseholdSettings(store2, { scheduler: null });
+      const afterReset = await getHouseholdSettings(store2);
+      expect(afterReset?.scheduler).toBeUndefined();
+      const envEff = resolveEffectiveSettings(afterReset, {
+        OPTOUTOS_SCHEDULER_ENABLED: "1",
+        OPTOUTOS_SCHEDULER_TICK_MINUTES: "180",
+        OPTOUTOS_SCHEDULER_RECHECK_DAYS: "45",
+      });
+      expect(envEff.scheduler).toEqual({
+        enabled: true,
+        tickIntervalMinutes: 180,
+        recheckIntervalDays: 45,
+        syncImapReplies: true,
+        includeBrokerIds: [],
+        source: "env",
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

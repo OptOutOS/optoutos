@@ -29,8 +29,8 @@ Four structural shifts in 2026 shape where OptOutOS competes:
 | Rank | Feature | Category | Comm. | OSS | Total | OptOutOS Status (at `99703d0`) | Priority |
 |---:|---|---|---:|---:|---:|---|---|
 | 1 | Per-broker status & lifecycle dashboard | Core Workflow | 10/10 | 5/5 | **15/15 (100%)** | Shipped | Keep |
-| 2 | Broad broker catalog (100–1,300+ sites, public + registry) | Coverage | 10/10 | 5/5 | **15/15 (100%)** | Gap (16 adapters / 13 emails) | **Wave 1 (Spec 005)** |
-| 3 | Automated recurring re-scans & re-submissions | Automation | 10/10 | 4/5 | **14/15 (93%)** | Partial (CLI `schedule-run` only; no in-app daemon) | **Wave 1** |
+| 2 | Broad broker catalog (100–1,300+ sites, public + registry) | Coverage | 10/10 | 5/5 | **15/15 (100%)** | Shipped (16 Tier A + 625 CPPA Tier B + custom brokers) | **Wave 1 (Spec 005 ✅)** |
+| 3 | Automated recurring re-scans & re-submissions | Automation | 10/10 | 4/5 | **14/15 (93%)** | Shipped (search-only in-app scheduler + IMAPS reply sync; opt-outs stay human-reviewed) | **Wave 1 (Spec 006 ✅)** |
 | 4 | Automated submission (email and/or web form) | Automation | 10/10 | 4/5 | **14/15 (93%)** | Partial (SMTP shipped; 0 verified live removals [#8]) | **Wave 1** |
 | 5 | Inbound reply triage + confirmation-link handling | Automation | 10/10 | 4/5 | **14/15 (93%)** | Partial (IMAPS triage shipped; no 1-click/auto confirm) | **Wave 2** |
 | 6 | Multi-identifier profiles (aliases, past addresses, phones, emails) | Core Workflow | 10/10 | 4/5 | **14/15 (93%)** | Shipped (+ USPS Pub 28 / Census validation) | Keep |
@@ -60,9 +60,10 @@ Four structural shifts in 2026 shape where OptOutOS competes:
 ## 4. Prioritized Parity Waves
 
 - **Wave 1 (Core Parity & Non-Tech On-Ramp):**
-  1. **Spec 005 — Two-Tier Broker Catalog:** Tier A live-search adapters + Tier B 625-broker official California Data Broker Registry JSON catalog + user custom brokers + household exclusion / "Asks too much" & regulated-exemption skip-list + CPPA CSV refresh.
-  2. **Spec 006 — Built-in Scheduler & Unified "Needs You" Inbox:** In-app scheduled due checks/IMAP polling + one cross-household queue for verification clicks, CAPTCHA/form-only steps, and overdue escalations.
-  3. **Spec 007 — Guided First-Run Wizard & Encrypted Backup/Restore:** 5-step onboarding wizard, health checklist, and one-click encrypted backup export/restore.
+  1. **Spec 005 — Two-Tier Broker Catalog (✅ shipped, PR `#92`):** Tier A live-search adapters + Tier B 625-broker official California Data Broker Registry JSON catalog + user custom brokers + household exclusion / "Asks too much" & regulated-exemption skip-list + CPPA CSV refresh.
+  2. **Spec 006 — Built-in In-App Scheduler (✅ shipped):** Zero-dependency in-app recurring search-only re-scans + read-only IMAPS reply sync, vault-persisted settings, Settings UI + sidebar badge, fail-closed vault-lock abort, and MCP dashboard summary visibility.
+  3. **Spec 007 — Unified "Needs You" Inbox:** One cross-household queue for verification clicks, CAPTCHA/form-only steps, and overdue escalations.
+  4. **Spec 008 — Guided First-Run Wizard & Encrypted Backup/Restore:** 5-step onboarding wizard, health checklist, and one-click encrypted backup export/restore.
 - **Wave 2 (Trust, Proof, & Escalation):** Removal re-scan verification (`verified_gone` / `reappeared`), encrypted before/after Playwright screenshots, zero-PII notifications/digests, parent-company cascade suppression, and 1-click HTML/PDF regulator complaint packets.
 - **Wave 3 (Consumer Polish):** Guided "Free Privacy Boosters" checklist (California DROP, Google Results About You, Google/Apple Maps home blurring) and non-Docker desktop packaging.
 - **Explicitly Out-of-Scope:** Credit monitoring, identity-theft insurance, VPN/antivirus, dark-web breach feeds, default paid CAPTCHA-solver farms, and social-media/AI-chatbot scrubbing.

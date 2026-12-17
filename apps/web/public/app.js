@@ -463,6 +463,24 @@ async function refreshSystemStatus(opts = {}) {
         ? `${s.registeredBrokersCount} live · ${tierBCount} dir`
         : `${s.registeredBrokersCount} total`,
     );
+    const statusSchedulerEl = document.getElementById("status-scheduler");
+    if (statusSchedulerEl) {
+      const sched = s.scheduler;
+      if (sched && sched.running) {
+        setStatusRow(statusSchedulerEl, "dot-amber", "Scanning…");
+      } else if (sched && sched.enabled) {
+        const hrs = Math.round((sched.tickIntervalMinutes || 360) / 60);
+        const label =
+          sched.tickIntervalMinutes < 60
+            ? `On · ${sched.tickIntervalMinutes}m`
+            : hrs >= 24 && hrs % 24 === 0
+              ? `On · ${hrs / 24}d`
+              : `On · ${hrs}h`;
+        setStatusRow(statusSchedulerEl, "dot-emerald", label);
+      } else {
+        setStatusRow(statusSchedulerEl, "dot-muted", "Off");
+      }
+    }
     navCountBrokers.textContent = String(s.registeredBrokersCount);
     if (navCountDirectory && tierBCount > 0) {
       navCountDirectory.textContent = String(s.registeredBrokersCount + tierBCount);
@@ -587,6 +605,15 @@ async function refreshUnlockStatus() {
     activeReviewBrokerId = null;
     clearEmailModalState();
     if (directoryController) directoryController.clearAndReset();
+    if (settingsModalBackdrop) settingsModalBackdrop.hidden = true;
+    if (schedulerPollTimer) {
+      clearTimeout(schedulerPollTimer);
+      schedulerPollTimer = null;
+    }
+    const lockedSchedStatus = document.getElementById("setting-scheduler-status-text");
+    if (lockedSchedStatus) lockedSchedStatus.textContent = "Scheduler is off.";
+    const lockedSchedRow = document.getElementById("status-scheduler");
+    if (lockedSchedRow) setStatusRow(lockedSchedRow, "dot-muted", "Off");
     reviewModalBackdrop.hidden = true;
     unlockScreen.hidden = false;
     appShell.hidden = true;
@@ -722,6 +749,15 @@ lockButton.addEventListener("click", async () => {
   activeReviewBrokerId = null;
   clearEmailModalState();
   if (directoryController) directoryController.clearAndReset();
+  if (settingsModalBackdrop) settingsModalBackdrop.hidden = true;
+  if (schedulerPollTimer) {
+    clearTimeout(schedulerPollTimer);
+    schedulerPollTimer = null;
+  }
+  const lockedSchedStatus = document.getElementById("setting-scheduler-status-text");
+  if (lockedSchedStatus) lockedSchedStatus.textContent = "Scheduler is off.";
+  const lockedSchedRow = document.getElementById("status-scheduler");
+  if (lockedSchedRow) setStatusRow(lockedSchedRow, "dot-muted", "Off");
   reviewModalBackdrop.hidden = true;
   activeView = "household";
   await api("/api/lock", { method: "POST" });
@@ -3633,6 +3669,12 @@ const settingIdleMinutes = document.getElementById("setting-idle-minutes");
 const settingThrottleMinDelayS = document.getElementById("setting-throttle-min-delay-s");
 const settingThrottleJitterS = document.getElementById("setting-throttle-jitter-s");
 const settingThrottleCooldownMin = document.getElementById("setting-throttle-cooldown-min");
+const settingSchedulerEnabled = document.getElementById("setting-scheduler-enabled");
+const settingSchedulerInterval = document.getElementById("setting-scheduler-interval");
+const settingSchedulerRecheckDays = document.getElementById("setting-scheduler-recheck-days");
+const settingSchedulerSyncImap = document.getElementById("setting-scheduler-sync-imap");
+const settingSchedulerStatusText = document.getElementById("setting-scheduler-status-text");
+const schedulerRunNowButton = document.getElementById("btn-scheduler-run-now");
 const settingCooldownsRow = document.getElementById("setting-cooldowns-row");
 const settingCooldownsSummary = document.getElementById("setting-cooldowns-summary");
 const clearCooldownsButton = document.getElementById("btn-clear-cooldowns");
@@ -3710,8 +3752,32 @@ function populateSettingsForm(data) {
   setSourceBadge("setting-source-turnstile", src.turnstileSolverUrl);
   setSourceBadge("setting-source-paywall", src.allowPaywallBypass);
   setSourceBadge("setting-source-idle", src.sessionIdleMinutes);
+  setSourceBadge("setting-source-scheduler", src.scheduler);
   setSourceBadge("setting-source-throttle", src.brokerThrottle);
   setSourceBadge("setting-source-email", src.emailTransport);
+
+  const sched = eff.scheduler || {};
+  if (settingSchedulerEnabled) {
+    settingSchedulerEnabled.checked = Boolean(sched.enabled);
+  }
+  if (settingSchedulerInterval) {
+    const mins = String(sched.tickIntervalMinutes ?? 360);
+    const hasOption = Array.from(settingSchedulerInterval.options).some((opt) => opt.value === mins);
+    if (!hasOption) {
+      const customOpt = document.createElement("option");
+      customOpt.value = mins;
+      customOpt.textContent = `Custom (${mins} min)`;
+      settingSchedulerInterval.appendChild(customOpt);
+    }
+    settingSchedulerInterval.value = mins;
+  }
+  if (settingSchedulerRecheckDays) {
+    settingSchedulerRecheckDays.value = String(sched.recheckIntervalDays ?? 100);
+  }
+  if (settingSchedulerSyncImap) {
+    settingSchedulerSyncImap.checked = sched.syncImapReplies !== false;
+  }
+  renderSchedulerStatusLine(data?.schedulerState || null);
 
   const throttle = eff.brokerThrottle || {};
   if (settingThrottleMinDelayS) {
@@ -3815,6 +3881,89 @@ if (testTurnstileButton) {
   );
 }
 
+function renderSchedulerStatusLine(schedState) {
+  if (!settingSchedulerStatusText) return;
+  if (!schedState) {
+    settingSchedulerStatusText.textContent = "Scheduler is off.";
+    return;
+  }
+  if (schedState.running) {
+    settingSchedulerStatusText.textContent = "Scheduled search-only check is currently running…";
+    return;
+  }
+  const parts = [];
+  if (schedState.enabled) {
+    parts.push(
+      schedState.nextTickAt
+        ? `Next check: ${new Date(schedState.nextTickAt).toLocaleString()}`
+        : "Enabled",
+    );
+  } else {
+    parts.push("Scheduler is off");
+  }
+  if (schedState.lastTick) {
+    const t = schedState.lastTick;
+    parts.push(
+      `Last: ${t.outcome} (${t.ranCount} checked, ${t.imapUpdatedCount} replies)`,
+    );
+  }
+  settingSchedulerStatusText.textContent = parts.join(" · ");
+}
+
+let schedulerPollTimer = null;
+
+function stopSchedulerPolling() {
+  if (schedulerPollTimer) {
+    clearTimeout(schedulerPollTimer);
+    schedulerPollTimer = null;
+  }
+}
+
+function scheduleSchedulerStatusPoll() {
+  stopSchedulerPolling();
+  schedulerPollTimer = setTimeout(async () => {
+    schedulerPollTimer = null;
+    try {
+      const res = await api("/api/scheduler");
+      renderSchedulerStatusLine(res.state || null);
+      await refreshSystemStatus({ probe: false });
+      if (res.state && res.state.running) {
+        scheduleSchedulerStatusPoll();
+      }
+    } catch {
+      // Stop polling cleanly on lock/error.
+    }
+  }, 1500);
+}
+
+if (schedulerRunNowButton) {
+  schedulerRunNowButton.addEventListener("click", async () => {
+    settingsError.hidden = true;
+    settingsFeedback.hidden = true;
+    schedulerRunNowButton.disabled = true;
+    const orig = schedulerRunNowButton.textContent;
+    schedulerRunNowButton.textContent = "Starting…";
+    try {
+      const res = await api("/api/scheduler/run-now", { method: "POST", body: JSON.stringify({}) });
+      renderSchedulerStatusLine(res.state || null);
+      settingsFeedback.className = "callout callout-info";
+      settingsFeedback.textContent =
+        "Started a search-only scheduled check pass in the background (never submits opt-outs automatically).";
+      settingsFeedback.hidden = false;
+      await refreshSystemStatus({ probe: false });
+      if (res.state && res.state.running) {
+        scheduleSchedulerStatusPoll();
+      }
+    } catch (err) {
+      settingsError.textContent = err.message;
+      settingsError.hidden = false;
+    } finally {
+      schedulerRunNowButton.disabled = false;
+      schedulerRunNowButton.textContent = orig;
+    }
+  });
+}
+
 function renderActiveCooldowns(cooldowns) {
   if (!settingCooldownsRow || !settingCooldownsSummary) return;
   if (!Array.isArray(cooldowns) || cooldowns.length === 0) {
@@ -3867,6 +4016,7 @@ if (settingsResetButton) {
           allowPaywallBypass: null,
           sessionIdleMinutes: null,
           brokerThrottle: null,
+          scheduler: null,
           emailTransport: null,
         }),
       });
@@ -3952,6 +4102,16 @@ if (settingsForm) {
         ? settingThrottleCooldownMin.value
         : 30,
     );
+    const schedulerTickMinutes = Number(
+      settingSchedulerInterval && settingSchedulerInterval.value !== ""
+        ? settingSchedulerInterval.value
+        : 360,
+    );
+    const schedulerRecheckDays = Number(
+      settingSchedulerRecheckDays && settingSchedulerRecheckDays.value !== ""
+        ? settingSchedulerRecheckDays.value
+        : 100,
+    );
     const emailTransport = collectEmailTransportDraft();
     try {
       const data = await api("/api/settings", {
@@ -3967,6 +4127,12 @@ if (settingsForm) {
             minDelayMs: Math.round(minDelaySec * 1000),
             jitterMs: Math.round(jitterSec * 1000),
             cooldownMinutes: Math.round(cooldownMin),
+          },
+          scheduler: {
+            enabled: Boolean(settingSchedulerEnabled && settingSchedulerEnabled.checked),
+            tickIntervalMinutes: Math.round(schedulerTickMinutes),
+            recheckIntervalDays: Math.round(schedulerRecheckDays),
+            syncImapReplies: Boolean(!settingSchedulerSyncImap || settingSchedulerSyncImap.checked),
           },
           ...(emailTransport !== null ? { emailTransport } : {}),
         }),

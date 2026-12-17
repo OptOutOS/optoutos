@@ -204,6 +204,21 @@ export const BrokerThrottleSettingsSchema = z.object({
 
 export type BrokerThrottleSettings = z.infer<typeof BrokerThrottleSettingsSchema>;
 
+export const SchedulerSettingsSchema = z.object({
+  /** Opt-in built-in recurring search-only re-scan scheduler (default: false). */
+  enabled: z.boolean().optional(),
+  /** Minutes between automatic due-check wakeups (15 min – 7 days; default: 360 = 6h). */
+  tickIntervalMinutes: z.number().int().min(15).max(10_080).optional(),
+  /** Household override for broker re-check cadence in days (7 – 365; default: 100). */
+  recheckIntervalDays: z.number().int().min(7).max(365).optional(),
+  /** Also sync IMAPS broker email replies during scheduled ticks when IMAPS is configured. */
+  syncImapReplies: z.boolean().optional(),
+  /** Optional allowlist of Tier A broker IDs; empty/omitted checks all non-excluded live adapters. */
+  includeBrokerIds: z.array(z.string().trim().min(1).max(80)).max(64).optional(),
+});
+
+export type SchedulerSettings = z.infer<typeof SchedulerSettingsSchema>;
+
 export const HouseholdSettingsSchema = z.object({
   builtinSolverEnabled: z.boolean().optional(),
   flaresolverrUrl: z.string().trim().max(256).optional(),
@@ -213,6 +228,7 @@ export const HouseholdSettingsSchema = z.object({
   sessionIdleMinutes: z.number().int().min(0).max(1440).optional(),
   emailTransport: EmailTransportSettingsSchema.optional(),
   brokerThrottle: BrokerThrottleSettingsSchema.optional(),
+  scheduler: SchedulerSettingsSchema.optional(),
 });
 
 export type HouseholdSettings = z.infer<typeof HouseholdSettingsSchema>;

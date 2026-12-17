@@ -87,12 +87,15 @@ import {
   personToPiiProfile,
   type BrokerEmailRequest,
   type BrokerThrottleSettingsPatch,
+  type SchedulerSettingsPatch,
   type EmailRequestState,
   type Household,
   type HouseholdSettings,
   type HouseholdSettingsPatch,
   type PersonRecord,
   BrokerThrottler,
+  InAppScheduler,
+  countDueBrokerPairs,
   getBrokerAdapter,
   runBrokersForPerson,
   JsonlRunLogger,
@@ -181,7 +184,7 @@ export interface WebServerOptions {
    * tests to avoid launching Chromium). Defaults to launching headless
    * Chromium per run and closing it in a finally block.
    */
-  withBrowserPage?: <T>(fn: (page: Page) => Promise<T>) => Promise<T>;
+  withBrowserPage?: <T>(fn: (page: Page) => Promise<T>, signal?: AbortSignal) => Promise<T>;
   /** Override broker adapter lookup in tests; defaults to getBrokerAdapter. */
   getAdapter?: (brokerId: string) => BrokerAdapter | undefined;
   /**
@@ -214,6 +217,8 @@ export interface WebServerOptions {
   throttler?: BrokerThrottler;
   /** Optional MCP Streamable HTTP endpoint configuration override (defaults to env; OFF by default). */
   mcp?: Partial<McpHttpConfig>;
+  /** Internal lifecycle hook invoked with a shutdown callback to stop background timers cleanly. */
+  onRegisterCleanup?: (cleanup: () => void) => void;
 }
 
 function isZodError(err: unknown): err is { issues: Array<{ path?: unknown[]; message?: string }> } {
@@ -234,12 +239,29 @@ function formatZodError(err: { issues: Array<{ path?: unknown[]; message?: strin
     .join("; ");
 }
 
-async function defaultWithBrowserPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
+async function defaultWithBrowserPage<T>(
+  fn: (page: Page) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) {
+    throw new Error("Browser run aborted.");
+  }
   const session = await launchStealthBrowserPage();
+  const onAbort = () => {
+    void session.close().catch(() => undefined);
+  };
+  if (signal) {
+    if (signal.aborted) {
+      await session.close();
+      throw new Error("Browser run aborted.");
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
   try {
     return await fn(session.page);
   } finally {
-    await session.close();
+    signal?.removeEventListener("abort", onAbort);
+    await session.close().catch(() => undefined);
   }
 }
 
@@ -287,8 +309,11 @@ async function probeFlareSolverr(url: string): Promise<boolean> {
  */
 export function buildServer(options: WebServerOptions = {}): Hono {
   const app = new Hono();
-  const passphraseSession = new InMemoryPassphraseSession();
+  const passphraseSession = new InMemoryPassphraseSession({
+    onAutoLock: () => lockSession("idle_timeout"),
+  });
   let bwsUnlocked = false;
+  let unlockGeneration = 0;
   let sessionToken: string | null = null;
   let lastActivityAt: number | null = null;
   const runJobs = new Map<string, RunJobRecord>();
@@ -338,7 +363,21 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       ? Math.round(sessionIdleTimeoutMs / 60_000)
       : 0;
 
-  function applyRuntimeSettings(nextSaved: HouseholdSettings | undefined): void {
+  function applyRuntimeSettings(
+    nextSaved: HouseholdSettings | undefined,
+    expectedGeneration?: number,
+  ): void {
+    // Reject late-arriving async settings loads/writes from an earlier (now-locked) session.
+    if (
+      expectedGeneration !== undefined &&
+      (expectedGeneration !== unlockGeneration || !isSessionUnlocked())
+    ) {
+      return;
+    }
+    const unlocked = isSessionUnlocked();
+    if (nextSaved !== undefined && !unlocked) {
+      return;
+    }
     savedSettings = nextSaved;
     const effective = resolveEffectiveSettings(savedSettings, process.env, defaultIdleMinutes);
     if (savedSettings?.sessionIdleMinutes !== undefined) {
@@ -348,6 +387,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     }
     idleTimeoutMinutes =
       sessionIdleTimeoutMs > 0 ? Math.round(sessionIdleTimeoutMs / 60_000) : 0;
+    passphraseSession.setIdleTimeoutMs(sessionIdleTimeoutMs);
 
     setRuntimeBuiltinSolverConfig(
       savedSettings?.builtinSolverEnabled !== undefined
@@ -372,6 +412,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     if (!options.throttler || savedSettings?.brokerThrottle) {
       brokerThrottler.updateConfig(effective.brokerThrottle);
     }
+    if (unlocked) {
+      inAppScheduler.configure(effective.scheduler);
+    } else {
+      inAppScheduler.stop();
+    }
   }
 
   function isSessionUnlocked(): boolean {
@@ -382,9 +427,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   function lockSession(reason: "manual" | "idle_timeout"): void {
     const wasUnlocked = isSessionUnlocked();
     const expiredMinutes = idleTimeoutMinutes || DEFAULT_SESSION_IDLE_MINUTES;
+    unlockGeneration += 1;
+    inAppScheduler.stop();
     activeRunController?.abort();
     activeRunController = null;
-    activeRunId = null;
+    if (activeRunId !== "scheduler") {
+      activeRunId = null;
+    }
     passphraseSession.lock();
     bwsUnlocked = false;
     sessionToken = null;
@@ -399,10 +448,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     }
   }
 
-  function checkIdleTimeout(): void {
+  function checkIdleTimeout(opts: { isBackgroundCheck?: boolean } = {}): void {
     if (!isSessionUnlocked() || sessionIdleTimeoutMs <= 0) return;
-    // Pause inactivity expiration while a broker run is actively executing.
-    if (activeRunId !== null) {
+    // Pause inactivity expiration while an interactive broker run is actively executing.
+    // Background scheduler timer checks MUST enforce idle expiry rather than extending it.
+    if (!opts.isBackgroundCheck && activeRunId !== null && activeRunId !== "scheduler") {
       lastActivityAt = now();
       return;
     }
@@ -440,6 +490,35 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   const allowedOrigin = parseAllowedOrigin(
     options.allowedOrigin ?? process.env.OPTOUTOS_ALLOWED_ORIGIN,
   );
+
+  const inAppScheduler = new InAppScheduler({
+    getContext: () => {
+      checkIdleTimeout({ isBackgroundCheck: true });
+      return resolveHouseholdContext();
+    },
+    isRunBusy: () => activeRunId !== null,
+    onRunStart: () => {
+      if (activeRunId === null) activeRunId = "scheduler";
+    },
+    onRunEnd: () => {
+      if (activeRunId === "scheduler") activeRunId = null;
+    },
+    resolveAdapters: (includeBrokerIds) => {
+      const ids = includeBrokerIds.length > 0 ? includeBrokerIds : listBrokerIds();
+      return ids
+        .map((id) => resolveAdapter(id))
+        .filter((a): a is BrokerAdapter => Boolean(a));
+    },
+    withBrowserPage,
+    serializeSave: withStoreWriteLock,
+    throttler: brokerThrottler,
+    defaultIdleMinutes,
+    fetchImapRepliesFn: options.fetchImapRepliesFn,
+    now: () => new Date(now()),
+  });
+  options.onRegisterCleanup?.(() => {
+    inAppScheduler.stop();
+  });
 
   // Hardened response headers (DISA ASD STIG V-222602, V-222609, V-222606, V-222600).
   app.use("/*", async (c, next) => {
@@ -521,12 +600,34 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     }
   }
 
+  function wrapRevocableStore(inner: PeopleStore, boundGeneration: number): PeopleStore {
+    const assertActive = () => {
+      if (boundGeneration !== unlockGeneration || !isSessionUnlocked()) {
+        throw new Error("Household store session was locked.");
+      }
+    };
+    return {
+      name: inner.name,
+      async load() {
+        assertActive();
+        const household = await inner.load();
+        assertActive();
+        return household;
+      },
+      async save(household) {
+        assertActive();
+        await inner.save(household);
+      },
+    };
+  }
+
   function resolveHouseholdContext(): { store: PeopleStore; logPath: string } | null {
+    const boundGeneration = unlockGeneration;
     const source = resolveUnlockSource();
     if (source.kind === "bws") {
       if (!bwsUnlocked) return null;
       return {
-        store: createBwsStore(source.secretId),
+        store: wrapRevocableStore(createBwsStore(source.secretId), boundGeneration),
         logPath: runLogPathFor({ kind: "bws", secretId: source.secretId }),
       };
     }
@@ -534,7 +635,10 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const storePath = process.env.OPTOUTOS_WEB_STORE_PATH;
     if (!storePath) return null;
     return {
-      store: new LocalEncryptedFileStore(storePath, passphraseSession.getPassphrase()),
+      store: wrapRevocableStore(
+        new LocalEncryptedFileStore(storePath, passphraseSession.getPassphrase()),
+        boundGeneration,
+      ),
       logPath: runLogPathFor({ kind: "local-file", path: storePath }),
     };
   }
@@ -586,6 +690,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const builtinSolverUnavailableReason = getBuiltinSolverUnavailableReason() ?? null;
     const builtinSolverAvailable = builtinSolverUnavailableReason === null;
 
+    const unlocked = isSessionUnlocked();
+    const schedState = inAppScheduler.getState();
+
     return c.json({
       builtinSolverEnabled,
       builtinSolverAvailable,
@@ -598,11 +705,95 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       paywallBypassEnabled: effective.allowPaywallBypass,
       sessionIdleMinutes: effective.sessionIdleMinutes,
       brokerThrottle: effective.brokerThrottle,
-      activeCooldowns: isSessionUnlocked() ? brokerThrottler.getActiveCooldowns() : [],
+      activeCooldowns: unlocked ? brokerThrottler.getActiveCooldowns() : [],
       registeredBrokersCount: listBrokerIds().length,
       tierBCatalogCount: loadBundledTierBCatalog().recordCount,
       activeRunId,
+      scheduler: unlocked
+        ? {
+            enabled: schedState.enabled,
+            running: schedState.running,
+            tickIntervalMinutes: schedState.tickIntervalMinutes,
+            recheckIntervalDays: schedState.recheckIntervalDays,
+            syncImapReplies: schedState.syncImapReplies,
+            nextTickAt: schedState.nextTickAt,
+            lastOutcome: schedState.lastTick?.outcome ?? null,
+            lastCompletedAt: schedState.lastTick?.completedAt ?? null,
+          }
+        : {
+            enabled: false,
+            running: false,
+            tickIntervalMinutes: effective.scheduler.tickIntervalMinutes,
+            recheckIntervalDays: effective.scheduler.recheckIntervalDays,
+            syncImapReplies: effective.scheduler.syncImapReplies,
+            nextTickAt: null,
+            lastOutcome: null,
+            lastCompletedAt: null,
+          },
     });
+  });
+
+  app.get("/api/scheduler", async (c) => {
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+    let household: Household;
+    try {
+      household = await ctx.store.load();
+    } catch {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      throw new Error("Failed to load household store.");
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    const effective = resolveEffectiveSettings(
+      household.settings,
+      process.env,
+      defaultIdleMinutes,
+    );
+    const allIds = listBrokerIds();
+    const activeIds =
+      effective.scheduler.includeBrokerIds.length > 0
+        ? allIds.filter((id) => effective.scheduler.includeBrokerIds.includes(id))
+        : allIds;
+    const duePairsCount = countDueBrokerPairs(
+      household,
+      activeIds,
+      new Date(now()),
+      effective.scheduler.recheckIntervalDays,
+    );
+    return c.json({
+      state: inAppScheduler.getState(),
+      effective: effective.scheduler,
+      duePairsCount,
+    });
+  });
+
+  app.post("/api/scheduler/run-now", (c) => {
+    const result = inAppScheduler.startManualRun();
+    if (!result.started) {
+      if (result.reason === "locked") {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      return c.json(
+        {
+          error: "A run is already in progress. Wait for it to finish before starting scheduled checks.",
+          activeRunId,
+        },
+        409,
+      );
+    }
+    void result.promise;
+    return c.json(
+      {
+        started: true,
+        state: inAppScheduler.getState(),
+      },
+      202,
+    );
   });
 
   app.post("/api/system/cooldowns/reset", async (c) => {
@@ -627,19 +818,33 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   app.get("/api/settings", async (c) => {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
-    const stored = await getHouseholdSettings(ctx.store);
-    applyRuntimeSettings(stored);
+    const gen = unlockGeneration;
+    let stored: HouseholdSettings | undefined;
+    try {
+      stored = await getHouseholdSettings(ctx.store);
+    } catch {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      throw new Error("Failed to read household settings.");
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    applyRuntimeSettings(stored, gen);
     return c.json({
       saved: sanitizeHouseholdSettingsForClient(stored),
       effective: resolveEffectiveSettings(stored, process.env, defaultIdleMinutes),
       mailPresets: MAIL_PROVIDER_PRESETS,
       activeCooldowns: brokerThrottler.getActiveCooldowns(),
+      schedulerState: inAppScheduler.getState(),
     });
   });
 
   app.put("/api/settings", async (c) => {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
     const parsed = await c.req.json<unknown>().catch(() => undefined);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return c.json({ error: "Invalid JSON body." }, 400);
@@ -766,18 +971,109 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         return c.json({ error: "brokerThrottle must be an object or null." }, 400);
       }
     }
+    if ("scheduler" in raw) {
+      if (raw.scheduler === null) {
+        patch.scheduler = null;
+      } else if (typeof raw.scheduler === "object" && !Array.isArray(raw.scheduler)) {
+        const sc = raw.scheduler as Record<string, unknown>;
+        const sPatch: SchedulerSettingsPatch = {};
+        if ("enabled" in sc) {
+          if (sc.enabled !== null && typeof sc.enabled !== "boolean") {
+            return c.json({ error: "scheduler.enabled must be a boolean or null." }, 400);
+          }
+          sPatch.enabled = sc.enabled;
+        }
+        if ("tickIntervalMinutes" in sc) {
+          if (
+            sc.tickIntervalMinutes !== null &&
+            (typeof sc.tickIntervalMinutes !== "number" ||
+              !Number.isInteger(sc.tickIntervalMinutes) ||
+              sc.tickIntervalMinutes < 15 ||
+              sc.tickIntervalMinutes > 10_080)
+          ) {
+            return c.json(
+              { error: "scheduler.tickIntervalMinutes must be an integer between 15 and 10080 (or null)." },
+              400,
+            );
+          }
+          sPatch.tickIntervalMinutes = sc.tickIntervalMinutes;
+        }
+        if ("recheckIntervalDays" in sc) {
+          if (
+            sc.recheckIntervalDays !== null &&
+            (typeof sc.recheckIntervalDays !== "number" ||
+              !Number.isInteger(sc.recheckIntervalDays) ||
+              sc.recheckIntervalDays < 7 ||
+              sc.recheckIntervalDays > 365)
+          ) {
+            return c.json(
+              { error: "scheduler.recheckIntervalDays must be an integer between 7 and 365 (or null)." },
+              400,
+            );
+          }
+          sPatch.recheckIntervalDays = sc.recheckIntervalDays;
+        }
+        if ("syncImapReplies" in sc) {
+          if (sc.syncImapReplies !== null && typeof sc.syncImapReplies !== "boolean") {
+            return c.json({ error: "scheduler.syncImapReplies must be a boolean or null." }, 400);
+          }
+          sPatch.syncImapReplies = sc.syncImapReplies;
+        }
+        if ("includeBrokerIds" in sc) {
+          if (sc.includeBrokerIds === null) {
+            sPatch.includeBrokerIds = null;
+          } else if (
+            Array.isArray(sc.includeBrokerIds) &&
+            sc.includeBrokerIds.every((id) => typeof id === "string")
+          ) {
+            const knownIds = new Set(listBrokerIds());
+            const normalized = Array.from(
+              new Set(sc.includeBrokerIds.map((id) => id.trim()).filter(Boolean)),
+            );
+            const unknown = normalized.filter((id) => !knownIds.has(id));
+            if (unknown.length > 0) {
+              return c.json(
+                { error: `Unknown Tier A broker ID(s) in scheduler.includeBrokerIds: ${unknown.join(", ")}` },
+                400,
+              );
+            }
+            sPatch.includeBrokerIds = normalized;
+          } else {
+            return c.json(
+              { error: "scheduler.includeBrokerIds must be an array of Tier A broker ID strings or null." },
+              400,
+            );
+          }
+        }
+        patch.scheduler = sPatch;
+      } else {
+        return c.json({ error: "scheduler must be an object or null." }, 400);
+      }
+    }
 
     try {
-      const updated = await updateHouseholdSettings(ctx.store, patch);
-      applyRuntimeSettings(updated);
+      const updated = await withStoreWriteLock(async () => {
+        if (gen !== unlockGeneration || !isSessionUnlocked()) {
+          throw new Error("Household store session was locked.");
+        }
+        return updateHouseholdSettings(ctx.store, patch);
+      });
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      applyRuntimeSettings(updated, gen);
       return c.json({
         saved: sanitizeHouseholdSettingsForClient(updated),
         effective: resolveEffectiveSettings(updated, process.env, defaultIdleMinutes),
         mailPresets: MAIL_PROVIDER_PRESETS,
         activeCooldowns: brokerThrottler.getActiveCooldowns(),
+        schedulerState: inAppScheduler.getState(),
       });
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      return c.json({ error: sanitizeErrorText(err instanceof Error ? err.message : String(err)) }, 400);
     }
   });
 
@@ -1027,10 +1323,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
       unlockFailedAttempts = 0;
       unlockLockedUntil = 0;
+      unlockGeneration += 1;
       bwsUnlocked = true;
       sessionToken = randomBytes(32).toString("base64url");
       lastActivityAt = now();
-      applyRuntimeSettings(loadedSettings);
+      applyRuntimeSettings(loadedSettings, unlockGeneration);
       c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, isSecureCookie));
       return c.json({ locked: false });
     }
@@ -1066,10 +1363,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
     unlockFailedAttempts = 0;
     unlockLockedUntil = 0;
+    unlockGeneration += 1;
     passphraseSession.unlock(passphrase);
     sessionToken = randomBytes(32).toString("base64url");
     lastActivityAt = now();
-    applyRuntimeSettings(loadedSettings);
+    applyRuntimeSettings(loadedSettings, unlockGeneration);
     c.header("Set-Cookie", buildSessionCookieHeader(sessionToken, isSecureCookie));
     return c.json({ locked: false });
   });
@@ -2617,11 +2915,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       return c.json({ error: "Person not found" }, 404);
     }
 
-    if (activeRunId !== null) {
+    if (activeRunId !== null || inAppScheduler.isRunning()) {
       return c.json(
         {
           error: "A run is already in progress. Wait for it to finish before starting another.",
-          activeRunId,
+          activeRunId: activeRunId ?? "scheduler",
         },
         409,
       );
@@ -2734,19 +3032,31 @@ export function start(
 ): ServerType {
   const enableHsts = options?.enableHsts ?? Boolean(tls?.enabled && tls.source === "custom");
   const tlsEnabled = options?.tlsEnabled ?? Boolean(tls?.enabled);
-  const app = buildServer({ ...options, enableHsts, tlsEnabled });
-  if (tls?.enabled) {
-    return serve({
-      fetch: app.fetch,
-      port,
-      hostname,
-      createServer: createHttpsServer,
-      serverOptions: {
-        key: tls.key,
-        cert: tls.cert,
-        minVersion: "TLSv1.2",
-      },
-    });
-  }
-  return serve({ fetch: app.fetch, port, hostname });
+  let cleanup: (() => void) | undefined;
+  const app = buildServer({
+    ...options,
+    enableHsts,
+    tlsEnabled,
+    onRegisterCleanup: (fn) => {
+      cleanup = fn;
+      options?.onRegisterCleanup?.(fn);
+    },
+  });
+  const server = tls?.enabled
+    ? serve({
+        fetch: app.fetch,
+        port,
+        hostname,
+        createServer: createHttpsServer,
+        serverOptions: {
+          key: tls.key,
+          cert: tls.cert,
+          minVersion: "TLSv1.2",
+        },
+      })
+    : serve({ fetch: app.fetch, port, hostname });
+  server.on("close", () => {
+    cleanup?.();
+  });
+  return server;
 }
