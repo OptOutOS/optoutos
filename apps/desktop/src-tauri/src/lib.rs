@@ -54,8 +54,9 @@ pub fn parse_readiness_line(line: &str) -> Result<u16, String> {
 /// Classifies every WebView navigation or popup request against our strict
 /// single-origin loopback boundary.
 /// - Local navigation is permitted ONLY to `http://127.0.0.1:<allowed_port>`.
-/// - External browser handoff via `tauri-plugin-opener` is permitted ONLY for
-///   validated non-loopback `https://` URLs (broker portals, regulator links).
+/// - External handoff via `tauri-plugin-opener` is permitted ONLY for:
+///   - validated non-loopback `https://` URLs (broker portals, regulator links), and
+///   - well-formed `mailto:` links with a non-empty recipient (zero-credential opt-out drafts).
 /// - Every other scheme (`file:`, `javascript:`, `data:`, `http://` external,
 ///   `localhost` or other loopback ports) is blocked fail-closed.
 pub fn classify_navigation(url: &Url, allowed_port: u16) -> NavigationDecision {
@@ -77,6 +78,17 @@ pub fn classify_navigation(url: &Url, allowed_port: u16) -> NavigationDecision {
             }
             _ => NavigationDecision::Block,
         },
+        "mailto" => {
+            let recipient = url.path().trim();
+            let valid_recipient = !recipient.is_empty()
+                && recipient.contains('@')
+                && !url.as_str().chars().any(|c| c.is_control());
+            if valid_recipient {
+                NavigationDecision::OpenExternalBrowser
+            } else {
+                NavigationDecision::Block
+            }
+        }
         _ => NavigationDecision::Block,
     }
 }
@@ -375,14 +387,21 @@ impl ChildSupervisor {
         }
 
         let deadline = Instant::now() + SHUTDOWN_GRACE_PERIOD;
+        let mut leader_exited = false;
         while Instant::now() < deadline {
             match managed.child.try_wait() {
-                Ok(Some(_)) => return,
+                Ok(Some(_)) => {
+                    leader_exited = true;
+                    break;
+                }
                 Ok(None) => std::thread::sleep(Duration::from_millis(50)),
                 Err(_) => break,
             }
         }
 
+        // Always terminate any remaining members of the child's process group on Unix,
+        // even if the Node leader exited cleanly after SIGTERM (prevents orphaned
+        // Chromium/solver descendants). ESRCH when the group is already empty is harmless.
         #[cfg(unix)]
         {
             let pgid = managed.child.id() as libc::pid_t;
@@ -393,8 +412,10 @@ impl ChildSupervisor {
             }
         }
 
-        let _ = managed.child.kill();
-        let _ = managed.child.wait();
+        if !leader_exited {
+            let _ = managed.child.kill();
+            let _ = managed.child.wait();
+        }
         // On Windows, dropping `managed._job` closes the Job Object handle and
         // immediately terminates any remaining descendant processes.
     }
@@ -411,7 +432,12 @@ fn ensure_private_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| {
+            format!(
+                "Failed to enforce owner-only 0700 permissions on app data directory ({}): {e}",
+                dir.display()
+            )
+        })?;
     }
 
     Ok(dir)
@@ -633,18 +659,26 @@ mod tests {
             NavigationDecision::Block
         );
 
-        // Broker opt-out portals & regulator links open in the user's system browser.
+        // Broker opt-out portals, regulator links, and zero-credential mailto drafts open externally.
         let broker_portal = Url::parse("https://www.spokeo.com/optout").unwrap();
         assert_eq!(
             classify_navigation(&broker_portal, allowed_port),
             NavigationDecision::OpenExternalBrowser
         );
+        let mailto_draft =
+            Url::parse("mailto:privacy@example.com?subject=Statutory%20Deletion%20Request").unwrap();
+        assert_eq!(
+            classify_navigation(&mailto_draft, allowed_port),
+            NavigationDecision::OpenExternalBrowser
+        );
 
-        // Dangerous schemes, external plaintext HTTP, and HTTPS loopback are blocked.
+        // Dangerous schemes, malformed mailto, external plaintext HTTP, and HTTPS loopback are blocked.
         for blocked in [
             "http://example.com/optout",
             "https://127.0.0.1:51923/",
             "https://localhost/admin",
+            "mailto:",
+            "mailto:not-an-address",
             "file:///etc/passwd",
             "javascript:alert(1)",
             "data:text/html,<h1>x</h1>",

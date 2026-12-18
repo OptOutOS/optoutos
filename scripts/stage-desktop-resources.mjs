@@ -296,11 +296,25 @@ function stageAppResources({ nodeBinary, skipNpmInstall }) {
   });
 
   if (!skipNpmInstall) {
-    const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-    execFileSync(npmCmd, ["ci", "--omit=dev", "--ignore-scripts"], {
-      cwd: appDir,
-      stdio: "inherit",
-    });
+    // Invoke npm's JS entrypoint directly via Node so Windows Node 22+ never hits
+    // CVE-2024-27980's `spawnSync npm.cmd EINVAL` without enabling `shell: true`.
+    const candidateNpmClis = [
+      process.env.npm_execpath,
+      join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js"),
+      join(dirname(process.execPath), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+    ].filter((p) => typeof p === "string" && p.endsWith(".js") && existsSync(p));
+
+    if (candidateNpmClis.length > 0) {
+      execFileSync(process.execPath, [candidateNpmClis[0], "ci", "--omit=dev", "--ignore-scripts"], {
+        cwd: appDir,
+        stdio: "inherit",
+      });
+    } else {
+      execFileSync("npm", ["ci", "--omit=dev", "--ignore-scripts"], {
+        cwd: appDir,
+        stdio: "inherit",
+      });
+    }
   }
 
   if (nodeBinary) {

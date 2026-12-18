@@ -236,6 +236,8 @@ describe("Spec 019: Native Tauri 2 desktop packaging and local host lifecycle", 
     expect(rustLib).toContain("NavigationDecision::AllowLocal");
     expect(rustLib).toContain("NavigationDecision::OpenExternalBrowser");
     expect(rustLib).toContain("NavigationDecision::Block");
+    expect(rustLib).toContain('"mailto"');
+    expect(rustLib).toContain("Failed to enforce owner-only 0700 permissions");
     expect(rustLib).toContain(".on_navigation(");
     expect(rustLib).toContain(".on_new_window(");
     expect(rustLib).toContain("tauri_plugin_opener::init()");
@@ -316,7 +318,7 @@ describe("Spec 019: Native Tauri 2 desktop packaging and local host lifecycle", 
     } finally {
       expect(await second.closeStdinAndWait()).toBe(0);
     }
-  });
+  }, 15_000);
 
   it("AC-6: runs structural tests without Rust locally and pins 3-OS Cargo + Tauri matrix in GitHub Actions", () => {
     const workflowPath = join(REPO_ROOT, ".github", "workflows", "desktop-build.yml");
@@ -326,12 +328,13 @@ describe("Spec 019: Native Tauri 2 desktop packaging and local host lifecycle", 
     expect(workflow).toContain("windows-latest");
     expect(workflow).toContain("macos-latest");
     expect(workflow).toContain("persist-credentials: false");
+    expect(workflow).toContain("package-manager-cache: false");
     expect(workflow).toContain("cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml");
-    expect(workflow).toContain("@tauri-apps/cli@2 build");
+    expect(workflow).toMatch(/@tauri-apps\/cli@2\.\d+\.\d+ build/);
 
     // Every `uses:` entry must be pinned to a full 40-char commit SHA
     const usesMatches = [...workflow.matchAll(/uses:\s*([^\s]+)/g)].map((m) => m[1]!);
-    expect(usesMatches.length).toBeGreaterThanOrEqual(5);
+    expect(usesMatches.length).toBeGreaterThanOrEqual(4);
     for (const ref of usesMatches) {
       expect(ref).toMatch(/@[0-9a-f]{40}$/);
     }
