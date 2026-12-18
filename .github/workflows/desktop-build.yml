@@ -91,6 +91,7 @@ jobs:
         shell: bash
         env:
           NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           cd apps/desktop/src-tauri
           npx --yes @tauri-apps/cli@2.13.1 build
