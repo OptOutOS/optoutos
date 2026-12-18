@@ -20,6 +20,7 @@
     "release:preview": "node scripts/cut-release.mjs",
     "release:prepare": "node scripts/cut-release.mjs --apply",
     "test": "npm run test --workspaces --if-present",
+    "test:coverage": "npm run test --workspaces --if-present -- --coverage",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "verify": "npm run build && npm run lint && npm run typecheck && npm test && node --check apps/web/public/app.js && node --check apps/web/public/directory.js && node --check apps/web/public/consumer-ux.js && node --check scripts/build-site.mjs && node --check scripts/catalog-integrity.mjs && node --check scripts/cut-release.mjs && node --check scripts/stage-desktop-resources.mjs && node --check site/src/assets/site.js",
@@ -28,6 +29,7 @@
   "devDependencies": {
     "@rslint/core": "^0.11.0",
     "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "^5.1.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },

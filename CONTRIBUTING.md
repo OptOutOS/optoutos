@@ -103,15 +103,13 @@ Any change to a `packages/core/src/brokers/*.ts` adapter must be backed by
 - Document what you verified and when, directly in the adapter's docstring and
   `docs/BROKER_STATUS.md`.
 
-## Code Style
+## Coding Standards & Style (`[coding_standards]`, `[coding_standards_enforced]`)
 
-- TypeScript, strict mode. Per-package Rslint (typescript-go native,
-  ESLint-compatible flat config — see `rslint.shared.ts`) is enforced in CI
-  alongside `packages/core/src/architecture-harness.test.ts`.
-- No `any` without a `// eslint-disable-next-line` comment explaining why
-  (Rslint understands ESLint-style disable comments).
-- PII is never logged. Loggers, error messages, and evidence objects must not
-  contain raw PII fields — see `SECURITY.md`.
+- **TypeScript strict mode:** All workspaces compile with `"strict": true` (`tsc --noEmit`).
+- **Automated linter (`rslint.shared.ts`):** Per-package Rslint (`@rslint/core`, 69 active rules across TypeScript workspaces) is enforced in `npm run verify` and CI alongside `packages/core/src/architecture-harness.test.ts` and `node --check` on plain JS assets/scripts.
+- **Statement coverage floor (`[test_statement_coverage80]`):** Both `@abrogare/core` and `@abrogare/web` enforce a **≥ 80% statement coverage** threshold via `@vitest/coverage-v8` (`npm run test:coverage`).
+- No `any` without a `// eslint-disable-next-line` comment explaining why (Rslint understands ESLint-style disable comments).
+- PII is never logged. Loggers, error messages, and evidence objects must not contain raw PII fields — see `SECURITY.md` and `docs/ASSURANCE_CASE.md`.
 - **OpenSSF Best Practices & OSPS Baseline:** Every PR must preserve our
   OpenSSF standards (`docs/OPENSSF_COMPLIANCE.md`, `docs/AI_SDLC.md`): top-level
   `permissions: {}` and 40-char SHA pins in workflows, `@sha256:`-pinned

@@ -133,6 +133,9 @@ jobs:
       - name: Build, lint, typecheck, test, and frontend syntax check (all workspaces)
         run: npm run verify
 
+      - name: Enforce >=80% statement coverage floor (OpenSSF Silver [test_statement_coverage80])
+        run: npm run test:coverage
+
   docker:
     name: Docker Image Build & Smoke Test
     runs-on: ubuntu-latest
