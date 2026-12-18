@@ -14,7 +14,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCatalogIntegrityAudit } from "./catalog-integrity.mjs";
@@ -216,14 +216,34 @@ export function bumpWorkspaceVersions(version, repoRoot = REPO_ROOT) {
   }
 }
 
+export function verifyWorkspaceVersions(version, repoRoot = REPO_ROOT) {
+  if (!SEMVER_RE.test(version)) {
+    throw new Error(`Invalid SemVer version: "${version}"`);
+  }
+  for (const rel of WORKSPACE_PACKAGE_FILES) {
+    const abs = resolve(repoRoot, rel);
+    const pkg = JSON.parse(readFileSync(abs, "utf8"));
+    if (pkg.version !== version) {
+      throw new Error(
+        `${rel} has version ${pkg.version}; run "npm run release:prepare -- --version ${version}" via PR first.`,
+      );
+    }
+  }
+}
+
 export function prependChangelog(notesMarkdown, repoRoot = REPO_ROOT) {
   const changelogPath = resolve(repoRoot, "CHANGELOG.md");
   const header = "# Changelog\n\nAll notable releases of **Abrogare** are documented in this ledger.\n\n";
-  if (!existsSync(changelogPath)) {
+  let existing = "";
+  try {
+    existing = readFileSync(changelogPath, "utf8");
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") throw err;
+  }
+  if (!existing) {
     writeFileSync(changelogPath, `${header}${notesMarkdown}\n`, "utf8");
     return;
   }
-  const existing = readFileSync(changelogPath, "utf8");
   const bodyWithoutHeader = existing.replace(/^# Changelog[\s\S]*?(?=^## )/m, "");
   writeFileSync(changelogPath, `${header}${notesMarkdown}\n${bodyWithoutHeader}`, "utf8");
 }
@@ -232,19 +252,29 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const argv = process.argv.slice(2);
   let version = "";
   let apply = false;
+  let verifyOnly = false;
   let notesOut = "";
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--version" && argv[i + 1]) {
       version = argv[++i].replace(/^v/, "");
     } else if (argv[i] === "--apply") {
       apply = true;
+    } else if (argv[i] === "--verify-version") {
+      verifyOnly = true;
     } else if (argv[i] === "--notes-out" && argv[i + 1]) {
       notesOut = argv[++i];
     }
   }
   if (!SEMVER_RE.test(version)) {
-    console.error("Usage: node scripts/cut-release.mjs --version <X.Y.Z> [--apply] [--notes-out <file>]");
+    console.error(
+      "Usage: node scripts/cut-release.mjs --version <X.Y.Z> [--apply|--verify-version] [--notes-out <file>]",
+    );
     process.exit(1);
+  }
+  if (verifyOnly) {
+    verifyWorkspaceVersions(version);
+    console.log(`Verified lockstep version v${version} across all workspaces.`);
+    process.exit(0);
   }
   const previousTag = getPreviousTag();
   const commits = readGitCommits(previousTag);

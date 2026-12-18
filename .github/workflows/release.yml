@@ -41,21 +41,7 @@ jobs:
       - name: Validate SemVer input matches package.json on main
         env:
           INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const v = (process.env.INPUT_VERSION || "").replace(/^v/, "");
-            if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v)) {
-              throw new Error(`Invalid SemVer input: ${v}`);
-            }
-            for (const f of ["package.json", "packages/core/package.json", "apps/web/package.json"]) {
-              const pkg = JSON.parse(fs.readFileSync(f, "utf8"));
-              if (pkg.version !== v) {
-                throw new Error(`${f} has version ${pkg.version}; run "npm run release:prepare -- --version ${v}" via PR first.`);
-              }
-            }
-            console.log(`Verified lockstep version v${v} across all workspaces.`);
-          '
+        run: node scripts/cut-release.mjs --version "$INPUT_VERSION" --verify-version
 
       - name: Run full verification gate
         run: npm ci && npm run verify
