@@ -14,7 +14,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCatalogIntegrityAudit } from "./catalog-integrity.mjs";
@@ -208,6 +208,17 @@ function readGitCommits(sinceTag) {
 const OPTIONAL_TAURI_CONF = "apps/desktop/src-tauri/tauri.conf.json";
 const OPTIONAL_CARGO_TOML = "apps/desktop/src-tauri/Cargo.toml";
 
+function readOptionalFileUtf8(filePath) {
+  try {
+    return readFileSync(filePath, "utf8");
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+}
+
 export function bumpWorkspaceVersions(version, repoRoot = REPO_ROOT) {
   if (!SEMVER_RE.test(version)) {
     throw new Error(`Invalid SemVer version: "${version}"`);
@@ -219,15 +230,16 @@ export function bumpWorkspaceVersions(version, repoRoot = REPO_ROOT) {
     writeFileSync(abs, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
   }
   const tauriConfPath = resolve(repoRoot, OPTIONAL_TAURI_CONF);
-  if (existsSync(tauriConfPath)) {
-    const conf = JSON.parse(readFileSync(tauriConfPath, "utf8"));
+  const tauriRaw = readOptionalFileUtf8(tauriConfPath);
+  if (tauriRaw !== null) {
+    const conf = JSON.parse(tauriRaw);
     conf.version = version;
     writeFileSync(tauriConfPath, `${JSON.stringify(conf, null, 2)}\n`, "utf8");
   }
   const cargoTomlPath = resolve(repoRoot, OPTIONAL_CARGO_TOML);
-  if (existsSync(cargoTomlPath)) {
-    const raw = readFileSync(cargoTomlPath, "utf8");
-    const updated = raw.replace(/^(version\s*=\s*")([^"]+)(")/m, `$1${version}$3`);
+  const cargoRaw = readOptionalFileUtf8(cargoTomlPath);
+  if (cargoRaw !== null) {
+    const updated = cargoRaw.replace(/^(version\s*=\s*")([^"]+)(")/m, `$1${version}$3`);
     writeFileSync(cargoTomlPath, updated, "utf8");
   }
 }
@@ -246,16 +258,17 @@ export function verifyWorkspaceVersions(version, repoRoot = REPO_ROOT) {
     }
   }
   const tauriConfPath = resolve(repoRoot, OPTIONAL_TAURI_CONF);
-  if (existsSync(tauriConfPath)) {
-    const conf = JSON.parse(readFileSync(tauriConfPath, "utf8"));
+  const tauriRaw = readOptionalFileUtf8(tauriConfPath);
+  if (tauriRaw !== null) {
+    const conf = JSON.parse(tauriRaw);
     if (conf.version !== version) {
       throw new Error(`${OPTIONAL_TAURI_CONF} has version ${conf.version}; expected ${version}.`);
     }
   }
   const cargoTomlPath = resolve(repoRoot, OPTIONAL_CARGO_TOML);
-  if (existsSync(cargoTomlPath)) {
-    const raw = readFileSync(cargoTomlPath, "utf8");
-    const match = /^version\s*=\s*"([^"]+)"/m.exec(raw);
+  const cargoRaw = readOptionalFileUtf8(cargoTomlPath);
+  if (cargoRaw !== null) {
+    const match = /^version\s*=\s*"([^"]+)"/m.exec(cargoRaw);
     if (!match || match[1] !== version) {
       throw new Error(`${OPTIONAL_CARGO_TOML} has version ${match?.[1] ?? "missing"}; expected ${version}.`);
     }
