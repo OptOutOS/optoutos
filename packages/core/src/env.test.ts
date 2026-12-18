@@ -81,4 +81,26 @@ describe("readAppEnv & resolveDefaultDataDir (Spec 010 AC-1, AC-2, AC-5)", () =>
     // Both exist -> prefers ~/.abrogare
     expect(resolveDefaultDataDir(home, (p) => p === primary || p === legacy)).toBe(primary);
   });
+
+  it("AC-5 (Spec 019): honors ABROGARE_DATA_DIR (and legacy OPTOUTOS_DATA_DIR) before default home dirs", () => {
+    const home = join("virtual", "home", "user");
+    const customDir = join("virtual", "appdata", "org.abrogare.desktop");
+    const legacyCustom = join("virtual", "appdata", "legacy-optoutos");
+
+    expect(
+      resolveDefaultDataDir(home, () => true, { ABROGARE_DATA_DIR: customDir }),
+    ).toBe(customDir);
+    expect(
+      resolveDefaultDataDir(home, () => true, {
+        ABROGARE_DATA_DIR: customDir,
+        OPTOUTOS_DATA_DIR: legacyCustom,
+      }),
+    ).toBe(customDir);
+    expect(
+      resolveDefaultDataDir(home, () => true, { OPTOUTOS_DATA_DIR: legacyCustom }),
+    ).toBe(legacyCustom);
+    expect(
+      resolveDefaultDataDir(home, () => false, { ABROGARE_DATA_DIR: "   " }),
+    ).toBe(join(home, ".abrogare"));
+  });
 });
