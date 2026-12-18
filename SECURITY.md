@@ -10,6 +10,13 @@ Include as much detail as you safely can without attaching real personal data: a
 
 We also publish an RFC 9116 security contact file at `https://abrogare.org/.well-known/security.txt`.
 
+### Vulnerability Response Process (`[vulnerability_response_process]`) & Reporter Credit (`[vulnerability_report_credit]`)
+
+1. **Intake & Acknowledgment (≤ 72 hours target, ≤ 14 calendar days guaranteed):** Maintainers review private GitHub Security Advisories, confirm receipt, and assign severity using CVSS v3.1 / privacy-impact triage.
+2. **Reproduction & Coordinated Remediation:** Maintainers develop and verify a fix plus a regression test in the private advisory fork before public disclosure.
+3. **Coordinated Disclosure & Release:** A patched SemVer release is published with a GitHub Security Advisory, CVE request (when applicable), and a `Security` entry in [`CHANGELOG.md`](./CHANGELOG.md).
+4. **Reporter Credit:** Every reporter of a resolved vulnerability is credited by name or handle in the GitHub Security Advisory and [`CHANGELOG.md`](./CHANGELOG.md) unless they request anonymity.
+
 ## Supported Versions & End-of-Life Policy (`OSPS-DO-04.01`, `OSPS-DO-05.01`)
 
 | Release Line | Supported | Security Updates |
@@ -74,8 +81,13 @@ cosign verify ghcr.io/abrogare/abrogare:latest \
   --certificate-identity-regexp='^https://github\.com/abrogare/abrogare/\.github/workflows/publish-ghcr\.yml@refs/(heads/main|tags/v.*)$' \
   --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
 
-# 4. Verify native Tauri desktop installer checksums
+# 4. Verify GitHub Release source archive & SHA256SUMS.txt keyless Cosign signatures + SLSA provenance
+cosign verify-blob SHA256SUMS.txt \
+  --bundle SHA256SUMS.txt.sigstore.json \
+  --certificate-identity-regexp='^https://github\.com/abrogare/abrogare/\.github/workflows/release\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
+gh attestation verify abrogare-v0.1.0-source.tar.gz --owner abrogare
 sha256sum -c SHA256SUMS.txt
 ```
 
-See [`docs/OPENSSF_COMPLIANCE.md`](./docs/OPENSSF_COMPLIANCE.md) for the full OpenSSF Best Practices Passing & OSPS Baseline compliance matrix.
+See [`docs/ASSURANCE_CASE.md`](./docs/ASSURANCE_CASE.md) for Abrogare's structured security assurance case and [`docs/OPENSSF_COMPLIANCE.md`](./docs/OPENSSF_COMPLIANCE.md) for the full OpenSSF Best Practices & OSPS Baseline compliance matrix.
