@@ -149,6 +149,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(docker run --rm --entrypoint id abrogare:ci -un)" = "pwuser"
+          TZ_ZONE=$(docker run --rm -e TZ=America/Chicago --entrypoint date abrogare:ci +%Z)
+          test "$TZ_ZONE" = "CST" -o "$TZ_ZONE" = "CDT"
+          docker image inspect abrogare:ci --format 'Image size: {{.Size}} bytes'
           docker run --rm --entrypoint bws abrogare:ci --version
           BROKERS=$(docker run --rm --entrypoint node abrogare:ci -e 'import("./packages/core/dist/index.js").then(m => console.log(m.listBrokerIds().join("\n")))')
           grep -q "spokeo" <<< "$BROKERS"
@@ -165,8 +168,17 @@ jobs:
               await browser.close();
               if (text !== "ok") process.exit(1);
 
-              const { withVirtualDisplay, findPlaywrightChromiumExecutable, isBuiltinSolverAvailable } =
-                await import("./packages/core/dist/index.js");
+              const {
+                withVirtualDisplay,
+                findPlaywrightChromiumExecutable,
+                isBuiltinSolverAvailable,
+                loadRecaptchaOnnxSession,
+              } = await import("./packages/core/dist/index.js");
+              const onnxSession = await loadRecaptchaOnnxSession();
+              if (!onnxSession || onnxSession.inputNames.length === 0) {
+                throw new Error("ONNX reCAPTCHA model session failed to load inside container.");
+              }
+              console.log("ONNX reCAPTCHA CPU session loaded:", onnxSession.inputNames.join(","));
               if (!isBuiltinSolverAvailable()) {
                 throw new Error("Built-in solver reported unavailable inside container image.");
               }

@@ -289,6 +289,9 @@ describe("run control routes (issue #15)", () => {
     expect(typeof status.flaresolverrConfigured).toBe("boolean");
     expect(typeof status.turnstileSolverConfigured).toBe("boolean");
     expect(typeof status.paywallBypassEnabled).toBe("boolean");
+    expect(typeof status.recaptchaModelPresent).toBe("boolean");
+    expect(typeof status.recaptchaSidecarConfigured).toBe("boolean");
+    expect(status.solverProbeRequiresUnlock).toBe(true);
     expect(status.registeredBrokersCount).toBeGreaterThan(0);
     expect(status.activeRunId).toBeNull();
   });
