@@ -1,8 +1,96 @@
 # Changelog
 
-All notable changes to **Abrogare** are documented in this file.
+All notable releases of **Abrogare** are documented in this ledger.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Security vulnerabilities fixed in any release (including CVE / GHSA identifiers where assigned) are explicitly listed under a **Security** heading.
+## Abrogare v0.1.0 (2026-12-18)
+
+> *Privacy as a Right.* — Local-first, zero-knowledge personal data-broker removal (`AGPL-3.0`).
+
+### Catalog & Verification Ledger
+
+| Metric | Verified Count |
+| --- | --- |
+| Total Built-In Brokers | **796** (47 Tier A + 749 Tier B statutory registries) |
+| Tier A Searchability Breakdown | **22** live-searchable · **13** family-cascade/paywalled · **9** WAF/CAPTCHA-gated · **3** offline |
+| Direct Non-Broker Defenses | **22** official HTTPS modules |
+| Statutory Jurisdictions | **27** |
+| Canonical Catalog Digest (SHA-256) | `c67ba09c9de13dcf9fb461757e43c2e50a3079ed1b1695a48a88de85d4e45642` |
+
+### Live Broker Adapters & Catalog
+
+- **identity,release:** Abrogare native release engine, 5-pillar catalog audit, and civic-editorial brand identity (#121) (`afe937e`)
+- **brokers:** declarative Tier A adapter engine & 47-broker expansion (Spec 014) (#104) (`eec52a5`)
+- **catalog:** multi-state statutory registry fusion & 749-broker master catalog (Spec 013) (#103) (`ba9af98`)
+- two-tier broker catalog (625 CalPrivacy registry + custom brokers + Directory UI) (#92) (`6d113f5`)
+- **spokeo:** validate listing URL and fail closed on lazy reCAPTCHA v2 (#90) (`ed5c83a`)
+- **brokers:** expand live search coverage with 4 new US broker adapters (Spec 002) (#71) (`ad689bf`)
+- per-broker request throttling, family spacing, and rate-limit cooldown circuit breaker (#65) (`452d435`)
+- **brokers:** Turnstile callback support and solver-backed search for InfoTracer & BeenVerified (#64) (`f6c751a`)
+- **brokers:** BeenVerified & That'sThem live search, ClustrMaps stub, and recon fixes (#60) (`c89ab3b`)
+
+### Privacy, Anti-Enrichment & Matching
+
+- **brokers,scheduler,privacy:** resolve issues #111, #112, #113, #114, and #123 (#129) (`60fbd70`)
+- **privacy:** Anti-Enrichment & Observed-Only Disclosure Gate (Spec 011) (#98) (`5e695bb`)
+- maiden / former names & name aliases with bounded search and AKA scoring (Spec 008) (#95) (`e9b9dd4`)
+- **core:** improve relative-based candidate matching across middle initials and wrong ages (#81) (`0e81deb`)
+- **address:** add offline USPS Pub 28 standardization and opt-in US Census Geocoder verification (#56) (`082cdd2`)
+- **matching:** enforce minimum evidence denominator and corroboration gate (#54) (`7e6b180`)
+- **matching:** add persistent 'Not me' dismissals and cross-broker doppelgänger scoring (#52) (`b914be6`)
+
+### Statutory Compliance, Email & Verification
+
+- **onboarding:** guided onboarding, encrypted backup/restore, zero-PII .ics calendar, & Privacy Shield (Spec 016) (#106) (`4bf99e5`)
+- **verification:** full-loop verification, proof artifacts, cascade suppression, & escalation (Spec 015) (#105) (`5035dc7`)
+- **dashboard:** Privacy Command Dashboard, Needs You inbox, & unattended scheduler (Spec 009) (#96) (`179b5a4`)
+- first-class CalPrivacy / CPPA, CCPA/CPRA, and California Delete Act compliance (Spec 007) (#94) (`b4253ea`)
+- **email:** automated TLS SMTP sending, per-broker aliases, and read-only IMAPS reply polling (#63) (`73b4510`)
+- **email:** add household authorizationRole (self, minor_child, authorized_adult) for truthful deletion letters (#57) (`df6171f`)
+
+### Zero-Knowledge Sync, Vault & Self-Hosting
+
+- **web,site,docs:** match Docker WebUI styling to abrogare.org theme and make Docker docs host-agnostic (#127) (`2b12fbd`)
+- **sync:** add free zero-knowledge E2EE BYO sync & Ed25519 signed catalog manifest (Spec 017) (#120) (`d712716`)
+- **site:** add zero-backend abrogare.org static website & GitHub Pages workflow (Spec 018) (#119) (`bc9212c`)
+- **docker:** default solver sidecar LOG_LEVEL to error to prevent PII search URLs in container logs (#116) (`fb57247`)
+- **core,web:** Spec 016c Waves 2 & 3 completion — IMAPS confirmation links, encrypted proofs, 22-module Privacy Shield, & mock-broker E2E (#115) (`df57b06`)
+- **web:** Spec 016b consumer UI parity & Playwright Chromium HTTPS E2E (#110) (`14d94c3`)
+- **docker:** install tzdata, trim onnxruntime-node bloat, verify FlareSolverr deadline, & enrich system status (#109) (`1e147e4`)
+- **docker:** pass TZ environment variable to abrogare service in compose.yml (#102) (`276e29c`)
+- built-in in-app scheduler for search-only re-scans and IMAPS reply sync (Spec 006) (#93) (`096d5f4`)
+- **tls:** use NODE_EXTRA_CA_CERTS in healthcheck and in-memory certs in TLS round-trip tests (#91) (`99703d0`)
+- **mcp:** add Tier 1 PII-free MCP server (stdio + opt-in HTTP, Spec 004) (#89) (`2c1fb41`)
+- **core,web,docker:** guard built-in solver on Linux kernels < 3.17 and pass OPTOUTOS_BUILTIN_SOLVER in compose (#78) (`1719c9f`)
+- **core,web,docker:** built-in out-of-the-box Cloudflare/Turnstile solver (Spec 003) & That'sThem 2026 DOM fix (#76) (`4547ef7`)
+- **intelius,web:** handle clean 404 empty pages and add PII-free audit export (#74) (`f0d2ace`)
+- **web:** avoid awkward possessive apostrophe-s in relationship preview (#67) (`cd1f479`)
+- **web:** clarify relationship direction, refresh status after unlock, and fix Needs Solver filter (#66) (`38def92`)
+- **web,docker:** fix Settings modal styling and support OPTOUTOS_DATA_DIR bind mounts (#59) (`c8c6341`)
+- **web:** add encrypted Settings modal (solvers, paywall bypass, timeout) and accessible tooltips (#55) (`ac45753`)
+- **tls:** enable HTTPS by default with persisted self-signed certs and BYO PEM support (#51) (`9ff2e00`)
+- **docker:** support configurable OPTOUTOS_PUBLISH_HOST, custom port, and explicit LAN HTTP origins (`458d7a1`)
+- **docker:** lock Dockerfile Playwright image to exact playwright@1.66.0 with CI regression test (`2122b5c`)
+- add Docker / Rancher Desktop container packaging and opt-in host/origin config (`5c9e9a5`)
+
+### Security & Supply-Chain Hardening
+
+- **security,ci:** enforce OpenSSF Best Practices, OSPS Baseline, SBOM, fuzzing, and code-scanning fixes (#128) (`e873662`)
+- **desktop:** add Spec 019 native Tauri 2 desktop wrapper and 3-OS CI build matrix (#126) (`265042a`)
+- **compliance,ci:** add LA & OK Jan 1, 2027 state privacy statutes with local effective-date guards and OpenSSF Scorecard (#125) (`c021aed`)
+- **solver:** Spec 012 — built-in local ONNX reCAPTCHA v2 solver & optional FOSS sidecar (#101) (`f62d515`)
+- **security:** resolve 15 CodeQL security-extended alerts across core and web (#87) (`83bd00c`)
+- **ci:** free runner disk space before multi-arch GHCR build (#82) (`4f058c2`)
+- **ci,docs:** add multi-arch GHCR publish workflow and refresh README & SECURITY.md for public launch (#80) (`bc00036`)
+- **sdlc:** add repo-native AI SDLC, Spec-First SDD, and deterministic harness (#69) (`6e31fc7`)
+- **security:** harden store durability, concurrency, CLI/Web parity, and PII redaction (#61) (`81a2b2e`)
+- **security:** enforce CIS Docker & DISA ASD STIG hardening and solver resilience (#53) (`fb3974b`)
+- **ci:** avoid pipefail SIGPIPE with grep -q and smoke-test LAN origin in Docker CI (`5734490`)
+- add CI leak-check guardrail and match-gated email deletion workflow (#9) (`043cd93`)
+
+### Supply-Chain Verification
+- Multi-arch GHCR images (`ghcr.io/abrogare/abrogare:v0.1.0`) are signed with keyless Sigstore Cosign and attested with SLSA Build Provenance + CycloneDX SBOM.
+- Release source archive and `SHA256SUMS.txt` are signed with keyless Sigstore Cosign (`SHA256SUMS.txt.sigstore.json`) and accompanied by SLSA provenance (`*.intoto.jsonl`).
+- Zero telemetry, zero central PII server, zero paid CAPTCHA APIs.
 
 ## [Unreleased]
 

@@ -5,7 +5,8 @@ This document maps **Abrogare** (`https://github.com/abrogare/abrogare`) against
 2. **[OpenSSF Open Source Project Security (OSPS) Baseline v2026.08.28](https://baseline.openssf.org/versions/2026-08-28.html)** (Levels 1, 2, and 3), and
 3. **[OpenSSF Scorecard](https://github.com/ossf/scorecard)** automated checks (`.github/workflows/scorecard.yml`).
 
-> **Registration step (project owner):** Register `https://github.com/abrogare/abrogare` via GitHub OAuth at [`https://www.bestpractices.dev/en/projects/new`](https://www.bestpractices.dev/en/projects/new). Once created, add the badge SVG URL (`https://www.bestpractices.dev/projects/<ID>/badge`) to `README.md` and `https://abrogare.org/` so OpenSSF Scorecard's `CII-Best-Practices` check scores **10/10**.
+> **Registered OpenSSF Best Practices Project:** [`https://www.bestpractices.dev/projects/18366`](https://www.bestpractices.dev/projects/18366) (Passing badge edit: [`projects/18366/passing/edit`](https://www.bestpractices.dev/en/projects/18366/passing/edit)).  
+> **Verified OpenSSF Scorecard (`main`):** **8.3 / 10** — 13 of 17 scored checks at **10/10** (`Maintained`, `Dependency-Update-Tool`, `Dangerous-Workflow`, `Security-Policy`, `Token-Permissions`, `Binary-Artifacts`, `Pinned-Dependencies`, `Vulnerabilities`, `Packaging`, `Fuzzing`, `License`, `SAST`, `CI-Tests`), plus signed `v0.1.0` releases (`Cosign` `.sigstore.json` + SLSA `.intoto.jsonl`).
 
 ---
 
@@ -31,7 +32,7 @@ This document maps **Abrogare** (`https://github.com/abrogare/abrogare`) against
 | Criterion | Status | Evidence / URL |
 |---|---|---|
 | `[repo_public]` / `[repo_track]` / `[repo_interim]` / `[repo_distributed]` | **Met** | Public Git repository on GitHub (`https://github.com/abrogare/abrogare`) with full commit history and PRs |
-| `[version_unique]` / `[version_semver]` / `[version_tags]` | **Ready for v0.1.0 tag** | SemVer tooling (`scripts/cut-release.mjs`, `.github/workflows/release.yml`, `CHANGELOG.md`); publish first `v0.1.0` GitHub Release to satisfy live release check |
+| `[version_unique]` / `[version_semver]` / `[version_tags]` | **Met (`v0.1.0`)** | SemVer tooling (`scripts/cut-release.mjs`, `.github/workflows/release.yml`, `CHANGELOG.md`) with signed GitHub Release tags (`v0.1.0`+) |
 | `[release_notes]` / `[release_notes_vulns]` | **Met** | `CHANGELOG.md` (Keep a Changelog with explicit `### Security` section) + `scripts/cut-release.mjs` generated release notes |
 
 ### Reporting

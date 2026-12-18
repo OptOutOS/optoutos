@@ -14,7 +14,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCatalogIntegrityAudit } from "./catalog-integrity.mjs";
@@ -174,7 +174,8 @@ export function renderReleaseNotes({ version, dateIso, commits, catalogReport, p
     "### Supply-Chain Verification",
     "- Multi-arch GHCR images (`ghcr.io/abrogare/abrogare:v" +
       version +
-      "`) are signed with keyless Sigstore Cosign and attested with SLSA Build Provenance.",
+      "`) are signed with keyless Sigstore Cosign and attested with SLSA Build Provenance + CycloneDX SBOM.",
+    "- Release source archive and `SHA256SUMS.txt` are signed with keyless Sigstore Cosign (`SHA256SUMS.txt.sigstore.json`) and accompanied by SLSA provenance (`*.intoto.jsonl`).",
     "- Zero telemetry, zero central PII server, zero paid CAPTCHA APIs.",
     "",
   );
@@ -204,6 +205,9 @@ function readGitCommits(sinceTag) {
   return parseCommitLog(out);
 }
 
+const OPTIONAL_TAURI_CONF = "apps/desktop/src-tauri/tauri.conf.json";
+const OPTIONAL_CARGO_TOML = "apps/desktop/src-tauri/Cargo.toml";
+
 export function bumpWorkspaceVersions(version, repoRoot = REPO_ROOT) {
   if (!SEMVER_RE.test(version)) {
     throw new Error(`Invalid SemVer version: "${version}"`);
@@ -213,6 +217,18 @@ export function bumpWorkspaceVersions(version, repoRoot = REPO_ROOT) {
     const pkg = JSON.parse(readFileSync(abs, "utf8"));
     pkg.version = version;
     writeFileSync(abs, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
+  }
+  const tauriConfPath = resolve(repoRoot, OPTIONAL_TAURI_CONF);
+  if (existsSync(tauriConfPath)) {
+    const conf = JSON.parse(readFileSync(tauriConfPath, "utf8"));
+    conf.version = version;
+    writeFileSync(tauriConfPath, `${JSON.stringify(conf, null, 2)}\n`, "utf8");
+  }
+  const cargoTomlPath = resolve(repoRoot, OPTIONAL_CARGO_TOML);
+  if (existsSync(cargoTomlPath)) {
+    const raw = readFileSync(cargoTomlPath, "utf8");
+    const updated = raw.replace(/^(version\s*=\s*")([^"]+)(")/m, `$1${version}$3`);
+    writeFileSync(cargoTomlPath, updated, "utf8");
   }
 }
 
@@ -227,6 +243,21 @@ export function verifyWorkspaceVersions(version, repoRoot = REPO_ROOT) {
       throw new Error(
         `${rel} has version ${pkg.version}; run "npm run release:prepare -- --version ${version}" via PR first.`,
       );
+    }
+  }
+  const tauriConfPath = resolve(repoRoot, OPTIONAL_TAURI_CONF);
+  if (existsSync(tauriConfPath)) {
+    const conf = JSON.parse(readFileSync(tauriConfPath, "utf8"));
+    if (conf.version !== version) {
+      throw new Error(`${OPTIONAL_TAURI_CONF} has version ${conf.version}; expected ${version}.`);
+    }
+  }
+  const cargoTomlPath = resolve(repoRoot, OPTIONAL_CARGO_TOML);
+  if (existsSync(cargoTomlPath)) {
+    const raw = readFileSync(cargoTomlPath, "utf8");
+    const match = /^version\s*=\s*"([^"]+)"/m.exec(raw);
+    if (!match || match[1] !== version) {
+      throw new Error(`${OPTIONAL_CARGO_TOML} has version ${match?.[1] ?? "missing"}; expected ${version}.`);
     }
   }
 }
