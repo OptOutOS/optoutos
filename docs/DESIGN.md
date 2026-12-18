@@ -395,7 +395,7 @@ headers, and CIS/DISA STIG container hardening.
 - Zero-CDN, XSS-safe vanilla HTML/CSS/JS frontend (`public/index.html`,
   `app.js`, `directory.js`, `app.css`) with dark/light theme, honest broker
   capability badges, searchable **Two-Tier Multi-State Broker Directory**
-  (16 Tier A + 749 official CA/TX/OR Data Broker Registry Tier B entries +
+  (47 Tier A + 749 official CA/TX/OR Data Broker Registry Tier B entries +
   state/priority/breach/child-data/parent-cascade filters + encrypted
   Custom Brokers & per-household Exclusions + California DROP banner + local
   CSV refresh), Review & Request Transparency modal (including Section 4

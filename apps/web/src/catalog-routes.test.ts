@@ -107,7 +107,7 @@ describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", ()
       registeredBrokersCount: number;
       tierBCatalogCount: number;
     };
-    expect(statusJson.registeredBrokersCount).toBe(16);
+    expect(statusJson.registeredBrokersCount).toBe(47);
     expect(statusJson.tierBCatalogCount).toBe(749);
 
     const cookie = await unlockApp(app);
@@ -130,7 +130,7 @@ describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", ()
       totalMatched: number;
       items: Array<{ brokerId: string; tier: string }>;
     };
-    expect(dir.facets.tierA).toBe(16);
+    expect(dir.facets.tierA).toBe(47);
     expect(dir.facets.tierB).toBe(749);
     expect(dir.facets.custom).toBe(0);
     expect(dir.facets.ca).toBe(625);
@@ -138,7 +138,7 @@ describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", ()
     expect(dir.facets.or).toBeGreaterThan(390);
     expect(dir.facets.breached).toBeGreaterThanOrEqual(5);
     expect(dir.facets.genAi).toBeGreaterThan(20);
-    expect(dir.totalMatched).toBe(765);
+    expect(dir.totalMatched).toBe(796);
     expect(dir.items).toHaveLength(20);
 
     // Spec 013 AC-7: multi-state, priority, breach, child-data, & cascade family filters + HTTP 400 validation

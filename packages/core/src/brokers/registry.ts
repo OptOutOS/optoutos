@@ -15,6 +15,8 @@ import { SpokeoAdapter } from "./spokeo.js";
 import { TruthFinderAdapter } from "./truthfinder.js";
 import { UsPhonebookAdapter } from "./usphonebook.js";
 import { WhitepagesAdapter } from "./whitepages.js";
+import { createDeclarativeBrokerAdapter } from "./declarative-adapter.js";
+import { TIER_A_DECLARATIVE_SPECS } from "./declarative/tier-a-specs.js";
 
 /**
  * Central registry mapping brokerId -> a fresh adapter instance.
@@ -46,6 +48,12 @@ function buildRegistry(): Map<string, () => BrokerAdapter> {
   registry.set("truthfinder", () => new TruthFinderAdapter());
   registry.set("usphonebook", () => new UsPhonebookAdapter());
   registry.set("whitepages", () => new WhitepagesAdapter());
+  for (const spec of TIER_A_DECLARATIVE_SPECS) {
+    if (registry.has(spec.brokerId)) {
+      throw new Error(`Duplicate brokerId in registry: ${spec.brokerId}`);
+    }
+    registry.set(spec.brokerId, () => createDeclarativeBrokerAdapter(spec));
+  }
   return registry;
 }
 
