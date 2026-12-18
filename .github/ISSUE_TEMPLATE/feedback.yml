@@ -17,7 +17,7 @@ body:
         - "Installation / Docker / NAS"
         - "Web UI & Onboarding"
         - "Email (SMTP/IMAPS) & Verification"
-        - "Privacy Shield"
+        - "Direct Defenses & Vault Sync"
         - "Documentation"
         - "Other"
     validations:

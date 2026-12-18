@@ -1,11 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <defs>
-    <linearGradient id="shieldGrad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#34d399"/>
-      <stop offset="100%" stop-color="#059669"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="14" fill="#080c15"/>
-  <path d="M32 9L52 17V31C52 43.4 43.5 52.8 32 56C20.5 52.8 12 43.4 12 31V17L32 9Z" fill="url(#shieldGrad)" fill-opacity="0.18" stroke="url(#shieldGrad)" stroke-width="3.2" stroke-linejoin="round"/>
-  <path d="M23 33.5L29.2 39.5L42 25.5" stroke="#34d399" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="20,4 44,4 60,20 60,44 44,60 20,60 4,44 4,20" fill="#0b0d11" stroke="#d4a259" stroke-width="3.2"/>
+  <polygon points="22.5,9.5 41.5,9.5 54.5,22.5 54.5,41.5 41.5,54.5 22.5,54.5 9.5,41.5 9.5,22.5" stroke="rgba(212,162,89,0.28)" stroke-width="1.2"/>
+  <path d="M32 16 L46 47 H39.6 L36.6 40 H27.4 L24.4 47 H18 L32 16 Z M34.5 34.8 L32 28.6 L29.5 34.8 H34.5 Z" fill="#f5efe2"/>
+  <line x1="17" y1="37" x2="47" y2="27" stroke="#d4a259" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="47" cy="27" r="3" fill="#2db88a"/>
 </svg>

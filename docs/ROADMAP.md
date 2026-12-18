@@ -18,15 +18,16 @@ rebrand to Abrogare (Spec `010`), Anti-Enrichment & Observed-Only Disclosure
 Gate (Spec `011`), Built-In Local ONNX reCAPTCHA v2 Solver & Optional FOSS
 Sidecar (`onnxruntime-node` + SHA-256-pinned 14-class tile classifier,
 Spec `012`), Declarative Tier A Adapter Engine expanding to **47 active Tier A
-adapters** (**21 live-searchable**, **41 verified compliance emails**,
-Spec `014`), Full-Loop Verification, Encrypted Before/After Screenshot Proofs,
-Domain-Verified IMAPS Confirmation-Link Execution, Parent-Company Cascade
-Suppression, Printable HTML Regulator Packets, & Zero-PII Progress Digests
-(Specs `015`/`016c`), Consumer UX Parity, Encrypted Backup/Restore with Dry-Run
-Preview, Zero-PII `.ics` Check-Ins, Full 22-Module Wave 3 Privacy Shield with
-Protected Consumer Freeze Letters, Real Playwright Chromium HTTPS E2E, &
-Deterministic Local Mock-Broker Full-Loop E2E (Specs `016`/`016b`/`016c`),
-15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`),
+adapters** (**22 live-searchable** of 31 active public people-search sites,
+13 family-cascade/paywalled, 9 WAF/CAPTCHA-gated, 3 offline; **41 verified
+compliance emails**, Spec `014`), Full-Loop Verification, Encrypted Before/After
+Screenshot Proofs, Domain-Verified IMAPS Confirmation-Link Execution,
+Parent-Company Cascade Suppression, Printable HTML Regulator Packets, &
+Zero-PII Progress Digests (Specs `015`/`016c`), Consumer UX Parity, Encrypted
+Backup/Restore with Dry-Run Preview, Zero-PII `.ics` Check-Ins, Full 22-Module
+Direct Defenses with Protected Consumer Freeze Letters, Real Playwright Chromium
+HTTPS E2E, & Deterministic Local Mock-Broker Full-Loop E2E (Specs
+`016`/`016b`/`016c`), 15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`),
 FOSS Zero-Knowledge Vision (`docs/VISION.md`), repo-native AI SDLC /
 Spec-First SDD harness, the zero-backend `abrogare.org` public static website
 generator (`scripts/build-site.mjs` + `.github/workflows/deploy-pages.yml`,
@@ -158,9 +159,12 @@ end-to-end verified removals on most brokers still remain ahead.
   Docker image build with Trivy CVE scans, `--cap-drop=ALL --read-only`
   Playwright/patchright, default-HTTPS, and DISA STIG header smoke test),
   CodeQL (`javascript-typescript` and `actions`, excluding `__fixtures__/**`),
-  automated SemVer releases via `release-please` (driving signed multi-arch
-  GHCR image tags with SLSA provenance + keyless Cosign), weekly zero-PII
-  `broker-audit.yml` DNS/MX liveness checks, Dependabot alerts and version
+  Abrogare's maintainer-triggered release engine (`scripts/cut-release.mjs` +
+  `.github/workflows/release.yml`, grouping changes by Abrogare domain chapter
+  with live catalog SHA-256 digests and driving signed multi-arch GHCR image
+  tags with SLSA provenance + keyless Cosign — zero noisy bot PRs), weekly
+  zero-PII 5-pillar `catalog-integrity.yml` audits (`scripts/catalog-integrity.mjs`),
+  Dependabot alerts and version
   updates, Secret Scanning + Push Protection, Private Vulnerability Reporting,
   GitHub Discussions, and deterministic Vitest hygiene/architecture/spec
   harness sensors (`repo-hygiene.test.ts`, `architecture-harness.test.ts`, and
