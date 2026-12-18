@@ -1,0 +1,381 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  LocalEncryptedFileStore,
+  assertNoPiiInMcpOutput,
+  findPlaywrightChromiumExecutable,
+} from "@abrogare/core";
+import { start } from "./server.js";
+import { generateSelfSignedCertificate } from "./tls.js";
+
+const PASS = "spec016b-e2e-passphrase-2026!!";
+const PERSON_ID = "00000000-0000-4000-8000-00000000016b";
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+/**
+ * Resolves a local Chromium / Chrome / Edge binary for deterministic real-browser
+ * E2E verification on both developer workstations and GitHub Actions ubuntu-latest.
+ */
+function resolveE2eBrowserExecutable(): string | undefined {
+  const candidates: string[] = [];
+
+  try {
+    const pwDefault = chromium.executablePath();
+    if (pwDefault) candidates.push(pwDefault);
+  } catch {
+    // Ignore when PLAYWRIGHT_BROWSERS_PATH points elsewhere.
+  }
+
+  const coreChromium = findPlaywrightChromiumExecutable();
+  if (coreChromium) candidates.push(coreChromium);
+
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    for (const root of [join(localAppData, "ms-playwright"), join(localAppData, "hermes", "tools")]) {
+      if (!existsSync(root)) continue;
+      const dirs = readdirSync(root)
+        .filter((d) => d.startsWith("chromium-"))
+        .sort()
+        .reverse();
+      for (const d of dirs) {
+        candidates.push(join(root, d, "chrome-win64", "chrome.exe"));
+        candidates.push(join(root, d, "chrome-win", "chrome.exe"));
+      }
+    }
+  }
+
+  candidates.push(
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  );
+
+  for (const path of candidates) {
+    if (path && existsSync(path)) return path;
+  }
+  return undefined;
+}
+
+describe("Spec 016b: Consumer Web UI Parity & Playwright Chromium E2E", () => {
+  let tempDir = "";
+  let storePath = "";
+  const originalToken = process.env.BWS_ACCESS_TOKEN;
+  const originalSecret = process.env.ABROGARE_BWS_SECRET_ID;
+  const originalStorePath = process.env.ABROGARE_WEB_STORE_PATH;
+
+  beforeEach(async () => {
+    delete process.env.BWS_ACCESS_TOKEN;
+    delete process.env.ABROGARE_BWS_SECRET_ID;
+    tempDir = await mkdtemp(join(tmpdir(), "abrogare-ui-e2e-"));
+    storePath = join(tempDir, "household.enc.json");
+    process.env.ABROGARE_WEB_STORE_PATH = storePath;
+
+    const store = new LocalEncryptedFileStore(storePath, PASS);
+    await store.save({
+      people: [
+        {
+          id: PERSON_ID,
+          firstName: "Riley",
+          lastName: "Synthetic",
+          formerNames: [],
+          emails: ["riley.synthetic@example.com"],
+          phones: ["555-019-3344"],
+          addresses: [
+            {
+              street: "420 Elm Way",
+              city: "Los Angeles",
+              state: "CA",
+              zip: "90001",
+              country: "US",
+            },
+          ],
+          brokerRunHistory: {
+            spokeo: {
+              lastRunAt: "2026-12-17T00:00:00.000Z",
+              lastStatus: "dry_run_match_found",
+              emailRequest: {
+                ref: "req-11223344",
+                state: "done_claimed",
+                sentAt: "2026-10-01T00:00:00.000Z",
+                dueAt: "2026-11-15T00:00:00.000Z",
+                refusalCount: 0,
+                lastUpdatedAt: "2026-10-20T00:00:00.000Z",
+                transport: "smtp",
+              },
+              verification: {
+                state: "reappeared",
+                verifiedAt: "2026-12-17T00:00:00.000Z",
+                verifiedGoneAt: "2026-11-01T00:00:00.000Z",
+                reappearedAt: "2026-12-17T00:00:00.000Z",
+                verificationCount: 2,
+                reappearanceCount: 1,
+              },
+            },
+            intelius: {
+              lastRunAt: "2026-12-17T00:00:00.000Z",
+              lastStatus: "submitted",
+              emailRequest: {
+                ref: "req-55667788",
+                state: "sent",
+                sentAt: "2026-12-10T00:00:00.000Z",
+                dueAt: "2027-01-24T00:00:00.000Z",
+                refusalCount: 0,
+                lastUpdatedAt: "2026-12-10T00:00:00.000Z",
+                transport: "smtp",
+              },
+            },
+          },
+          dismissedCandidates: [],
+        },
+      ],
+      relationships: [],
+    });
+  });
+
+  afterEach(async () => {
+    if (originalToken === undefined) delete process.env.BWS_ACCESS_TOKEN;
+    else process.env.BWS_ACCESS_TOKEN = originalToken;
+    if (originalSecret === undefined) delete process.env.ABROGARE_BWS_SECRET_ID;
+    else process.env.ABROGARE_BWS_SECRET_ID = originalSecret;
+    if (originalStorePath === undefined) delete process.env.ABROGARE_WEB_STORE_PATH;
+    else process.env.ABROGARE_WEB_STORE_PATH = originalStorePath;
+    if (tempDir) await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("AC-5 & AC-6: verifies non-stale index.html KPI fallback, zero innerHTML in consumer-ux.js, and verify hook in package.json", () => {
+    const html = readFileSync(resolve(REPO_ROOT, "apps/web/public/index.html"), "utf8");
+    expect(html).toContain('id="kpi-adapters" class="kpi-value">47<');
+    expect(html).toContain('id="nav-privacy-shield"');
+    expect(html).toContain('id="privacy-shield-screen"');
+
+    const consumerUxPath = resolve(REPO_ROOT, "apps/web/public/consumer-ux.js");
+    expect(existsSync(consumerUxPath)).toBe(true);
+    const consumerJs = readFileSync(consumerUxPath, "utf8");
+    expect(consumerJs).not.toMatch(/\.innerHTML\s*=|\.outerHTML\s*=|insertAdjacentHTML\s*\(/);
+
+    const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+    expect(pkg.scripts?.verify).toContain("consumer-ux.js");
+  });
+
+  it("AC-1, AC-2, AC-3, AC-4, AC-5, AC-6: exercises full Consumer UX end-to-end in real Playwright Chromium over HTTPS", async () => {
+    const executablePath = resolveE2eBrowserExecutable();
+    expect(
+      executablePath,
+      "Expected Chromium/Chrome/Edge executable for real-browser Playwright E2E test",
+    ).toBeTruthy();
+
+    const { cert, key } = generateSelfSignedCertificate(["127.0.0.1", "localhost"]);
+    const server = start(
+      0,
+      { now: () => Date.parse("2026-12-17T12:00:00.000Z") },
+      "127.0.0.1",
+      {
+        enabled: true,
+        source: "self-signed",
+        cert,
+        key,
+        certPath: join(tempDir, "cert.pem"),
+        keyPath: join(tempDir, "key.pem"),
+        fingerprintSha256: "e2e-test-fingerprint",
+        sans: ["127.0.0.1", "localhost"],
+      },
+    );
+
+    await new Promise<void>((resolveListen) => {
+      if (server.listening) resolveListen();
+      else server.once("listening", () => resolveListen());
+    });
+    const address = server.address() as AddressInfo;
+    const baseUrl = `https://127.0.0.1:${address.port}`;
+
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath,
+      args:
+        process.platform === "linux"
+          ? ["--no-sandbox", "--disable-dev-shm-usage"]
+          : [],
+    });
+    const pageErrors: string[] = [];
+
+    try {
+      const context = await browser.newContext({
+        ignoreHTTPSErrors: true,
+        acceptDownloads: true,
+      });
+      const page = await context.newPage();
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
+      // Unlock vault via real login screen
+      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      await page.fill("#passphrase-input", PASS);
+      await page.click("#unlock-submit-button");
+      await page.waitForSelector("#overview-screen:not([hidden])", { timeout: 15_000 });
+
+      // AC-1: Guided Onboarding Plan (CA DROP detected) + Zero-PII Digest + .ics Download
+      await page.waitForSelector('[data-onboarding-step="california_drop"]', { timeout: 10_000 });
+      const onboardingText = await page.textContent("#onboarding-plan-panel");
+      expect(onboardingText).toContain("California Delete Act (DROP)");
+
+      await page.waitForSelector("#progress-digest-panel");
+      const digestText = await page.textContent("#progress-digest-panel");
+      expect(digestText).toContain("spokeo");
+
+      const [icsDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        page.click("#download-checkin-ics-btn"),
+      ]);
+      const icsFile = join(tempDir, "checkins.ics");
+      await icsDownload.saveAs(icsFile);
+      const icsContent = readFileSync(icsFile, "utf8");
+      expect(icsContent).toContain("BEGIN:VCALENDAR");
+      expect(icsContent).toContain("RRULE:FREQ=DAILY;INTERVAL=90");
+      expect(icsContent).not.toContain("Riley");
+      expect(icsContent).not.toContain("Los Angeles");
+      assertNoPiiInMcpOutput({ ics: icsContent });
+
+      // AC-2 & AC-5: Privacy Shield navigation, HTTPS+noopener links, toggle persistence across reload
+      await page.click("#nav-privacy-shield");
+      await page.waitForSelector("#privacy-shield-screen:not([hidden])");
+      await page.waitForSelector('[data-shield-toggle="freeze-equifax"]');
+
+      const shieldLinks = await page.$$eval("#privacy-shield-categories a[href]", (links) =>
+        links.map((a) => ({
+          href: a.getAttribute("href") ?? "",
+          rel: a.getAttribute("rel") ?? "",
+        })),
+      );
+      expect(shieldLinks.length).toBeGreaterThanOrEqual(10);
+      for (const link of shieldLinks) {
+        expect(link.href.startsWith("https://")).toBe(true);
+        expect(link.rel).toContain("noopener");
+        expect(link.rel).toContain("noreferrer");
+      }
+
+      await page.check('[data-shield-toggle="freeze-equifax"]');
+      await page.waitForFunction(() => {
+        const summary = document.getElementById("privacy-shield-progress-summary")?.textContent ?? "";
+        return summary.includes("1 / 10");
+      });
+
+      // Full page reload — verify persisted Privacy Shield toggle survives reload
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForSelector("#overview-screen:not([hidden])", { timeout: 15_000 });
+      await page.click("#nav-privacy-shield");
+      await page.waitForSelector('[data-shield-toggle="freeze-equifax"]');
+      expect(await page.isChecked('[data-shield-toggle="freeze-equifax"]')).toBe(true);
+
+      // AC-3: Encrypted Vault Backup export + wrong passphrase rejection + dryRun preview
+      await page.fill("#backup-export-passphrase", "short");
+      await page.click("#backup-export-btn");
+      await page.waitForFunction(() => {
+        const msg = document.getElementById("backup-export-status")?.textContent ?? "";
+        return /12/.test(msg);
+      });
+
+      const backupPass = "portable-e2e-backup-secret-2026!";
+      await page.fill("#backup-export-passphrase", backupPass);
+      const [backupDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        page.click("#backup-export-btn"),
+      ]);
+      const backupFile = join(tempDir, "abrogare-backup.json");
+      await backupDownload.saveAs(backupFile);
+      const backupRaw = readFileSync(backupFile, "utf8");
+      expect(backupRaw).toContain("abrogare-vault-backup");
+      expect(backupRaw).not.toContain("Riley");
+      expect(backupRaw).not.toContain("riley.synthetic@example.com");
+
+      // Wrong passphrase fails closed & keeps confirm button disabled
+      await page.setInputFiles("#backup-restore-file", backupFile);
+      await page.fill("#backup-restore-passphrase", "wrong-passphrase-that-fails-123");
+      await page.click("#backup-preview-btn");
+      await page.waitForFunction(() => {
+        const msg = document.getElementById("backup-restore-status")?.textContent ?? "";
+        return msg.length > 0 && /decrypt|passphrase|invalid|failed/i.test(msg);
+      });
+      expect(await page.isDisabled("#backup-confirm-btn")).toBe(true);
+
+      // Correct passphrase unlocks dryRun preview cleanly
+      await page.fill("#backup-restore-passphrase", backupPass);
+      await page.click("#backup-preview-btn");
+      await page.waitForFunction(() => {
+        const btn = document.getElementById("backup-confirm-btn") as HTMLButtonElement | null;
+        return btn !== null && !btn.disabled;
+      });
+      const previewText = await page.textContent("#backup-restore-preview");
+      expect(previewText).toContain("1 person");
+
+      // Confirmed restore (dryRun: false) succeeds & re-locks confirm button cleanly
+      await page.click("#backup-confirm-btn");
+      await page.waitForFunction(() => {
+        const msg = document.getElementById("backup-restore-status")?.textContent ?? "";
+        return /restored cleanly/i.test(msg);
+      });
+      expect(await page.isDisabled("#backup-confirm-btn")).toBe(true);
+      expect(await page.isChecked('[data-shield-toggle="freeze-equifax"]')).toBe(true);
+
+      // Malformed backup file fails closed
+      const badFile = join(tempDir, "malformed.json");
+      await writeFile(badFile, "{ not valid json", "utf8");
+      await page.setInputFiles("#backup-restore-file", badFile);
+      await page.fill("#backup-restore-passphrase", backupPass);
+      await page.click("#backup-preview-btn");
+      await page.waitForFunction(() => {
+        const msg = document.getElementById("backup-restore-status")?.textContent ?? "";
+        return /not valid json|failed|invalid/i.test(msg);
+      });
+      expect(await page.isDisabled("#backup-confirm-btn")).toBe(true);
+
+      // AC-4: Printable Complaint (HTML) download + Cascade Siblings preview/apply in broker review modal
+      await page.click('[data-nav="overview"]');
+      await page.waitForSelector("#overview-screen:not([hidden])");
+
+      // Open broker review modal for Intelius (cascade family: PeopleConnect + active email request)
+      await page.click('[data-nav="brokers"]');
+      await page.waitForSelector("#dashboard-screen:not([hidden])");
+      await page.waitForSelector('[data-review-broker="intelius"]', { timeout: 10_000 });
+      await page.click('[data-review-broker="intelius"]');
+      await page.waitForSelector("#review-modal-backdrop:not([hidden])", { timeout: 10_000 });
+
+      const [htmlComplaintResponse, htmlComplaintDownload] = await Promise.all([
+        page.waitForResponse((res) => res.url().includes("/complaint-packet?format=html")),
+        page.waitForEvent("download"),
+        page.click("#download-complaint-html-btn"),
+      ]);
+      expect(htmlComplaintResponse.headers()["content-security-policy"]).toContain(
+        "default-src 'none'",
+      );
+      const htmlComplaintFile = join(tempDir, "complaint.html");
+      await htmlComplaintDownload.saveAs(htmlComplaintFile);
+      const htmlComplaint = readFileSync(htmlComplaintFile, "utf8");
+      expect(htmlComplaint).toContain("<!DOCTYPE html>");
+      expect(htmlComplaint).toContain("Privacy Regulator Enforcement Evidence Packet");
+      expect(htmlComplaint).toContain("req-55667788");
+      expect(htmlComplaint).not.toContain("<script");
+      expect(htmlComplaint).not.toContain("Riley");
+
+      await page.click("#apply-cascade-suppression-btn");
+      await page.waitForFunction(() => {
+        const status = document.getElementById("cascade-suppression-status")?.textContent ?? "";
+        return /cascade|sibling|suppressed|marked/i.test(status);
+      });
+
+      expect(pageErrors).toEqual([]);
+      await context.close();
+    } finally {
+      await browser.close();
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
+  }, 60_000);
+});
