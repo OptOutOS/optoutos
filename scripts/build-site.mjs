@@ -591,7 +591,7 @@ function renderDocsPage(totals) {
           </article>
           <article class="card">
             <h3>Privacy Compliance Matrix</h3>
-            <p>CalPrivacy / CPPA, California Delete Act (SB 362 / AB 883), DROP, and 25 statutory jurisdictions.</p>
+            <p>CalPrivacy / CPPA, California Delete Act (SB 362 / AB 883), DROP, and 27 statutory jurisdictions.</p>
             <a class="btn btn-secondary btn-sm" href="${REPO_URL}/blob/main/docs/PRIVACY_COMPLIANCE.md" target="_blank" rel="noopener noreferrer">PRIVACY_COMPLIANCE.md ↗</a>
           </article>
           <article class="card">

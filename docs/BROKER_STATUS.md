@@ -743,10 +743,12 @@ leak-check guardrail (`packages/core/src/repo-hygiene.test.ts`).
   read-only IMAPS (`993`, `EXAMINE` + `BODY.PEEK`) reply polling in Settings
   with App Passwords stored strictly inside the encrypted vault and never
   returned in API responses.
-- **25 privacy-law jurisdictions + California DROP:** auto-inferred from the
-  person's US state address (20 comprehensive state privacy laws, EU/UK
-  GDPR, Canada PIPEDA, Brazil LGPD, and US general fallback) with verified
-  statutory citations, response deadlines, and regulator complaint URLs.
+- **27 privacy-law jurisdictions + California DROP:** auto-inferred from the
+  person's US state address (19 US comprehensive state privacy statutes
+  currently in force + Louisiana LDPA and Oklahoma OKCDPA auto-activating on
+  their January 1, 2027 local effective date, plus EU/EEA GDPR, UK GDPR, Canada
+  PIPEDA, Quebec Law 25, and US/general fallbacks) with verified statutory
+  citations, response deadlines, and regulator complaint URLs.
 - **Deterministic local Paste Broker Reply triage:** classifies broker
   replies locally across 10 categories with per-sentence negation guards,
   shared-domain redirect verification (`gmail.com`, `zendesk.com`, etc.

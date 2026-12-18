@@ -18,6 +18,10 @@ export interface JurisdictionInfo {
   readonly regulatorName: string;
   readonly regulatorUrl: string;
   readonly extraPortalNote?: string;
+  /** Optional ISO YYYY-MM-DD effective date when a newly enacted statute enters into force. */
+  readonly effectiveDate?: string;
+  /** Optional IANA timezone for local midnight effective-date evaluation (defaults to UTC). */
+  readonly effectiveTimeZone?: string;
 }
 
 type StateJurisdiction = Readonly<{
@@ -27,6 +31,8 @@ type StateJurisdiction = Readonly<{
   citation: string;
   regulatorName: string;
   regulatorUrl: string;
+  effectiveDate?: string;
+  effectiveTimeZone?: string;
 }>;
 
 const STATE_JURISDICTIONS: readonly StateJurisdiction[] = [
@@ -88,6 +94,16 @@ const STATE_JURISDICTIONS: readonly StateJurisdiction[] = [
     regulatorUrl: "https://www.ag.ky.gov/Resources/Consumer-Resources/Consumers/Pages/Consumer-Complaints.aspx",
   },
   {
+    code: "LA",
+    state: "Louisiana",
+    statuteName: "Louisiana Data Privacy Act",
+    citation: "La. R.S. 51:1780.1–1780.5",
+    regulatorName: "Louisiana Attorney General",
+    regulatorUrl: "https://ag.state.la.us/Complaint/ConsumerDispute",
+    effectiveDate: "2027-01-01",
+    effectiveTimeZone: "America/Chicago",
+  },
+  {
     code: "MD",
     state: "Maryland",
     statuteName: "Maryland Online Data Privacy Act",
@@ -134,6 +150,16 @@ const STATE_JURISDICTIONS: readonly StateJurisdiction[] = [
     citation: "N.J.S.A. 56:8-166.10",
     regulatorName: "New Jersey Division of Consumer Affairs",
     regulatorUrl: "https://www.njconsumeraffairs.gov/Pages/Consumer-Complaints.aspx",
+  },
+  {
+    code: "OK",
+    state: "Oklahoma",
+    statuteName: "Oklahoma Consumer Data Privacy Act",
+    citation: "75A O.S. §§ 300–320",
+    regulatorName: "Oklahoma Attorney General",
+    regulatorUrl: "https://oklahoma.gov/oag/about/divisions/cpu.html",
+    effectiveDate: "2027-01-01",
+    effectiveTimeZone: "America/Chicago",
   },
   {
     code: "OR",
@@ -214,6 +240,8 @@ const stateEntries: JurisdictionInfo[] = STATE_JURISDICTIONS.map((state) => ({
     : {}),
   regulatorName: state.regulatorName,
   regulatorUrl: state.regulatorUrl,
+  ...(state.effectiveDate ? { effectiveDate: state.effectiveDate } : {}),
+  ...(state.effectiveTimeZone ? { effectiveTimeZone: state.effectiveTimeZone } : {}),
 }));
 
 const JURISDICTIONS: readonly JurisdictionInfo[] = [
@@ -318,9 +346,36 @@ export function getJurisdiction(id: string): JurisdictionInfo | undefined {
   return JURISDICTION_BY_ID.get(id.trim().toLowerCase());
 }
 
+function formatIsoDateInTimeZone(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === "year")?.value ?? "";
+  const month = parts.find((p) => p.type === "month")?.value ?? "";
+  const day = parts.find((p) => p.type === "day")?.value ?? "";
+  return `${year}-${month}-${day}`;
+}
+
+/** Return true when a jurisdiction statute is in force on the given date in its local timezone. */
+export function isJurisdictionInForce(
+  jurisdiction: JurisdictionInfo,
+  now: Date = new Date(),
+): boolean {
+  if (!jurisdiction.effectiveDate) return true;
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
+    return false;
+  }
+  const localDate = formatIsoDateInTimeZone(now, jurisdiction.effectiveTimeZone ?? "UTC");
+  return localDate >= jurisdiction.effectiveDate;
+}
+
 /** Infer the most relevant jurisdiction from the first address, or use the global fallback. */
 export function inferJurisdiction(
   addresses?: ReadonlyArray<{ state?: string; country?: string }>,
+  now: Date = new Date(),
 ): JurisdictionInfo {
   const address = addresses?.[0];
   const state = address?.state?.trim() ?? "";
@@ -339,7 +394,11 @@ export function inferJurisdiction(
 
   const stateCode = toUsStateCode(state);
   if (stateCode && (!country || isUnitedStates(country))) {
-    return getJurisdiction(`us-${stateCode.toLowerCase()}`) ?? getJurisdiction("us-general")!;
+    const matched = getJurisdiction(`us-${stateCode.toLowerCase()}`);
+    if (matched && isJurisdictionInForce(matched, now)) {
+      return matched;
+    }
+    return getJurisdiction("us-general")!;
   }
   if (isUnitedStates(country)) return getJurisdiction("us-general")!;
 
@@ -350,10 +409,15 @@ export function inferJurisdiction(
   return getJurisdiction("general")!;
 }
 
-/** Use a valid explicit choice, otherwise infer from the supplied addresses. */
+/** Use a valid in-force explicit choice, otherwise infer from the supplied addresses. */
 export function resolveJurisdiction(
   id?: string,
   addresses?: ReadonlyArray<{ state?: string; country?: string }>,
+  now: Date = new Date(),
 ): JurisdictionInfo {
-  return (id ? getJurisdiction(id) : undefined) ?? inferJurisdiction(addresses);
+  const explicit = id ? getJurisdiction(id) : undefined;
+  if (explicit && isJurisdictionInForce(explicit, now)) {
+    return explicit;
+  }
+  return inferJurisdiction(addresses, now);
 }
