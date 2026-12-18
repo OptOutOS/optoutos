@@ -378,6 +378,14 @@ export const BrokerExclusionSchema = z.object({
 
 export type BrokerExclusion = z.infer<typeof BrokerExclusionSchema>;
 
+export const PrivacyShieldEntrySchema = z.object({
+  completedAt: z.string().datetime(),
+  notes: z.string().trim().max(240).optional(),
+  nextReviewAt: z.string().datetime().optional(),
+});
+
+export type PrivacyShieldEntry = z.infer<typeof PrivacyShieldEntrySchema>;
+
 export const HouseholdSchema = z
   .object({
     people: z.array(PersonRecordSchema).default([]),
@@ -386,6 +394,8 @@ export const HouseholdSchema = z
     customBrokers: z.array(CustomBrokerSchema).optional(),
     excludedBrokers: z.array(BrokerExclusionSchema).optional(),
     tierBCatalogOverride: TierBCatalogSnapshotSchema.optional(),
+    privacyShieldProgress: z.record(z.string(), PrivacyShieldEntrySchema).optional(),
+    lastBackupAt: z.string().datetime().optional(),
   })
   .superRefine((household, ctx) => {
     const seenIds = new Set<string>();

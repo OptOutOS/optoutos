@@ -111,6 +111,13 @@ import {
   extractConfirmationLinks,
   verifyConfirmationLinkSafety,
   listBrokerAdapters,
+  buildOnboardingPlan,
+  exportEncryptedVaultBackup,
+  importEncryptedVaultBackup,
+  generateCheckInCalendarIcs,
+  summarizePrivacyShield,
+  setPrivacyShieldModuleStatus,
+  getPrivacyShieldModule,
   countDueBrokerPairs,
   getBrokerAdapter,
   runBrokersForPerson,
@@ -1011,6 +1018,211 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         duePairsCount,
         sessionIdleMinutes: effective.sessionIdleMinutes,
       },
+    });
+  });
+
+  app.get("/api/onboarding/plan", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+    let household: Household;
+    try {
+      household = await ctx.store.load();
+    } catch {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    return c.json(buildOnboardingPlan(household));
+  });
+
+  app.get("/api/privacy-shield", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+    let household: Household;
+    try {
+      household = await ctx.store.load();
+    } catch {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    const includeOutOfState = c.req.query("includeOutOfState") === "1";
+    return c.json(summarizePrivacyShield(household, { includeOutOfState }));
+  });
+
+  app.put("/api/privacy-shield/:moduleId", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+    const moduleId = c.req.param("moduleId");
+    if (!getPrivacyShieldModule(moduleId)) {
+      return c.json({ error: "Unknown Privacy Shield module." }, 404);
+    }
+
+    let body: { completed?: boolean; notes?: string };
+    try {
+      body = (await c.req.json()) as { completed?: boolean; notes?: string };
+    } catch {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    if (typeof body.completed !== "boolean") {
+      return c.json({ error: "Field 'completed' (boolean) is required." }, 400);
+    }
+
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      const household = await ctx.store.load();
+      const entry = setPrivacyShieldModuleStatus(household, moduleId, {
+        completed: body.completed === true,
+        notes: typeof body.notes === "string" ? body.notes : undefined,
+        now: new Date(now()),
+      });
+      await ctx.store.save(household);
+      return c.json({
+        moduleId,
+        completed: body.completed === true,
+        entry,
+        summary: summarizePrivacyShield(household),
+      });
+    });
+  });
+
+  app.get("/api/calendar/checkins.ics", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+    let household: Household;
+    try {
+      household = await ctx.store.load();
+    } catch {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    const effective = resolveEffectiveSettings(household.settings, process.env, defaultIdleMinutes);
+    const rawInterval = Number.parseInt(c.req.query("intervalDays") ?? "", 10);
+    const intervalDays =
+      Number.isFinite(rawInterval) && rawInterval >= 7 && rawInterval <= 365
+        ? rawInterval
+        : effective.scheduler.recheckIntervalDays;
+    const ics = generateCheckInCalendarIcs(household, {
+      intervalDays,
+      now: new Date(now()),
+    });
+    c.header("Content-Type", "text/calendar; charset=utf-8");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Content-Disposition", 'attachment; filename="abrogare-privacy-checkins.ics"');
+    return c.body(ics);
+  });
+
+  app.post("/api/backup/export", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    let body: { passphrase?: string };
+    try {
+      body = (await c.req.json()) as { passphrase?: string };
+    } catch {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    if (typeof body.passphrase !== "string" || body.passphrase.length < 12) {
+      return c.json(
+        { error: "Backup passphrase must be at least 12 characters long." },
+        400,
+      );
+    }
+
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      const household = await ctx.store.load();
+      const exportedAtDate = new Date(now());
+      const backup = await exportEncryptedVaultBackup(household, body.passphrase!, {
+        now: exportedAtDate,
+      });
+      household.lastBackupAt = backup.exportedAt;
+      await ctx.store.save(household);
+
+      const dateSlug = backup.exportedAt.slice(0, 10);
+      c.header("Content-Type", "application/json; charset=utf-8");
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header(
+        "Content-Disposition",
+        `attachment; filename="abrogare-backup-${dateSlug}.json"`,
+      );
+      return c.body(JSON.stringify(backup, null, 2));
+    });
+  });
+
+  app.post("/api/backup/restore", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    let body: { backup?: unknown; passphrase?: string; dryRun?: boolean };
+    try {
+      body = (await c.req.json()) as { backup?: unknown; passphrase?: string; dryRun?: boolean };
+    } catch {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    if (typeof body.passphrase !== "string" || !body.passphrase) {
+      return c.json({ error: "Backup passphrase is required." }, 400);
+    }
+    const rawBackup =
+      typeof body.backup === "string"
+        ? body.backup
+        : body.backup && typeof body.backup === "object"
+          ? JSON.stringify(body.backup)
+          : "";
+    if (!rawBackup) {
+      return c.json({ error: "Field 'backup' (encrypted JSON string or object) is required." }, 400);
+    }
+    const dryRun = body.dryRun === true;
+
+    let restored: Awaited<ReturnType<typeof importEncryptedVaultBackup>>;
+    try {
+      restored = await importEncryptedVaultBackup(rawBackup, body.passphrase);
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Failed to decrypt or validate backup." },
+        400,
+      );
+    }
+
+    if (dryRun) {
+      return c.json({
+        dryRun: true,
+        exportedAt: restored.exportedAt,
+        summary: restored.summary,
+      });
+    }
+
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      await ctx.store.save(restored.household);
+      return c.json({
+        dryRun: false,
+        restored: true,
+        exportedAt: restored.exportedAt,
+        summary: restored.summary,
+      });
     });
   });
 

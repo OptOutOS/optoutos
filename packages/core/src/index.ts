@@ -73,4 +73,8 @@ export * from "./verification/confirmation-link.js";
 export * from "./verification/evidence-proof.js";
 export * from "./verification/cascade-planner.js";
 export * from "./verification/progress-digest.js";
+export * from "./onboarding/privacy-shield.js";
+export * from "./onboarding/vault-backup.js";
+export * from "./onboarding/calendar-ics.js";
+export * from "./onboarding/onboarding-plan.js";
 export * from "./web/unlock.js";
