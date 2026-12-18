@@ -34,7 +34,7 @@ jobs:
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           advanced-security: ${{ github.event.repository.private == false }}
-          annotations: "true"
+          annotations: "false"
           online-audits: "false"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -58,6 +58,7 @@ jobs:
           rm -f "/tmp/${TARBALL}" /tmp/gitleaks
 
       - name: Semgrep OSS SAST (TypeScript, Node.js, Security Audit)
+        id: semgrep
         run: |
           set -euo pipefail
           docker run --rm \
@@ -77,7 +78,7 @@ jobs:
             /src
 
       - name: Upload Semgrep SARIF to GitHub Code Scanning
-        if: always() && github.event.repository.private == false
+        if: always() && steps.semgrep.outcome != 'skipped' && github.event.repository.private == false
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: ${{ runner.temp }}/semgrep.sarif
@@ -158,19 +159,21 @@ jobs:
         run: docker build -t abrogare:ci .
 
       - name: Trivy container scan (app libraries — fail on fixed HIGH/CRITICAL + SARIF)
+        id: trivy_lib
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: "v0.77.0"
           image-ref: "abrogare:ci"
           format: "sarif"
           output: "trivy-library.sarif"
+          limit-severities-for-sarif: true
           vuln-type: "library"
           severity: "CRITICAL,HIGH"
           ignore-unfixed: true
           exit-code: "1"
 
       - name: Upload Trivy SARIF to GitHub Code Scanning
-        if: always() && github.event.repository.private == false
+        if: always() && steps.trivy_lib.outcome != 'skipped' && github.event.repository.private == false
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: trivy-library.sarif
