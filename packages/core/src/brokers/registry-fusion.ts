@@ -158,12 +158,16 @@ export function compactLegalEntityName(raw: string): string {
 }
 
 function extractInlineDba(rawName: string): { legalName: string; inlineDba: string[] } {
-  const dbaMatch = /\s+d\/?b\/?a\s+(.+)$/i.exec(rawName);
+  const dbaMatch = /\bd\/?b\/?a\b/i.exec(rawName);
   if (!dbaMatch || dbaMatch.index <= 0) {
     return { legalName: rawName.trim(), inlineDba: [] };
   }
   const legalName = rawName.slice(0, dbaMatch.index).trim();
-  const dbaList = parseDbaList(dbaMatch[1] ?? "");
+  const trailing = rawName.slice(dbaMatch.index + dbaMatch[0].length).trim();
+  if (!trailing) {
+    return { legalName: rawName.trim(), inlineDba: [] };
+  }
+  const dbaList = parseDbaList(trailing);
   return { legalName: legalName || rawName.trim(), inlineDba: dbaList };
 }
 

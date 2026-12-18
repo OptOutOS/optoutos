@@ -343,8 +343,43 @@ export function parseRfc4180Csv(input: string): string[][] {
   return rows.filter((r) => r.some((cell) => cell.trim().length > 0));
 }
 
+function trimUrlWrappers(input: string): string {
+  const trimmed = input.trim();
+  let start = 0;
+  let end = trimmed.length;
+  while (start < end) {
+    const ch = trimmed[start];
+    if (ch === '"' || ch === "'" || ch === "<" || ch === "(" || ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      start += 1;
+    } else {
+      break;
+    }
+  }
+  while (end > start) {
+    const ch = trimmed[end - 1];
+    if (
+      ch === '"' ||
+      ch === "'" ||
+      ch === ">" ||
+      ch === ")" ||
+      ch === "." ||
+      ch === "," ||
+      ch === ";" ||
+      ch === " " ||
+      ch === "\t" ||
+      ch === "\n" ||
+      ch === "\r"
+    ) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return trimmed.slice(start, end);
+}
+
 export function normalizeHttpsUrl(raw: string): string | undefined {
-  const cleaned = raw.trim().replace(/^["'<(\s]+|["'>)\s.,;]+$/g, "");
+  const cleaned = trimUrlWrappers(raw);
   if (!cleaned) return undefined;
   if (/^(?:javascript|data|file|ftp|mailto):/i.test(cleaned)) return undefined;
 
