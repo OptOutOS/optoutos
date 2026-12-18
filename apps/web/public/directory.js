@@ -218,7 +218,13 @@ export function initDirectoryView(deps) {
       for (const j of state.jurisdictions) {
         const opt = document.createElement("option");
         opt.value = j.id;
-        opt.textContent = `${j.name} (${j.statuteName})`;
+        const baseLabel = `${j.label} (${j.statuteName})`;
+        if (j.inForce === false && j.effectiveDate) {
+          opt.disabled = true;
+          opt.textContent = `${baseLabel} — Effective ${j.effectiveDate}, not yet in force`;
+        } else {
+          opt.textContent = baseLabel;
+        }
         emailJurisdictionSelect.appendChild(opt);
       }
     } catch {

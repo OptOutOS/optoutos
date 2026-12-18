@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   getJurisdiction,
   inferJurisdiction,
+  isJurisdictionInForce,
   listJurisdictions,
   resolveJurisdiction,
 } from "./jurisdictions.js";
@@ -18,12 +19,14 @@ describe("jurisdiction registry", () => {
       "us-ia",
       "us-in",
       "us-ky",
+      "us-la",
       "us-md",
       "us-mn",
       "us-mt",
       "us-ne",
       "us-nh",
       "us-nj",
+      "us-ok",
       "us-or",
       "us-ri",
       "us-tn",
@@ -153,6 +156,45 @@ describe("inferJurisdiction", () => {
       expect(inferJurisdiction([{ country }]).id).toBe("eu");
     },
   );
+
+  it("activates newly enacted Jan 1, 2027 state statutes (LA, OK) at local CST midnight, never early or on invalid dates", () => {
+    // 2027-01-01T00:00:00Z is Dec 31 18:00 CST (still 2026 in America/Chicago);
+    // 2027-01-01T05:59:59Z is Dec 31 23:59:59 CST;
+    // 2027-01-01T06:00:00Z is Jan 1 00:00:00 CST (effective).
+    const utcMidnightDec31Local = new Date("2027-01-01T00:00:00.000Z");
+    const oneSecBeforeCstMidnight = new Date("2027-01-01T05:59:59.000Z");
+    const cstMidnightJan12027 = new Date("2027-01-01T06:00:00.000Z");
+    const invalidDate = new Date("not-a-date");
+
+    const la = getJurisdiction("us-la")!;
+    const ok = getJurisdiction("us-ok")!;
+    expect(la.citation).toBe("La. R.S. 51:1780.1–1780.5");
+    expect(ok.citation).toBe("75A O.S. §§ 300–320");
+    expect(la.effectiveTimeZone).toBe("America/Chicago");
+    expect(ok.effectiveTimeZone).toBe("America/Chicago");
+
+    expect(isJurisdictionInForce(la, utcMidnightDec31Local)).toBe(false);
+    expect(isJurisdictionInForce(ok, utcMidnightDec31Local)).toBe(false);
+    expect(isJurisdictionInForce(la, oneSecBeforeCstMidnight)).toBe(false);
+    expect(isJurisdictionInForce(ok, oneSecBeforeCstMidnight)).toBe(false);
+    expect(isJurisdictionInForce(la, invalidDate)).toBe(false);
+    expect(isJurisdictionInForce(ok, invalidDate)).toBe(false);
+
+    expect(isJurisdictionInForce(la, cstMidnightJan12027)).toBe(true);
+    expect(isJurisdictionInForce(ok, cstMidnightJan12027)).toBe(true);
+
+    expect(inferJurisdiction([{ state: "LA", country: "US" }], oneSecBeforeCstMidnight).id).toBe("us-general");
+    expect(inferJurisdiction([{ state: "Oklahoma", country: "US" }], oneSecBeforeCstMidnight).id).toBe("us-general");
+    expect(inferJurisdiction([{ state: "LA", country: "US" }], invalidDate).id).toBe("us-general");
+    expect(inferJurisdiction([{ state: "LA", country: "US" }], cstMidnightJan12027).id).toBe("us-la");
+    expect(inferJurisdiction([{ state: "Oklahoma", country: "US" }], cstMidnightJan12027).id).toBe("us-ok");
+
+    // Explicit future selection must not bypass effective-date guard
+    expect(resolveJurisdiction("us-la", [{ state: "LA", country: "US" }], oneSecBeforeCstMidnight).id).toBe("us-general");
+    expect(resolveJurisdiction("us-ok", [{ state: "OK", country: "US" }], oneSecBeforeCstMidnight).id).toBe("us-general");
+    expect(resolveJurisdiction("us-la", [{ state: "TX", country: "US" }], cstMidnightJan12027).id).toBe("us-la");
+    expect(resolveJurisdiction("us-ok", [{ state: "TX", country: "US" }], cstMidnightJan12027).id).toBe("us-ok");
+  });
 
   it("uses general fallback for empty and unknown addresses", () => {
     expect(inferJurisdiction().id).toBe("general");

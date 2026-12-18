@@ -8,6 +8,7 @@ import type { Page } from "playwright";
 import {
   BrokerThrottler,
   LocalEncryptedFileStore,
+  isJurisdictionInForce,
   listJurisdictions,
 } from "@abrogare/core";
 import { buildServer } from "./server.js";
@@ -164,7 +165,12 @@ describe("email draft, status, and jurisdiction routes", () => {
   it("serves jurisdiction data and exposes compliance metadata and email request on dashboard", async () => {
     const jurisdictions = await app.request("/api/jurisdictions");
     expect(jurisdictions.status).toBe(200);
-    expect(await jurisdictions.json()).toEqual({ jurisdictions: listJurisdictions() });
+    expect(await jurisdictions.json()).toEqual({
+      jurisdictions: listJurisdictions().map((j) => ({
+        ...j,
+        inForce: isJurisdictionInForce(j),
+      })),
+    });
     expect(jurisdictions.headers.get("cache-control")).toContain("no-store");
 
     const dashboard = await (await app.request(`/api/people/${personId}/dashboard`)).json();
@@ -485,5 +491,57 @@ describe("email draft, status, and jurisdiction routes", () => {
       allowExtraFields: true,
     });
     expect(badExtra.status).toBe(400);
+  });
+
+  it("rejects not-yet-in-force explicit jurisdictions server-side and renders jurisdiction labels in directory.js", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // 2027-01-01T05:59:59Z is 2026-12-31 23:59:59 CST (America/Chicago) — LA/OK not yet in force
+      vi.setSystemTime(new Date("2027-01-01T05:59:59.000Z"));
+      expect((await postJson("/api/unlock", { passphrase: PASS })).status).toBe(200);
+
+      const listRes = await app.request("/api/jurisdictions");
+      expect(listRes.status).toBe(200);
+      const listBody = (await listRes.json()) as {
+        jurisdictions: Array<{ id: string; label: string; inForce: boolean; effectiveDate?: string }>;
+      };
+      const la = listBody.jurisdictions.find((j) => j.id === "us-la");
+      const ok = listBody.jurisdictions.find((j) => j.id === "us-ok");
+      const tx = listBody.jurisdictions.find((j) => j.id === "us-tx");
+      expect(la).toMatchObject({ label: "Louisiana (LA)", inForce: false, effectiveDate: "2027-01-01" });
+      expect(ok).toMatchObject({ label: "Oklahoma (OK)", inForce: false, effectiveDate: "2027-01-01" });
+      expect(tx).toMatchObject({ label: "Texas (TX)", inForce: true });
+
+      const draftBlocked = await postJson(draftPath(), {
+        kind: "initial",
+        jurisdictionId: "us-la",
+      });
+      expect(draftBlocked.status).toBe(400);
+      expect(((await draftBlocked.json()) as { error: string }).error).toMatch(/2027-01-01.*not yet in force/i);
+
+      const statusBlocked = await postJson(statusPath(), {
+        action: "mark_sent",
+        referenceId: "req-abcd1234",
+        jurisdictionId: "us-ok",
+      });
+      expect(statusBlocked.status).toBe(400);
+      expect(((await statusBlocked.json()) as { error: string }).error).toMatch(/2027-01-01.*not yet in force/i);
+
+      // Advance 1 second to local CST midnight Jan 1, 2027 — LA/OK activate automatically
+      vi.setSystemTime(new Date("2027-01-01T06:00:00.000Z"));
+      const listAfter = (await (await app.request("/api/jurisdictions")).json()) as {
+        jurisdictions: Array<{ id: string; inForce: boolean }>;
+      };
+      expect(listAfter.jurisdictions.find((j) => j.id === "us-la")?.inForce).toBe(true);
+      expect(listAfter.jurisdictions.find((j) => j.id === "us-ok")?.inForce).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Regression guard: directory.js must render j.label (never undefined j.name) and disable inactive options
+    const dirJs = await readFile(join(process.cwd(), "public", "directory.js"), "utf8");
+    expect(dirJs).toContain("${j.label} (${j.statuteName})");
+    expect(dirJs).not.toContain("${j.name} (${j.statuteName})");
+    expect(dirJs).toContain("opt.disabled = true");
   });
 });

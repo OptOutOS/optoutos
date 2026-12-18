@@ -2214,7 +2214,13 @@ function renderEmailSection(row, person) {
   for (const jurisdiction of emailJurisdictions) {
     const option = document.createElement("option");
     option.value = jurisdiction.id;
-    option.textContent = `${jurisdiction.label} — ${jurisdiction.statuteName}`;
+    const baseLabel = `${jurisdiction.label} — ${jurisdiction.statuteName}`;
+    if (jurisdiction.inForce === false && jurisdiction.effectiveDate) {
+      option.disabled = true;
+      option.textContent = `${baseLabel} (Effective ${jurisdiction.effectiveDate} — not yet in force)`;
+    } else {
+      option.textContent = baseLabel;
+    }
     jurisdictionSelect.appendChild(option);
   }
   jurisdictionSelect.value = selectedEmailJurisdictionId;
