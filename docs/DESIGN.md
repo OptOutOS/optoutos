@@ -394,7 +394,7 @@ headers, and CIS/DISA STIG container hardening.
   failing CI if real PII or credentials ever enter the tree.
 - Zero-CDN, XSS-safe vanilla HTML/CSS/JS frontend (`public/index.html`,
   `app.js`, `directory.js`, `app.css`) with dark/light theme, honest broker
-  capability badges, searchable **Two-Tier Broker Directory** (16 Tier A +
+  capability badges, searchable **Two-Tier Broker Directory** (47 Tier A +
   625 official CalPrivacy Data Broker Registry Tier B entries + encrypted
   Custom Brokers & per-household Exclusions + California DROP banner + local
   CSV refresh), Review & Request Transparency modal (including Section 4
