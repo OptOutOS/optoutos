@@ -293,6 +293,20 @@ export function computeAwsSigV4Headers(params: {
   };
 }
 
+function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 47) start++;
+  while (end > start && value.charCodeAt(end - 1) === 47) end--;
+  return value.slice(start, end);
+}
+
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return value.slice(0, end);
+}
+
 /**
  * S3-compatible object storage transport (Cloudflare R2, Backblaze B2, MinIO, Wasabi, AWS S3).
  */
@@ -313,7 +327,7 @@ export class S3SyncTransport implements SyncTransport {
     allowInsecureLoopbackForTests?: boolean;
   }) {
     const base = validateSafeRemoteUrl(options.endpointUrl, options.allowInsecureLoopbackForTests);
-    const bucket = options.bucket.trim().replace(/^\/+|\/+$/g, "");
+    const bucket = trimSlashes(options.bucket.trim());
     if (!bucket || !/^[a-z0-9][a-z0-9.-]{1,62}$/i.test(bucket)) {
       throw new Error("Invalid S3 bucket name.");
     }
@@ -321,7 +335,7 @@ export class S3SyncTransport implements SyncTransport {
     if (!options.accessKeyId.trim() || !options.secretAccessKey.trim()) {
       throw new Error("S3 accessKeyId and secretAccessKey are required.");
     }
-    const basePath = base.pathname.replace(/\/+$/, "");
+    const basePath = trimTrailingSlashes(base.pathname);
     this.objectUrl = new URL(`${base.origin}${basePath}/${bucket}/${key}`);
     this.region = (options.region ?? "us-east-1").trim() || "us-east-1";
     this.accessKeyId = options.accessKeyId.trim();
