@@ -14,6 +14,7 @@ import {
   mergeHouseholds,
   openSyncEnvelope,
   sealSyncEnvelope,
+  serializeVerifiedEncryptedSyncEnvelope,
   signCatalogManifest,
   verifySignedCatalogManifest,
 } from "./index.js";
@@ -433,5 +434,25 @@ describe("Spec 017: Zero-Knowledge E2EE Sync & Ed25519 Signed Catalog Manifest",
         currentVersion: 0,
       }),
     ).toThrow(/untrusted/i);
+  });
+
+  it("refuses outbound serialization of any non-ciphertext or malformed sync payload", () => {
+    expect(() =>
+      serializeVerifiedEncryptedSyncEnvelope({
+        format: "plaintext-v1",
+      } as unknown as Parameters<typeof serializeVerifiedEncryptedSyncEnvelope>[0]),
+    ).toThrow(/unsupported envelope format/i);
+
+    expect(() =>
+      serializeVerifiedEncryptedSyncEnvelope({
+        format: "abrogare-sync-v1",
+        deviceId: "device-12345678",
+        revision: 1,
+        parentRevision: 0,
+        updatedAt: "2026-12-18T18:00:00.000Z",
+        kdf: { algorithm: "scrypt", N: 32768, r: 8, p: 1, salt: "not base64!!" },
+        envelope: { iv: "AAAA", authTag: "BBBB", ciphertext: "plain text household data" },
+      }),
+    ).toThrow(/AES-256-GCM ciphertext envelope/i);
   });
 });
