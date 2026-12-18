@@ -1,73 +1,78 @@
 /* Abrogare (abrogare.org) — Privacy as a Right.
- * Zero external fonts, zero CDNs, zero trackers. Aligned with Abrogare Web UI design tokens.
+ * Civic-Editorial Legal-Privacy Theme: deep obsidian ink + burnished brass + verdigris,
+ * warm archival parchment light mode, classical system serif display headings.
+ * Zero external fonts, zero CDNs, zero trackers.
  */
 
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #080c15;
-  --bg-elevated: #0d1322;
-  --surface: #111a2d;
-  --surface-2: #162239;
-  --surface-hover: #1b2a46;
-  --input-bg: #0a101d;
-  --border: rgba(148, 163, 184, 0.16);
-  --border-strong: rgba(148, 163, 184, 0.3);
-  --text: #f1f5f9;
-  --text-secondary: #dbe5f2;
-  --muted: #b4c4dc;
-  --emerald: #10b981;
-  --emerald-bright: #34d399;
-  --emerald-soft: rgba(16, 185, 129, 0.14);
-  --emerald-border: rgba(16, 185, 129, 0.38);
-  --sky: #38bdf8;
-  --sky-soft: rgba(56, 189, 248, 0.14);
-  --sky-border: rgba(56, 189, 248, 0.34);
-  --amber: #fbbf24;
-  --amber-soft: rgba(245, 158, 11, 0.14);
-  --amber-border: rgba(245, 158, 11, 0.36);
-  --danger: #fb7185;
-  --danger-soft: rgba(244, 63, 94, 0.14);
-  --danger-border: rgba(251, 113, 133, 0.4);
-  --code-bg: #0a101d;
-  --nav-bg: rgba(8, 12, 21, 0.86);
-  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --radius-sm: 8px;
-  --radius: 12px;
-  --radius-lg: 18px;
-  --font-sans: "Segoe UI Variable Text", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bg: #0b0d11;
+  --bg-elevated: #11151c;
+  --surface: #151a23;
+  --surface-2: #1b222e;
+  --surface-hover: #222b3a;
+  --input-bg: #0e1218;
+  --border: rgba(212, 162, 89, 0.16);
+  --border-strong: rgba(212, 162, 89, 0.34);
+  --text: #f5f1e8;
+  --text-secondary: #e2dcd0;
+  --muted: #cec8ba;
+  --emerald: #d4a259;
+  --emerald-bright: #e6bc7a;
+  --emerald-soft: rgba(212, 162, 89, 0.14);
+  --emerald-border: rgba(212, 162, 89, 0.44);
+  --primary-fg: #0b0d11;
+  --sky: #2db88a;
+  --sky-soft: rgba(45, 184, 138, 0.14);
+  --sky-border: rgba(45, 184, 138, 0.36);
+  --amber: #f0b254;
+  --amber-soft: rgba(240, 178, 84, 0.14);
+  --amber-border: rgba(240, 178, 84, 0.38);
+  --danger: #e86c7a;
+  --danger-soft: rgba(232, 108, 122, 0.14);
+  --danger-border: rgba(232, 108, 122, 0.4);
+  --code-bg: #0e1218;
+  --nav-bg: rgba(11, 13, 17, 0.9);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(245, 241, 232, 0.05);
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  --font-sans: "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #f4f7fb;
-  --bg-elevated: #ffffff;
-  --surface: #ffffff;
-  --surface-2: #f8fafc;
-  --surface-hover: #eef2f8;
-  --input-bg: #ffffff;
-  --border: rgba(15, 23, 42, 0.11);
-  --border-strong: rgba(15, 23, 42, 0.24);
-  --text: #0f172a;
-  --text-secondary: #334155;
-  --muted: #475569;
-  --emerald: #059669;
-  --emerald-bright: #047857;
-  --emerald-soft: rgba(5, 150, 105, 0.1);
-  --emerald-border: rgba(5, 150, 105, 0.32);
-  --sky: #0284c7;
-  --sky-soft: rgba(2, 132, 199, 0.1);
-  --sky-border: rgba(2, 132, 199, 0.28);
-  --amber: #b45309;
-  --amber-soft: rgba(217, 119, 6, 0.12);
-  --amber-border: rgba(217, 119, 6, 0.32);
-  --danger: #be123c;
-  --danger-soft: rgba(225, 29, 72, 0.09);
-  --danger-border: rgba(225, 29, 72, 0.32);
-  --code-bg: #0f172a;
-  --nav-bg: rgba(255, 255, 255, 0.9);
-  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --bg: #f7f4ec;
+  --bg-elevated: #fdfbf6;
+  --surface: #fdfbf6;
+  --surface-2: #f2ecde;
+  --surface-hover: #eae2d0;
+  --input-bg: #fdfbf6;
+  --border: rgba(92, 68, 34, 0.16);
+  --border-strong: rgba(92, 68, 34, 0.34);
+  --text: #16191f;
+  --text-secondary: #313743;
+  --muted: #4b5260;
+  --emerald: #7a4c0f;
+  --emerald-bright: #603a09;
+  --emerald-soft: rgba(122, 76, 15, 0.1);
+  --emerald-border: rgba(122, 76, 15, 0.36);
+  --primary-fg: #fdfbf6;
+  --sky: #0f6b54;
+  --sky-soft: rgba(15, 107, 84, 0.1);
+  --sky-border: rgba(15, 107, 84, 0.3);
+  --amber: #9c5210;
+  --amber-soft: rgba(156, 82, 16, 0.12);
+  --amber-border: rgba(156, 82, 16, 0.34);
+  --danger: #a81d38;
+  --danger-soft: rgba(168, 29, 56, 0.09);
+  --danger-border: rgba(168, 29, 56, 0.32);
+  --code-bg: #16191f;
+  --nav-bg: rgba(247, 244, 236, 0.94);
+  --shadow-md: 0 8px 24px rgba(68, 49, 22, 0.08), 0 1px 2px rgba(68, 49, 22, 0.05);
 }
 
 *, *::before, *::after {
@@ -85,12 +90,22 @@ body {
   line-height: 1.62;
   color: var(--text);
   background:
-    radial-gradient(900px 440px at 14% -8%, rgba(16, 185, 129, 0.13), transparent 62%),
-    radial-gradient(760px 420px at 88% -4%, rgba(56, 189, 248, 0.1), transparent 62%),
+    radial-gradient(900px 420px at 14% -8%, rgba(212, 162, 89, 0.12), transparent 62%),
+    radial-gradient(760px 400px at 88% -4%, rgba(45, 184, 138, 0.09), transparent 62%),
     var(--bg);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+}
+
+h1, h2 {
+  font-family: var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+.brand {
+  font-family: var(--font-display);
+  letter-spacing: 0.01em;
 }
 
 a {
@@ -238,7 +253,7 @@ a:hover {
 
 .btn-primary {
   background: var(--emerald);
-  color: #03150e;
+  color: var(--primary-fg);
   border-color: var(--emerald-bright);
 }
 
@@ -247,7 +262,7 @@ a:hover {
 }
 
 .btn-secondary {
-  background: var(--surface);
+  background: var(--surface-2);
   color: var(--text);
   border-color: var(--border-strong);
 }
@@ -262,9 +277,9 @@ a:hover {
 }
 
 .icon-btn {
-  background: var(--surface);
-  color: var(--text-secondary);
-  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   padding: 0.4rem 0.72rem;
   font-size: 0.84rem;

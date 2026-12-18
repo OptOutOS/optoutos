@@ -1014,7 +1014,7 @@ export function initConsumerUx(deps) {
     setStatusMessage(backupRestoreStatus, "", "info");
     setStatusMessage(syncStatusEl, "", "info");
     if (syncRevBadge) syncRevBadge.textContent = "Rev 0";
-    if (navBadgeShield) navBadgeShield.textContent = "0/10";
+    if (navBadgeShield) navBadgeShield.textContent = "0/22";
     if (onboardingStepsList) onboardingStepsList.replaceChildren();
     if (digestMetrics) digestMetrics.replaceChildren();
     if (digestAlerts) digestAlerts.replaceChildren();

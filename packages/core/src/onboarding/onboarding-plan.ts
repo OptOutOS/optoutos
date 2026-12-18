@@ -85,7 +85,7 @@ export function buildOnboardingPlan(household: Household): OnboardingPlan {
       completed: hasDropCompleted,
       priority: "required",
       estimatedMinutes: 5,
-      actionHint: "Open Privacy Shield → California Delete Act DROP Portal",
+      actionHint: "Open Direct Defenses → California Delete Act DROP Portal",
     });
   }
 
@@ -112,12 +112,12 @@ export function buildOnboardingPlan(household: Household): OnboardingPlan {
     },
     {
       id: "complete_privacy_shield",
-      title: "Freeze credit bureaus & complete Privacy Shield",
+      title: "Freeze credit bureaus & complete Direct Defenses",
       description: `Lock down Equifax, Experian, TransUnion, Innovis, ChexSystems, OptOutPrescreen, FTC Do Not Call, and LexisNexis (${shieldSummary.completedCount}/${shieldSummary.totalModules} done).`,
       completed: shieldSummary.completedCount >= Math.min(3, shieldSummary.totalModules),
       priority: "recommended",
       estimatedMinutes: 15,
-      actionHint: "Open Privacy Shield checklist",
+      actionHint: "Open Direct Defenses ledger",
     },
     {
       id: "export_encrypted_backup",

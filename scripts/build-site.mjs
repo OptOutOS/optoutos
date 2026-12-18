@@ -12,6 +12,7 @@
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { classifyTierASearchability } from "./catalog-integrity.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_OUT_DIR = resolve(REPO_ROOT, "site/dist");
@@ -79,9 +80,9 @@ function renderLayout({ title, description, activeNav, canonicalPath, bodyHtml, 
   const navItems = [
     { href: "./index.html", id: "home", label: "Home" },
     { href: "./directory.html", id: "directory", label: `Directory (${totals.total})` },
-    { href: "./shield.html", id: "shield", label: `Privacy Shield (${totals.privacyShield})` },
-    { href: "./compare.html", id: "compare", label: "Compare" },
-    { href: "./docs.html", id: "docs", label: "Self-Host & Privacy" },
+    { href: "./shield.html", id: "shield", label: `Direct Defenses (${totals.privacyShield})` },
+    { href: "./compare.html", id: "compare", label: "Architecture" },
+    { href: "./docs.html", id: "docs", label: "Self-Host & Sync" },
   ];
 
   const navHtml = navItems
@@ -164,29 +165,29 @@ function renderIndexPage(totals) {
   const bodyHtml = `
     <section class="hero">
       <div class="container">
-        <div class="eyebrow">Local-First · Zero Central PII Server · Free Forever</div>
-        <h1>Privacy as a Right.<br>Not a Monthly Subscription.</h1>
+        <div class="eyebrow">Abrogare (Latin: To Repeal by Right) · AGPL-3.0 · Local-First</div>
+        <h1>Privacy as a Right.<br>Repeal Your Exposure Locally.</h1>
         <p class="lead">
-          Abrogare is a free, open-source (AGPL-3.0) engine that searches people-search brokers locally, verifies matches before sending a single deletion request, withholds unlisted PII so brokers never get fresher data than they already published, and re-scans automatically with encrypted proof.
+          Abrogare is a free, open-source (AGPL-3.0) engine that searches public people-search brokers from your own machine, withholds unlisted PII so brokers never get fresher data than they already published, verifies removals with encrypted proof, and syncs across your devices via your own zero-knowledge storage.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#quickstart">Self-Host in 60 Seconds</a>
           <a class="btn btn-secondary" href="./directory.html">Explore ${totals.total}-Broker Directory</a>
-          <a class="btn btn-secondary" href="./shield.html">Free ${totals.privacyShield}-Step Privacy Shield</a>
+          <a class="btn btn-secondary" href="./shield.html">${totals.privacyShield} Direct Defenses</a>
         </div>
 
         <div class="kpi-grid" aria-label="Verified catalog capabilities">
           <div class="kpi-card">
             <span class="kpi-value">${totals.total}</span>
-            <span class="kpi-label">Built-in data brokers (${totals.tierA} Tier A + ${totals.tierB} statutory registry)</span>
+            <span class="kpi-label">Built-in data brokers (${totals.tierA} Tier A + ${totals.tierB} B2B statutory registries)</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-value">${totals.tierALiveSearchable}/${totals.tierA}</span>
-            <span class="kpi-label">Tier A adapters live-searchable out of the box</span>
+            <span class="kpi-value">${totals.tierALiveSearchable}/${totals.tierAActivePublicSearch}</span>
+            <span class="kpi-label">Active public people-search sites live-searchable (${totals.tierA} total Tier A)</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-value">${totals.privacyShield}</span>
-            <span class="kpi-label">Wave 3 Privacy Shield guides across 9 categories</span>
+            <span class="kpi-label">Direct Defenses across credit, search, biometrics, &amp; minors</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-value">${totals.jurisdictions}</span>
@@ -194,7 +195,7 @@ function renderIndexPage(totals) {
           </div>
           <div class="kpi-card">
             <span class="kpi-value">$0</span>
-            <span class="kpi-label">No paid tier, no SaaS vault, AGPL-3.0 forever</span>
+            <span class="kpi-label">BYO E2EE sync, zero cloud vault, AGPL-3.0 forever</span>
           </div>
         </div>
       </div>
@@ -270,8 +271,8 @@ function renderIndexPage(totals) {
           <pre id="quickstart-code">${escapeHtml(quickStartCmd)}</pre>
         </div>
         <div class="callout">
-          <strong>Honest Pre-Alpha Status:</strong> Waves 1, 2, and 3 (core engine, full Consumer Web UI, 796-broker multi-state catalog, encrypted proof viewer, 22-module Privacy Shield, and deterministic local mock-broker full-loop E2E) are shipped and CIS-hardened for Docker/NAS. Native 1-click desktop packaging and optional BYO zero-knowledge E2EE sync are next on the roadmap.
-          <a href="./docs.html">Read full self-hosting &amp; security docs →</a>
+          <strong>Shipped &amp; Zero-Knowledge Today:</strong> Full local removal engine, 796-broker multi-state catalog, encrypted before/after proof viewer, 22 Direct Defenses, <strong>Bring-Your-Own Zero-Knowledge E2EE Sync</strong> (Syncthing/iCloud folder, WebDAV, and pure-Node S3 SigV4), and <strong>Ed25519 Signed Catalog Manifests</strong> are all shipped and CIS-hardened for Docker/NAS. Native 1-click Tauri desktop packaging is queued next.
+          <a href="./docs.html">Read full self-hosting, sync &amp; security docs →</a>
         </div>
       </div>
     </section>
@@ -294,8 +295,13 @@ function renderDirectoryPage(totals) {
         <div class="eyebrow">Public Open Data · Generated Live From @abrogare/core</div>
         <h1>Public ${totals.total}-Broker Directory</h1>
         <p class="lead">
-          Search and filter all <strong>${totals.tierA} Tier A</strong> people-search adapters (${totals.tierALiveSearchable} live-searchable, ${totals.tierAComplianceEmail} verified compliance emails) and <strong>${totals.tierB} Tier B</strong> official statutory registry brokers fused from California CPPA, Texas SOS, and Oregon DFR.
+          Search and filter all <strong>${totals.tierA} Tier A</strong> people-search adapters (<strong>${totals.tierALiveSearchable} of ${totals.tierAActivePublicSearch}</strong> active public people-search sites live-searchable out of the box; ${totals.tierAComplianceEmail} verified compliance emails) and <strong>${totals.tierB} Tier B</strong> B2B statutory registry brokers fused from California CPPA, Texas SOS, and Oregon DFR.
         </p>
+        <div class="callout" style="margin-top: 1.1rem;">
+          <strong>Why aren't all ${totals.total} brokers live-searchable?</strong>
+          The <strong>${totals.tierB} Tier B</strong> state-registry entries are B2B enterprise brokers (credit, marketing, ad-tech, location, and risk aggregators) that have no public people-search website — statutory deletion email or California DROP is the only removal path.
+          Within the <strong>${totals.tierA} Tier A</strong> people-search adapters: <strong>${totals.tierALiveSearchable}</strong> are live-searchable today, <strong>${totals.tierAFamilyOrPaywalled}</strong> are paywalled, VIN/phone/property-only, or sister portals already covered by parent-company cascade suppression, <strong>${totals.tierAWafOrCaptcha}</strong> enforce hard WAF/hCaptcha IP blocks, and <strong>${totals.tierAOffline}</strong> are offline or shut down.
+        </div>
         <div class="cta-row">
           <a class="btn btn-secondary btn-sm" href="./data/brokers.json">Download Raw JSON Feed</a>
           <a class="btn btn-secondary btn-sm" href="${REPO_URL}/issues/new?template=broker.yml" target="_blank" rel="noopener noreferrer">Report Broken Broker / Request Addition ↗</a>
@@ -367,10 +373,10 @@ function renderShieldPage(totals) {
   const bodyHtml = `
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">Public Non-Broker Defenses · 100% Browser-Local Checklist</div>
-        <h1>${totals.privacyShield}-Module Privacy Shield Guide</h1>
+        <div class="eyebrow">Direct Non-Broker Defenses · 100% Browser-Local Ledger</div>
+        <h1>${totals.privacyShield} Direct Defenses</h1>
         <p class="lead">
-          People-search brokers are only one half of personal exposure. Use this curated, HTTPS-only guide to freeze all 5 credit bureaus, remove results from Google &amp; Bing, opt out of biometric facial search, stop prescreened credit &amp; junk mail, and protect minors or survivors.
+          People-search brokers are only half of personal exposure. Use this official, HTTPS-only playbook to freeze all 5 credit bureaus, de-index results from Google &amp; Bing, opt out of biometric facial search, stop prescreened credit &amp; junk mail, and protect minors or survivors.
         </p>
       </div>
     </section>
@@ -379,10 +385,10 @@ function renderShieldPage(totals) {
       <div class="container">
         <div class="progress-wrap">
           <div class="progress-head">
-            <strong id="shield-progress-text">Loading checklist...</strong>
-            <button id="shield-reset" class="btn btn-secondary btn-sm" type="button">Reset Local Checklist</button>
+            <strong id="shield-progress-text">Loading defenses ledger...</strong>
+            <button id="shield-reset" class="btn btn-secondary btn-sm" type="button">Reset Local Ledger</button>
           </div>
-          <div class="progress-track" role="progressbar" aria-label="Privacy Shield completion">
+          <div class="progress-track" role="progressbar" aria-label="Direct Defenses completion">
             <div id="shield-progress-fill" class="progress-fill"></div>
           </div>
         </div>
@@ -394,8 +400,8 @@ function renderShieldPage(totals) {
   `;
 
   return renderLayout({
-    title: `${totals.privacyShield}-Module Privacy Shield Guide — Abrogare`,
-    description: `Free, official HTTPS-only checklist covering credit freezes, search de-indexing, biometric opt-outs, junk mail, specialty bureaus, and minor protections.`,
+    title: `${totals.privacyShield} Direct Defenses — Abrogare`,
+    description: `Free, official HTTPS-only privacy defense ledger covering credit freezes, search de-indexing, biometric opt-outs, junk mail, specialty bureaus, and minor protections.`,
     activeNav: "shield",
     canonicalPath: "/shield.html",
     bodyHtml,
@@ -407,10 +413,10 @@ function renderComparePage(totals) {
   const bodyHtml = `
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">Evidence-Backed Architecture Comparison</div>
-        <h1>How Abrogare Compares</h1>
+        <div class="eyebrow">Threat-Model Comparison · Principles Over Marketing</div>
+        <h1>How Abrogare's Architecture Differs</h1>
         <p class="lead">
-          An honest side-by-side comparison of Abrogare against commercial data-removal subscriptions and peer FOSS tools — including the exact trade-offs where a hosted service may still fit better today.
+          Data-removal tools fall into three distinct architectural models. Here is an honest look at how Abrogare's search-first, observed-only local engine compares against commercial removal subscriptions and email-blast self-hosted scripts — including where trade-offs remain.
         </p>
       </div>
     </section>
@@ -421,66 +427,66 @@ function renderComparePage(totals) {
           <table>
             <thead>
               <tr>
-                <th>Capability</th>
-                <th class="col-highlight">Abrogare (FOSS)</th>
-                <th>DeleteMe / Optery / Incogni</th>
-                <th>delistd (FOSS)</th>
+                <th>Architectural Dimension</th>
+                <th class="col-highlight">Abrogare (Search-First Local FOSS)</th>
+                <th>Commercial Removal Subscriptions</th>
+                <th>Email-Blast Self-Hosted Tools</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td><strong>Price &amp; License</strong></td>
-                <td class="col-highlight">$0 forever · AGPL-3.0</td>
-                <td>$80–$300+/yr subscription · Proprietary</td>
-                <td>$0 · MIT</td>
+                <td class="col-highlight">$0 forever · Copyleft AGPL-3.0</td>
+                <td>$80–$300+/yr recurring · Proprietary</td>
+                <td>$0 · Open-source</td>
               </tr>
               <tr>
                 <td><strong>Where Your PII Lives</strong></td>
-                <td class="col-highlight">Encrypted local vault on your own host (zero central server)</td>
-                <td>Vendor's cloud database</td>
-                <td>Local SQLite on your host</td>
+                <td class="col-highlight">AES-256-GCM local vault + optional BYO E2EE sync (Folder / WebDAV / S3)</td>
+                <td>Vendor's central cloud database</td>
+                <td>Local machine / SQLite</td>
               </tr>
               <tr>
                 <td><strong>Search-First Verification</strong></td>
-                <td class="col-highlight">Yes — searches first with minimal fields; never emails searchable brokers that don't list you</td>
-                <td>Varies (Incogni mass-emails; Optery scans with screenshots)</td>
-                <td>Email-first (sends opt-out emails across list without web search)</td>
+                <td class="col-highlight">Yes — searches with minimal fields first; never contacts searchable brokers that don't list you</td>
+                <td>Mixed (many mass-email full broker lists; some scan on higher tiers)</td>
+                <td>No — sends deletion emails across an entire list blindly</td>
               </tr>
               <tr>
                 <td><strong>Anti-Enrichment (Observed-Only Gate)</strong></td>
                 <td class="col-highlight">Structurally enforced — withholds unlisted addresses, DOBs, phones, &amp; relatives</td>
-                <td>Typically sends full user-supplied profile</td>
-                <td>Sends configured user profile fields</td>
+                <td>Typically sends full user-verified profile</td>
+                <td>Typically sends full configured profile</td>
               </tr>
               <tr>
                 <td><strong>Built-In Broker Coverage</strong></td>
-                <td class="col-highlight">${totals.total} (${totals.tierA} Tier A people-search + ${totals.tierB} CA/TX/OR statutory registry)</td>
-                <td>~100–600 depending on plan tier</td>
-                <td>Curated email broker list</td>
+                <td class="col-highlight">${totals.total} (${totals.tierA} Tier A people-search + ${totals.tierB} CA/TX/OR statutory registries)</td>
+                <td>~100–600 depending on paid tier</td>
+                <td>Static curated email lists</td>
               </tr>
               <tr>
-                <td><strong>Built-In CAPTCHA / Turnstile Solver</strong></td>
-                <td class="col-highlight">Local ONNX reCAPTCHA v2 + on-demand Chromium patchright (zero paid farms)</td>
+                <td><strong>Local Challenge Handling</strong></td>
+                <td class="col-highlight">In-process ONNX reCAPTCHA v2 + local Chromium solver (zero paid CAPTCHA farms)</td>
                 <td>Vendor-managed / human operators</td>
                 <td>Not applicable (email-only)</td>
               </tr>
               <tr>
-                <td><strong>Verification &amp; Proof</strong></td>
-                <td class="col-highlight">Automated re-scan + AES-256-GCM before/after PNG proofs + printable regulator complaints</td>
-                <td>PDF reports (Optery includes screenshots on paid tiers)</td>
-                <td>IMAP reply tracking + 25-day follow-ups</td>
+                <td><strong>Verification &amp; Escalation</strong></td>
+                <td class="col-highlight">Automated re-scan + AES-256-GCM before/after PNG proofs + printable AG/CPPA complaints</td>
+                <td>Vendor dashboard / PDF reports</td>
+                <td>IMAP reply tracking &amp; timed follow-ups</td>
               </tr>
               <tr>
-                <td><strong>Non-Broker Privacy Shield</strong></td>
+                <td><strong>Direct Non-Broker Defenses</strong></td>
                 <td class="col-highlight">${totals.privacyShield} built-in modules + Protected Consumer minor freeze letters</td>
-                <td>Limited / separate paid upsells</td>
+                <td>Limited or paid add-ons</td>
                 <td>Not built-in</td>
               </tr>
               <tr>
                 <td><strong>Setup Effort Today</strong></td>
-                <td class="col-highlight">Self-hosted Docker / NAS (1-click desktop app queued next)</td>
+                <td class="col-highlight">Self-hosted Docker / NAS (native Tauri desktop installer queued next)</td>
                 <td>Web signup in 5 minutes</td>
-                <td>Single Go binary / Docker</td>
+                <td>CLI / Docker setup</td>
               </tr>
             </tbody>
           </table>
@@ -488,12 +494,12 @@ function renderComparePage(totals) {
 
         <div class="section-head" style="margin-top: 2.5rem;">
           <h2>Honest Trade-Offs (When NOT to Pick Abrogare Yet)</h2>
-          <p>Credibility matters more than marketing polish. Here is where Abrogare still has real friction:</p>
+          <p>Credibility matters more than polish. Here is where Abrogare still expects real user agency:</p>
         </div>
         <div class="card-grid">
           <article class="card">
             <h3>1. Docker / Self-Hosting Required Today</h3>
-            <p>If you want a 1-click macOS or Windows app without Docker, wait for our upcoming native desktop companion (Spec 017) or run Abrogare on a home NAS/server.</p>
+            <p>If you want a 1-click macOS or Windows desktop installer without Docker, wait for our upcoming native Tauri desktop wrapper or run Abrogare on a home NAS/server.</p>
           </article>
           <article class="card">
             <h3>2. Bring Your Own Email for Automation</h3>
@@ -501,7 +507,7 @@ function renderComparePage(totals) {
           </article>
           <article class="card">
             <h3>3. No Human Concierge for Phone/ID Brokers</h3>
-            <p>When a broker deliberately imposes a phone verification or government-ID dark pattern, Abrogare fails closed, routes it to your "Needs You" inbox, and refuses to upload your ID automatically.</p>
+            <p>When a broker deliberately imposes a phone verification or government-ID dark pattern, Abrogare fails closed, routes it to your Action Queue, and refuses to upload your ID automatically.</p>
           </article>
         </div>
       </div>
@@ -509,8 +515,8 @@ function renderComparePage(totals) {
   `;
 
   return renderLayout({
-    title: "Compare Abrogare vs. DeleteMe, Incogni, Optery & delistd",
-    description: "Honest architectural comparison of Abrogare against commercial data-removal subscriptions and peer open-source tools.",
+    title: "Architecture Comparison — Abrogare",
+    description: "Honest architectural comparison of Abrogare's search-first, observed-only local engine against commercial removal subscriptions and email-blast tools.",
     activeNav: "compare",
     canonicalPath: "/compare.html",
     bodyHtml,
@@ -556,16 +562,21 @@ function renderDocsPage(totals) {
           <pre id="docs-compose">${escapeHtml(composeSnippet)}</pre>
         </div>
 
-        <div class="card-grid-2" style="margin-top: 1.5rem;">
+        <div class="card-grid" style="margin-top: 1.5rem;">
           <article class="card">
             <h3>Container &amp; Runtime Hardening</h3>
             <p><strong>CIS Docker Benchmark defaults:</strong> non-root user, <code>cap_drop: [ALL]</code>, <code>read_only: true</code> root filesystem with <code>noexec,nosuid</code> <code>/tmp</code>, <code>no-new-privileges:true</code>, and loopback port binding by default.</p>
             <p><strong>Encrypted at rest &amp; in transit:</strong> AES-256-GCM + OWASP scrypt vault, HTTPS by default (<code>ABROGARE_TLS=auto</code> or custom CA/Let's Encrypt certs), strict CSP + Origin enforcement, and <code>LOG_LEVEL=error</code> + <code>LOG_HTML=false</code> on solver sidecars so search URLs never leak into container logs.</p>
           </article>
           <article class="card">
+            <h3>Bring-Your-Own Zero-Knowledge E2EE Sync</h3>
+            <p><strong>No Abrogare cloud server, ever.</strong> Sync AES-256-GCM + OWASP scrypt encrypted snapshots across your own devices using a <strong>Syncthing / iCloud / SMB folder</strong>, <strong>WebDAV</strong> (Nextcloud, Synology, Fastmail), or <strong>S3-compatible object storage</strong> (Cloudflare R2, Backblaze B2, MinIO, AWS S3) via pure-Node SigV4.</p>
+            <p>Envelope revision metadata is bound as GCM Additional Authenticated Data (AAD) so untrusted storage cannot forge or roll back snapshots, and Ed25519 signed catalog manifests verify broker updates offline.</p>
+          </article>
+          <article class="card">
             <h3>This Website's Privacy Policy (abrogare.org)</h3>
             <p><strong>Zero tracking, period.</strong> This site is 100% static HTML, CSS, and JavaScript built directly from the open repository and served via GitHub Pages.</p>
-            <p>It sets <strong>zero cookies</strong>, loads <strong>zero external scripts, fonts, or CDNs</strong>, runs <strong>zero analytics</strong>, and makes <strong>zero outbound network requests</strong>. Your Privacy Shield checklist progress and theme choice stay exclusively in your browser's local storage.</p>
+            <p>It sets <strong>zero cookies</strong>, loads <strong>zero external scripts, fonts, or CDNs</strong>, runs <strong>zero analytics</strong>, and makes <strong>zero outbound network requests</strong>. Your Direct Defenses ledger progress and theme choice stay exclusively in your browser's local storage.</p>
           </article>
         </div>
 
@@ -726,9 +737,23 @@ export async function buildSite(options = {}) {
     };
   });
 
+  const tierASearchCounts = {
+    live_searchable: 0,
+    family_cascade_or_paywalled: 0,
+    waf_or_captcha_gated: 0,
+    offline: 0,
+  };
+  for (const adapter of adapters) {
+    tierASearchCounts[classifyTierASearchability(adapter)]++;
+  }
+
   const totals = {
     tierA: tierABrokers.length,
-    tierALiveSearchable: tierABrokers.filter((b) => b.liveSearchable).length,
+    tierALiveSearchable: tierASearchCounts.live_searchable,
+    tierAFamilyOrPaywalled: tierASearchCounts.family_cascade_or_paywalled,
+    tierAWafOrCaptcha: tierASearchCounts.waf_or_captcha_gated,
+    tierAOffline: tierASearchCounts.offline,
+    tierAActivePublicSearch: tierASearchCounts.live_searchable + tierASearchCounts.waf_or_captcha_gated,
     tierAComplianceEmail: tierABrokers.filter((b) => b.hasComplianceEmail).length,
     tierB: tierBBrokers.length,
     total: allBrokers.length,
