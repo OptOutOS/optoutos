@@ -6,8 +6,83 @@ import {
   mergeHouseholds,
   openSyncEnvelope,
   sealSyncEnvelope,
+  SYNC_ENVELOPE_FORMAT,
   type SyncEnvelopeV1,
 } from "./e2ee-envelope.js";
+
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+=*$/;
+
+/**
+ * Outbound transport invariant: only a validated AES-256-GCM encrypted sync
+ * envelope may ever leave the local host over HTTP(S). Reconstructs a strict
+ * allowlisted payload so arbitrary local file bytes can never be exfiltrated.
+ */
+export function serializeVerifiedEncryptedSyncEnvelope(envelope: SyncEnvelopeV1): string {
+  if (!envelope || typeof envelope !== "object") {
+    throw new Error("Refusing outbound sync: missing encrypted envelope.");
+  }
+  if (envelope.format !== SYNC_ENVELOPE_FORMAT) {
+    throw new Error("Refusing outbound sync: unsupported envelope format.");
+  }
+  if (
+    typeof envelope.deviceId !== "string" ||
+    envelope.deviceId.trim().length < 3 ||
+    envelope.deviceId.length > 128
+  ) {
+    throw new Error("Refusing outbound sync: invalid opaque deviceId.");
+  }
+  if (!Number.isInteger(envelope.revision) || envelope.revision < 1) {
+    throw new Error("Refusing outbound sync: invalid revision counter.");
+  }
+  if (!Number.isInteger(envelope.parentRevision) || envelope.parentRevision < 0) {
+    throw new Error("Refusing outbound sync: invalid parentRevision counter.");
+  }
+  if (typeof envelope.updatedAt !== "string" || !envelope.updatedAt.endsWith("Z")) {
+    throw new Error("Refusing outbound sync: invalid UTC timestamp.");
+  }
+  const kdf = envelope.kdf;
+  const enc = envelope.envelope;
+  if (
+    !kdf ||
+    !enc ||
+    kdf.algorithm !== "scrypt" ||
+    !Number.isInteger(kdf.N) ||
+    !Number.isInteger(kdf.r) ||
+    !Number.isInteger(kdf.p) ||
+    typeof kdf.salt !== "string" ||
+    !STRICT_BASE64_RE.test(kdf.salt) ||
+    typeof enc.iv !== "string" ||
+    !STRICT_BASE64_RE.test(enc.iv) ||
+    typeof enc.authTag !== "string" ||
+    !STRICT_BASE64_RE.test(enc.authTag) ||
+    typeof enc.ciphertext !== "string" ||
+    enc.ciphertext.length < 16 ||
+    !STRICT_BASE64_RE.test(enc.ciphertext)
+  ) {
+    throw new Error("Refusing outbound sync: payload is not a valid AES-256-GCM ciphertext envelope.");
+  }
+
+  const sanitized: SyncEnvelopeV1 = {
+    format: SYNC_ENVELOPE_FORMAT,
+    deviceId: envelope.deviceId,
+    revision: envelope.revision,
+    parentRevision: envelope.parentRevision,
+    updatedAt: envelope.updatedAt,
+    kdf: {
+      algorithm: "scrypt",
+      N: kdf.N,
+      r: kdf.r,
+      p: kdf.p,
+      salt: kdf.salt,
+    },
+    envelope: {
+      iv: enc.iv,
+      authTag: enc.authTag,
+      ciphertext: enc.ciphertext,
+    },
+  };
+  return `${JSON.stringify(sanitized, null, 2)}\n`;
+}
 
 export const DEFAULT_SYNC_FILENAME = "abrogare-vault.sync.enc.json";
 
@@ -178,7 +253,7 @@ export class WebDavSyncTransport implements SyncTransport {
     envelope: SyncEnvelopeV1,
     options?: { ifMatchEtag?: string },
   ): Promise<{ etag?: string }> {
-    const body = `${JSON.stringify(envelope, null, 2)}\n`;
+    const body = serializeVerifiedEncryptedSyncEnvelope(envelope);
     const resp = await fetch(this.url, {
       method: "PUT",
       headers: this.headers({
@@ -378,7 +453,7 @@ export class S3SyncTransport implements SyncTransport {
   }
 
   async writeRemoteEnvelope(envelope: SyncEnvelopeV1): Promise<{ etag?: string }> {
-    const body = Buffer.from(`${JSON.stringify(envelope, null, 2)}\n`, "utf8");
+    const body = Buffer.from(serializeVerifiedEncryptedSyncEnvelope(envelope), "utf8");
     const resp = await fetch(this.objectUrl, {
       method: "PUT",
       headers: this.signedHeaders("PUT", body, "application/json"),
