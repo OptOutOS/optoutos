@@ -146,6 +146,7 @@ describe("Abrogare Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
 
       for (const lockedTool of [
         "abrogare_get_dashboard_summary",
+        "abrogare_get_progress_digest",
         "abrogare_run_due_checks",
         "abrogare_sync_email_replies",
       ]) {
