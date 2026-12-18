@@ -35,6 +35,7 @@ import type { Household, PersonRecord } from "../people/types.js";
 import { countDueBrokerPairs, getRecheckIntervalDays, isDue } from "../scheduling/scheduler.js";
 import { summarizeHouseholdCompliance } from "../email/cppa-compliance.js";
 import { buildHouseholdDashboard } from "../dashboard/summary.js";
+import { buildZeroPiiProgressDigest } from "../verification/progress-digest.js";
 import {
   McpPiiBoundaryError,
   assertNoPiiInMcpOutput,
@@ -55,6 +56,7 @@ export const ABROGARE_MCP_TIER1_TOOLS = [
   "abrogare_list_brokers",
   "abrogare_get_system_status",
   "abrogare_get_dashboard_summary",
+  "abrogare_get_progress_digest",
   "abrogare_get_audit_log",
   "abrogare_run_due_checks",
   "abrogare_sync_email_replies",
@@ -225,6 +227,33 @@ export function createAbrogareMcpServer(deps: AbrogareMcpDeps): McpServer {
         tierBCount: tierBCatalog.recordCount,
         tierBEmailableCount: tierBCatalog.entries.filter((e) => Boolean(e.complianceEmail)).length,
         tierBLastModified: tierBCatalog.lastModified,
+        stateCounts: {
+          ca: tierBCatalog.entries.filter((e) => e.registries.includes("ca")).length,
+          tx: tierBCatalog.entries.filter((e) => e.registries.includes("tx")).length,
+          or: tierBCatalog.entries.filter((e) => e.registries.includes("or")).length,
+          vt: tierBCatalog.entries.filter((e) => e.registries.includes("vt")).length,
+          multiState: tierBCatalog.entries.filter((e) => e.registries.length >= 2).length,
+        },
+        priorityCounts: {
+          critical: tierBCatalog.entries.filter((e) => e.priorityTier === "critical").length,
+          high: tierBCatalog.entries.filter((e) => e.priorityTier === "high").length,
+          standard: tierBCatalog.entries.filter((e) => e.priorityTier === "standard").length,
+          low: tierBCatalog.entries.filter((e) => e.priorityTier === "low").length,
+        },
+        breachedCount: tierBCatalog.entries.filter(
+          (e) => (e.txDisclosures?.securityBreaches ?? 0) > 0,
+        ).length,
+        childDataCount: tierBCatalog.entries.filter(
+          (e) => e.disclosures.minors || Boolean(e.txDisclosures?.dataOfKnownChild),
+        ).length,
+        cascadeHubCount: tierBCatalog.entries.filter((e) => Boolean(e.parentFamilyId)).length,
+        sources: (tierBCatalog.sources ?? []).map((src) => ({
+          state: src.state,
+          agency: src.agency,
+          status: src.status,
+          lastModified: src.lastModified,
+          rawRecordCount: src.rawRecordCount,
+        })),
         customBrokerCount: household ? (household.customBrokers?.length ?? 0) : null,
         excludedBrokerCount: household ? (household.excludedBrokers?.length ?? 0) : null,
       };
@@ -815,6 +844,37 @@ export function createAbrogareMcpServer(deps: AbrogareMcpDeps): McpServer {
         },
         household,
       );
+    },
+  );
+
+  // 7. abrogare_get_progress_digest (strictly zero-PII household removal & verification digest)
+  server.registerTool(
+    "abrogare_get_progress_digest",
+    {
+      title: "Get Zero-PII Household Privacy Digest",
+      description:
+        "Returns a strictly zero-PII household removal, re-scan verification, reappearance, and statutory compliance digest (JSON + Markdown) safe for automated monitoring and AI summaries.",
+      inputSchema: z.object({}).strict(),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async () => {
+      const ctx = deps.getUnlockedContext();
+      if (!ctx) {
+        return errorResult("vault_locked", "Household vault is locked; unlock Abrogare first.");
+      }
+      const household = await ctx.store.load();
+      const now = getNow();
+      const effective = resolveEffectiveSettings(household.settings, env);
+      const digest = buildZeroPiiProgressDigest(household, {
+        recheckIntervalDays: effective.scheduler.recheckIntervalDays,
+        now,
+      });
+      return safePayloadResult(digest, household);
     },
   );
 

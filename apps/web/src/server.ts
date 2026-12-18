@@ -105,6 +105,12 @@ import {
   BrokerThrottler,
   InAppScheduler,
   buildHouseholdDashboard,
+  buildZeroPiiProgressDigest,
+  renderRegulatorComplaintHtml,
+  applyCascadeSuppression,
+  extractConfirmationLinks,
+  verifyConfirmationLinkSafety,
+  listBrokerAdapters,
   buildOnboardingPlan,
   exportEncryptedVaultBackup,
   importEncryptedVaultBackup,
@@ -670,7 +676,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   // Hardened response headers (DISA ASD STIG V-222602, V-222609, V-222606, V-222600).
   app.use("/*", async (c, next) => {
     await next();
-    c.header("Content-Security-Policy", SECURITY_CSP);
+    if (!c.res.headers.has("Content-Security-Policy")) {
+      c.header("Content-Security-Policy", SECURITY_CSP);
+    }
     c.header("X-Frame-Options", "DENY");
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
@@ -2190,12 +2198,154 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       c.header("Content-Disposition", `attachment; filename="${packet.filenameBase}.md"`);
       return c.body(packet.markdown);
     }
+    if (c.req.query("format") === "html") {
+      const html = renderRegulatorComplaintHtml(packet, {
+        verification: person.brokerRunHistory[brokerId]?.verification,
+      });
+      c.header("Content-Type", "text/html; charset=utf-8");
+      c.header(
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      );
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header("Content-Disposition", `attachment; filename="${packet.filenameBase}.html"`);
+      return c.body(html);
+    }
     return c.json({
       redacted: packet.redacted,
       filenameBase: packet.filenameBase,
       packet: packet.json,
       markdown: packet.markdown,
     });
+  });
+
+  app.get("/api/digest", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    let household: Household;
+    try {
+      household = await ctx.store.load();
+    } catch {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+
+    const effective = resolveEffectiveSettings(household.settings, process.env, defaultIdleMinutes);
+    const digest = buildZeroPiiProgressDigest(household, {
+      recheckIntervalDays: effective.scheduler.recheckIntervalDays,
+      now: new Date(now()),
+    });
+
+    if (c.req.query("format") === "markdown") {
+      c.header("Content-Type", "text/markdown; charset=utf-8");
+      return c.body(digest.markdown);
+    }
+    return c.json(digest);
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/cascade", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    let body: { dryRun?: boolean } = {};
+    try {
+      const text = await c.req.text();
+      if (text.trim()) body = JSON.parse(text) as { dryRun?: boolean };
+    } catch {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const dryRun = body.dryRun === true;
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+
+    if (!resolveAdapter(brokerId)) {
+      return c.json({ error: "Cascade planning is only supported for registered Tier A brokers." }, 404);
+    }
+
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      const household = await ctx.store.load();
+      const person = household.people.find((entry) => entry.id === personId);
+      if (!person) return c.json({ error: "Person not found" }, 404);
+
+      const result = applyCascadeSuppression(household, person, brokerId, {
+        adapters: listBrokerAdapters(),
+        now: new Date(now()),
+        dryRun,
+      });
+
+      if (!dryRun && result.updatedBrokerIds.length > 0) {
+        await ctx.store.save(household);
+      }
+
+      return c.json({
+        dryRun,
+        plan: result.plan,
+        updatedBrokerIds: result.updatedBrokerIds,
+        skippedBrokerIds: result.skippedBrokerIds,
+      });
+    });
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/confirm-link/inspect", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    let body: { url?: string; replyText?: string };
+    try {
+      body = (await c.req.json()) as { url?: string; replyText?: string };
+    } catch {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+    const household = await ctx.store.load();
+    if (!household.people.some((entry) => entry.id === personId)) {
+      return c.json({ error: "Person not found" }, 404);
+    }
+
+    const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
+    if (!target) return c.json({ error: "Broker not found." }, 404);
+
+    const adapter = resolveAdapter(brokerId);
+    const allowedUrls: string[] = [];
+    if (adapter?.searchUrl) allowedUrls.push(adapter.searchUrl);
+    if (adapter?.optOutUrl) allowedUrls.push(adapter.optOutUrl);
+    if (adapter?.sharedPortalFamily?.portalUrl) {
+      allowedUrls.push(adapter.sharedPortalFamily.portalUrl);
+    }
+    if (target.privacyUrl) allowedUrls.push(target.privacyUrl);
+    for (const site of target.tierBEntry?.websites ?? []) {
+      allowedUrls.push(site);
+    }
+    if (target.customBroker?.website) allowedUrls.push(target.customBroker.website);
+
+    const policy = {
+      allowedUrls,
+      extraAllowedDomains: target.allowedProfileHosts,
+    };
+    if (typeof body.url === "string" && body.url.trim()) {
+      return c.json({
+        links: [verifyConfirmationLinkSafety(body.url, policy)],
+      });
+    }
+    if (typeof body.replyText === "string" && body.replyText.trim()) {
+      return c.json({
+        links: extractConfirmationLinks(body.replyText, policy),
+      });
+    }
+    return c.json({ error: "Provide either 'url' or 'replyText' to inspect." }, 400);
   });
 
   app.get("/api/relationships", async (c) => {
@@ -2278,14 +2428,38 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     if (!["all", "tier_a", "tier_b", "custom"].includes(tierRaw)) {
       return c.json({ error: "Invalid tier filter. Expected all, tier_a, tier_b, or custom." }, 400);
     }
+    const registryRaw = c.req.query("registry") ?? "all";
+    if (!["all", "ca", "tx", "or", "vt", "multi"].includes(registryRaw)) {
+      return c.json(
+        { error: "Invalid registry filter. Expected all, ca, tx, or, vt, or multi." },
+        400,
+      );
+    }
+    const priorityRaw = c.req.query("priority") ?? "all";
+    if (!["all", "critical", "high", "standard", "low"].includes(priorityRaw)) {
+      return c.json(
+        { error: "Invalid priority filter. Expected all, critical, high, standard, or low." },
+        400,
+      );
+    }
+    const familyRaw = c.req.query("family")?.trim() ?? undefined;
+    if (familyRaw && !/^[a-z0-9-]{1,64}$/.test(familyRaw)) {
+      return c.json({ error: "Invalid family filter. Expected lowercase alphanumeric slug." }, 400);
+    }
     const limitRaw = c.req.query("limit");
     const offsetRaw = c.req.query("offset");
-    const limit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : 50;
-    const offset = offsetRaw !== undefined ? Number.parseInt(offsetRaw, 10) : 0;
-    if (!Number.isFinite(limit) || limit < 1 || limit > 500) {
+    if (limitRaw !== undefined && !/^\d{1,6}$/.test(limitRaw)) {
       return c.json({ error: "limit must be an integer between 1 and 500." }, 400);
     }
-    if (!Number.isFinite(offset) || offset < 0) {
+    if (offsetRaw !== undefined && !/^\d{1,6}$/.test(offsetRaw)) {
+      return c.json({ error: "offset must be a non-negative integer." }, 400);
+    }
+    const limit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : 50;
+    const offset = offsetRaw !== undefined ? Number.parseInt(offsetRaw, 10) : 0;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+      return c.json({ error: "limit must be an integer between 1 and 500." }, 400);
+    }
+    if (!Number.isSafeInteger(offset) || offset < 0) {
       return c.json({ error: "offset must be a non-negative integer." }, 400);
     }
 
@@ -2296,6 +2470,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       {
         query: c.req.query("q") ?? undefined,
         tier: tierRaw as "all" | "tier_a" | "tier_b" | "custom",
+        registry: registryRaw as "all" | "ca" | "tx" | "or" | "vt" | "multi",
+        priority: priorityRaw as "all" | "critical" | "high" | "standard" | "low",
+        familyId: familyRaw,
         personId: c.req.query("personId") ?? undefined,
         emailableOnly: flag("emailable"),
         filterGenAi: flag("genai"),
@@ -2304,6 +2481,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         filterBiometrics: flag("biometrics"),
         filterExempt: flag("exempt"),
         filterAsksTooMuch: flag("asks_too_much"),
+        filterBreached: flag("breached"),
+        filterChildData: flag("child_data"),
+        filterCascade: flag("cascade"),
         excludedOnly: flag("excluded"),
         hideExcluded: flag("hide_excluded"),
         hideSkipped: flag("hide_skipped"),
@@ -2450,7 +2630,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       return c.json(
         {
           error:
-            "Local CalPrivacy CSV overrides are only supported on local encrypted file stores (not BWS vaults). The built-in 625-broker catalog remains active.",
+            "Local CalPrivacy CSV overrides are only supported on local encrypted file stores (not BWS vaults). The built-in multi-state registry catalog remains active.",
         },
         400,
       );

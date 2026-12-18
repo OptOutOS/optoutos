@@ -82,6 +82,32 @@ export const BrokerEmailRequestSchema = z.object({
 
 export type BrokerEmailRequest = z.infer<typeof BrokerEmailRequestSchema>;
 
+export const BrokerVerificationStateSchema = z.enum([
+  "verified_gone",
+  "reappeared",
+  "still_listed",
+  "cascade_covered",
+]);
+
+export type BrokerVerificationState = z.infer<typeof BrokerVerificationStateSchema>;
+
+export const BrokerVerificationRecordSchema = z.object({
+  state: BrokerVerificationStateSchema,
+  verifiedAt: z.string().datetime(),
+  verifiedGoneAt: z.string().datetime().optional(),
+  reappearedAt: z.string().datetime().optional(),
+  verificationCount: z.number().int().nonnegative().default(0),
+  reappearanceCount: z.number().int().nonnegative().default(0),
+  cascadeSourceBrokerId: z.string().trim().min(1).max(80).optional(),
+  cascadePortalName: z.string().trim().min(1).max(160).optional(),
+  proofSha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+});
+
+export type BrokerVerificationRecord = z.infer<typeof BrokerVerificationRecordSchema>;
+
 /**
  * Record of a broker candidate that the user explicitly marked "Not a match"
  * ("Not me"). Stored strictly inside the encrypted household store — never
@@ -231,6 +257,7 @@ export const PersonRecordSchema = z.object({
         lastRunAt: z.string(), // ISO 8601
         lastStatus: z.string(),
         emailRequest: BrokerEmailRequestSchema.optional(),
+        verification: BrokerVerificationRecordSchema.optional(),
       }),
     )
     .default({}),
@@ -283,6 +310,8 @@ export const EmailTransportSettingsSchema = z.object({
   aliasDomain: z.string().trim().max(253).optional(),
   aliasPrefix: z.string().trim().max(32).optional(),
   maxEmailsPerDay: z.number().int().min(1).max(500).optional(),
+  /** Opt-in domain-bound automatic confirmation-link verification (default: false — fail-closed). */
+  confirmLinksAutomatically: z.boolean().optional(),
 });
 
 export type EmailTransportSettings = z.infer<typeof EmailTransportSettingsSchema>;

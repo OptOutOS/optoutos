@@ -140,8 +140,18 @@ describe("GET /api/people/:id/dashboard", () => {
         r.searchCapability === "requires_turnstile_solver",
     );
     expect(solverBacked.map((r: { brokerId: string }) => r.brokerId).sort()).toEqual([
+      "addresses",
       "advancedbackgroundchecks",
+      "allpeople",
+      "anywho",
+      "cyberbackgroundchecks",
       "infotracer",
+      "mylife",
+      "smartbackgroundchecks",
+      "usapeoplesearch",
+      "ussearch",
+      "veripages",
+      "zabasearch",
     ]);
 
     for (const row of rows) {
