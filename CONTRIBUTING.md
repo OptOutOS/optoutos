@@ -112,3 +112,9 @@ Any change to a `packages/core/src/brokers/*.ts` adapter must be backed by
   (Rslint understands ESLint-style disable comments).
 - PII is never logged. Loggers, error messages, and evidence objects must not
   contain raw PII fields — see `SECURITY.md`.
+- **OpenSSF Best Practices & OSPS Baseline:** Every PR must preserve our
+  OpenSSF standards (`docs/OPENSSF_COMPLIANCE.md`, `docs/AI_SDLC.md`): top-level
+  `permissions: {}` and 40-char SHA pins in workflows, `@sha256:`-pinned
+  `Dockerfile` images, zero `moderate`+ production CVEs, property-based security
+  tests for new untrusted-input parsers, and updated `CHANGELOG.md` /
+  `docs/API_REFERENCE.md` for user-facing or interface changes.

@@ -6,7 +6,29 @@ If you discover a security or privacy vulnerability in Abrogare — especially a
 
 Instead, report it privately via **GitHub Private Vulnerability Reporting** (under this repository's **Security → Advisories** tab).
 
-Include as much detail as you safely can without attaching real personal data: affected package/file, reproduction steps with synthetic data (`@example.com`, fake names), and potential impact. We aim to acknowledge reports within 72 hours.
+Include as much detail as you safely can without attaching real personal data: affected package/file, reproduction steps with synthetic data (`@example.com`, fake names), and potential impact. We aim to acknowledge reports within **72 hours** and guarantee an initial maintainer response within **14 calendar days** (OpenSSF `[vulnerability_report_response]` / `OSPS-VM-01.01`).
+
+We also publish an RFC 9116 security contact file at `https://abrogare.org/.well-known/security.txt`.
+
+## Supported Versions & End-of-Life Policy (`OSPS-DO-04.01`, `OSPS-DO-05.01`)
+
+| Release Line | Supported | Security Updates |
+|---|---|---|
+| Latest SemVer release & `main` | Yes | Full security fixes, dependency patches, and CVE advisories |
+| Previous releases / unmaintained tags | No (EOL) | Users must upgrade to the latest release or `ghcr.io/abrogare/abrogare:latest` |
+
+When a release line reaches end-of-life or a major breaking release supersedes it, the status is updated here and announced in [`CHANGELOG.md`](./CHANGELOG.md) and GitHub Releases.
+
+## Vulnerability Remediation Thresholds & SLAs (`OSPS-VM-05.01..06.02`)
+
+- **Critical / High vulnerabilities** in Abrogare code or production dependencies: prioritized for immediate patch and release; CI blocks merge/publish on any fixed HIGH or CRITICAL container library CVE (Trivy) and any MODERATE+ production npm CVE (`npm audit --omit=dev --audit-level=moderate`).
+- **Medium / Moderate publicly known vulnerabilities:** remediated within **≤ 60 days** (OpenSSF `[vulnerabilities_fixed_60_days]`).
+- **Static & dynamic analysis findings (CodeQL, Semgrep, OpenSSF Scorecard, zizmor, `fast-check` fuzzing):** every confirmed exploitable finding is fixed before release; verified non-exploitable alerts are documented and dismissed with an auditable rationale per `OSPS-VM-06.02`.
+
+## Dependency Selection, Tracking & Secrets Policy (`OSPS-DO-06.01`, `OSPS-BR-07.02`)
+
+- **Dependency selection:** New runtime dependencies must be actively maintained, OSI/FSF-compatible with AGPL-3.0-only, free of known unpatched CVEs, and checked against our zero-telemetry / zero-paid-CAPTCHA-farm policy. All ecosystems (`npm`, `github-actions`, `docker`, `cargo`) are tracked via lockfiles and weekly `.github/dependabot.yml` updates with a 7-day cooldown.
+- **Secrets management:** Production secrets, vault passphrases, email credentials, and API keys are never committed to source control, CI logs, or container images. Runtime secrets live exclusively in the local AES-256-GCM vault or Bitwarden Secrets Manager (`BWS_ACCESS_TOKEN`). GitHub Secret Scanning with push protection and full-history Gitleaks scans prevent credential leaks.
 
 ## Scope
 
@@ -30,19 +52,30 @@ Every pull request and push to `main` is gated by:
 
 - **Strict local + CI verification (`npm run verify`):** TypeScript strict build + typecheck, 69-rule Rslint (`@rslint/core`), Vitest unit/integration suite, and frontend syntax validation.
 - **Deterministic repo-hygiene & architecture tests:** Fails CI if hardcoded secrets, non-synthetic emails, real PII patterns, unpinned GitHub Action references, or banned third-party CAPTCHA dependencies appear anywhere in the repo.
-- **Dependency vulnerability scanning:** `npm audit --omit=dev --audit-level=high` plus automated Dependabot version and security updates.
-- **Secret history scanning:** Pinned Gitleaks (`v8.30.1`, SHA-256 verified) across full git history.
-- **Static analysis (SAST):** Semgrep OSS (`p/typescript`, `p/nodejs`, `p/security-audit`) and GitHub CodeQL (`javascript-typescript` + `actions`, active on public repositories).
-- **Container image security:** Pinned Trivy (`v0.77.0`) library CVE gate before CI pass and before GHCR image publishing, CIS-hardened runtime smoke tests (`USER pwuser`, `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges:true`, verified default HTTPS), and cryptographic supply-chain verification on every published GHCR digest via **SLSA build provenance attestations** (`actions/attest-build-provenance`) and **keyless Sigstore Cosign signatures** (`cosign sign` via GitHub OIDC + Rekor).
+- **Dependency vulnerability scanning:** `npm audit --omit=dev --audit-level=moderate` plus automated Dependabot version and security updates across `npm`, `github-actions`, `docker`, and `cargo`.
+- **Secret history scanning:** Pinned Gitleaks (`v8.30.1`, SHA-256 verified) across full git history plus GitHub Secret Scanning and Push Protection.
+- **Static analysis (SAST) & supply-chain audits:** Semgrep OSS (`p/typescript`, `p/nodejs`, `p/security-audit`), GitHub CodeQL (`javascript-typescript` + `actions`), `actionlint`, `zizmor`, and **OpenSSF Scorecard** on `main` and pull requests.
+- **Dynamic & property-based security fuzzing:** `fast-check` fuzzing suite (`packages/core/src/security-fuzz.test.ts`) exercising confirmation-link SSRF checks, solver URL validation, anti-enrichment invariants, E2EE sync envelope validation, and HTML parsers.
+- **Container & desktop release provenance:** Pinned Trivy (`v0.77.0`) library CVE gate, CIS-hardened runtime smoke tests (`USER pwuser`, `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges:true`, verified default HTTPS), **SLSA build provenance attestations** (`actions/attest-build-provenance`), **CycloneDX SBOM attestations** (`actions/attest-sbom`), **keyless Sigstore Cosign signatures** on every published GHCR digest, and **`SHA256SUMS.txt`** manifests on every native Tauri desktop installer bundle.
 
-### Verifying Published GHCR Images
+### Verifying Published Releases & GHCR Images (`OSPS-DO-03.01`, `OSPS-DO-03.02`)
 
 ```bash
-# Option 1: Verify GitHub SLSA build provenance attestation
+# 1. Verify GitHub SLSA build provenance attestation on GHCR
 gh attestation verify oci://ghcr.io/abrogare/abrogare:latest --owner abrogare
 
-# Option 2: Verify keyless Sigstore Cosign signature (OIDC + Rekor)
+# 2. Verify CycloneDX SBOM attestation on GHCR
+gh attestation verify oci://ghcr.io/abrogare/abrogare:latest \
+  --owner abrogare \
+  --predicate-type https://cyclonedx.org/bom
+
+# 3. Verify keyless Sigstore Cosign signature (OIDC + Rekor)
 cosign verify ghcr.io/abrogare/abrogare:latest \
   --certificate-identity-regexp='^https://github\.com/abrogare/abrogare/\.github/workflows/publish-ghcr\.yml@refs/(heads/main|tags/v.*)$' \
   --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
+
+# 4. Verify native Tauri desktop installer checksums
+sha256sum -c SHA256SUMS.txt
 ```
+
+See [`docs/OPENSSF_COMPLIANCE.md`](./docs/OPENSSF_COMPLIANCE.md) for the full OpenSSF Best Practices Passing & OSPS Baseline compliance matrix.

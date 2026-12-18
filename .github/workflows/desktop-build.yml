@@ -96,13 +96,43 @@ jobs:
           cd apps/desktop/src-tauri
           npx --yes @tauri-apps/cli@2.13.1 build
 
+      - name: Generate SHA-256 checksum manifest for native installer bundles (OSPS-BR-06.01)
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const crypto = require("node:crypto");
+            const root = "apps/desktop/src-tauri/target/release/bundle";
+            const exts = new Set([".appimage", ".deb", ".rpm", ".msi", ".exe", ".dmg"]);
+            const lines = [];
+            function walk(dir) {
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) walk(full);
+                else if (exts.has(path.extname(entry.name).toLowerCase())) {
+                  const hash = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+                  const rel = path.relative(root, full).split(path.sep).join("/");
+                  lines.push(hash + "  " + rel);
+                }
+              }
+            }
+            walk(root);
+            lines.sort();
+            if (lines.length === 0) throw new Error("No installer bundles found to hash");
+            fs.writeFileSync(path.join(root, "SHA256SUMS.txt"), lines.join("\n") + "\n", "utf8");
+            console.log(lines.join("\n"));
+          '
+
       - name: Upload native desktop bundle artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: abrogare-desktop-${{ matrix.platform }}
           path: |
+            apps/desktop/src-tauri/target/release/bundle/SHA256SUMS.txt
             apps/desktop/src-tauri/target/release/bundle/**/*.AppImage
             apps/desktop/src-tauri/target/release/bundle/**/*.deb
+            apps/desktop/src-tauri/target/release/bundle/**/*.rpm
             apps/desktop/src-tauri/target/release/bundle/**/*.msi
             apps/desktop/src-tauri/target/release/bundle/**/*.exe
             apps/desktop/src-tauri/target/release/bundle/**/*.dmg

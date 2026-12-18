@@ -1,0 +1,93 @@
+# Abrogare External Interface & API Reference
+
+Authoritative reference documentation for every external interface exposed by Abrogare (HTTP REST API, CLI flags, environment variables, MCP server tools, and encrypted file/sync schemas), satisfying OpenSSF Best Practices `[documentation_interface]` and OSPS Baseline `OSPS-SA-02.01`.
+
+> **Security model:** Abrogare binds strictly to loopback (`127.0.0.1:4173`) by default over TLS (`ABROGARE_TLS=auto`), authenticates unlocked sessions with `HttpOnly; SameSite=Strict; Secure` cookies, enforces strict `Origin` validation on state-changing requests, and returns `423 Locked` on vault routes while locked.
+
+---
+
+## 1. CLI & Runtime Entrypoints
+
+| Command | Purpose | Exit Codes |
+|---|---|---|
+| `node apps/web/dist/cli.js` | Starts the local HTTPS Web UI + REST API server | `0` clean shutdown (`SIGINT`/`SIGTERM`), `1` startup/config error |
+| `node apps/web/dist/desktop-host.js` | Loopback Tauri desktop sidecar host; prints one JSON readiness line (`{"status":"ready","port":...,"token":...}`) on stdout | `0` clean shutdown, `1` bind/config error |
+| `node apps/web/dist/healthcheck.js` | Container `HEALTHCHECK` probe against `/api/health` | `0` healthy (`200 OK`), `1` unhealthy |
+| `npm run verify` | Full local verification gate (build, Rslint, `tsc --noEmit`, Vitest suite, `node --check` on scripts & browser JS) | `0` all passing, non-zero on failure |
+| `npm run build:site` | Builds the zero-backend static website (`site/dist`) from `@abrogare/core` | `0` success, non-zero on failure |
+| `npm run catalog:audit` | Runs deterministic catalog integrity audit across Tier A & Tier B registries | `0` clean, non-zero on drift |
+
+---
+
+## 2. Environment Variables
+
+All `ABROGARE_*` variables also honor legacy `OPTOUTOS_*` aliases where documented in `.env.example`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ABROGARE_WEB_HOST` | `127.0.0.1` (`0.0.0.0` inside Docker) | Bind address for the local HTTP(S) server |
+| `ABROGARE_WEB_PORT` | `4173` | Listening TCP port (`0` selects an ephemeral port in desktop mode) |
+| `ABROGARE_WEB_STORE_PATH` | `./data/household.enc.json` (`/data/household.enc.json` in Docker) | Path to the AES-256-GCM + OWASP scrypt encrypted household vault |
+| `ABROGARE_TLS` | `auto` | `auto` (ECDSA P-256 self-signed or custom cert/key), `on` (require TLS), or `off` (only behind a local TLS reverse proxy) |
+| `ABROGARE_TLS_DIR` | `<store-dir>/tls` | Directory storing persisted `server.crt` and `server.key` (`0600`) |
+| `ABROGARE_TLS_CERT` / `ABROGARE_TLS_KEY` | *(unset)* | Optional custom PEM certificate and private key paths |
+| `ABROGARE_TLS_SANS` | *(unset)* | Comma-separated additional DNS/IP Subject Alternative Names for auto-generated cert |
+| `ABROGARE_ALLOWED_ORIGIN` | *(auto loopback)* | Exact allowed `https://<host>:<port>` origin when accessed over LAN or reverse proxy |
+| `ABROGARE_SESSION_IDLE_MINUTES` | `15` | Auto-lock idle timeout in minutes (`0` disables auto-lock; DISA STIG V-222389) |
+| `BWS_ACCESS_TOKEN` / `ABROGARE_BWS_SECRET_ID` | *(unset)* | Optional Bitwarden Secrets Manager runtime vault backend |
+| `ABROGARE_BUILTIN_SOLVER` | `1` (enabled) | Set `0` to disable the built-in on-demand patchright Turnstile/anti-bot solver |
+| `FLARESOLVERR_URL` | *(unset)* | Optional local/RFC1918 FlareSolverr or Byparr `/v1` endpoint (SSRF-validated) |
+| `FLARESOLVERR_TIMEOUT_MS` | `90000` | Global solver challenge timeout in milliseconds (clamped `10000`–`300000`) |
+| `TURNSTILE_SOLVER_URL` | *(unset)* | Optional local self-hosted Turnstile solver override (SSRF-validated) |
+| `ABROGARE_RECAPTCHA_MODEL_PATH` | `/app/models/recaptcha_cls_s.onnx` | Local ONNX reCAPTCHA v2 tile classifier model path |
+| `ABROGARE_MCP_TOKEN` | *(unset)* | Enables `/mcp` Streamable HTTP endpoint with constant-time Bearer token auth |
+| `TZ` | `UTC` | Display timezone for scheduler ticks and UI timestamps |
+
+---
+
+## 3. HTTP REST API (`apps/web/src/server.ts`)
+
+### Public / Health & Auth Endpoints
+
+| Method & Path | Auth Required | Response |
+|---|---|---|
+| `GET /api/health` | None | `200 { ok: true, version, unlocked }` — zero-PII liveness probe |
+| `GET /api/auth/status` | None | `200 { configured, unlocked, backend, idleMinutes, desktopMode }` |
+| `POST /api/auth/unlock` | Origin check | Body `{ passphrase }` or BWS trigger; sets `HttpOnly; SameSite=Strict` session cookie (`200`) or `401`/`429` |
+| `POST /api/auth/lock` | Session + Origin | Wipes in-memory vault session, zeroes credentials, disarms background scheduler (`200`) |
+| `GET /api/system/status` | Optional (`?probe=1` requires unlocked session) | Non-PII solver availability, broker/catalog counts, active cooldowns (unlocked only), and scheduler status |
+
+### Vault-Protected Endpoints (`423 Locked` while locked, `401` without valid session cookie)
+
+| Group | Routes | Description |
+|---|---|---|
+| **Dashboard & Brokers** | `GET /api/dashboard`, `GET /api/brokers`, `GET /api/tier-b` | Aggregated broker statuses, 47 Tier A adapters, and 749 Tier B statutory registries |
+| **Household & People** | `GET/POST /api/people`, `PUT/DELETE /api/people/:id`, `POST /api/relationships` | CRUD for encrypted household members, former names, emails/aliases, and relationships |
+| **Scans & Removals** | `POST /api/runs`, `GET /api/runs`, `GET /api/runs/:id`, `POST /api/runs/:id/cancel` | Execute search-only scans, dry-run previews, or match-gated removals with SSE/polling status |
+| **Matches & Anti-Enrichment** | `POST /api/matches/:id/confirm`, `POST /api/matches/:id/not-me`, `POST /api/matches/:id/optout-letter` | Confirm listings, permanently suppress doppelgängers, and generate observed-only statutory letters |
+| **Proofs & Escalation** | `GET /api/proofs/:id/image`, `POST /api/escalation/packet` | Decrypt AES-256-GCM before/after PNG proofs and build printable regulator complaint packets |
+| **Email Transport & Verification** | `GET/PUT /api/settings/email`, `POST /api/email/send`, `POST /api/email/sync-replies` | Zero-credential `mailto:`/copy or optional TLS SMTP/IMAPS with domain-verified confirmation-link safety |
+| **Scheduler** | `GET/PUT /api/scheduler`, `POST /api/scheduler/run-now` | Configure recurring search-only re-scans and optional keep-running-when-locked policy |
+| **BYO E2EE Sync** | `GET/PUT /api/sync/config`, `POST /api/sync/run` | Synchronize AES-256-GCM encrypted vault envelopes over Folder, WebDAV, or S3 SigV4 |
+| **Privacy Shield & Jurisdictions** | `GET /api/privacy-shield`, `PUT /api/privacy-shield/:id`, `GET /api/jurisdictions` | Track 22 Direct Defense checklists and query 25 statutory privacy-law jurisdictions |
+
+---
+
+## 4. Model Context Protocol (MCP) Interface (`packages/core/src/mcp/`)
+
+Abrogare exposes a zero-PII MCP server over Streamable HTTP (`/mcp`, Bearer token via `ABROGARE_MCP_TOKEN`) and stdio. Every tool response passes through the structural **`assertNoPiiInMcpOutput()`** exfiltration gate before leaving the process:
+
+- `abrogare_status` — vault lock state, scheduler summary, broker/catalog counts
+- `abrogare_list_brokers` — filterable Tier A & Tier B broker metadata and capabilities
+- `abrogare_list_jurisdictions` — statutory privacy-law deadlines and escalation contacts
+- `abrogare_progress_digest` — strictly zero-PII household removal progress metrics
+- `abrogare_privacy_shield` — Direct Defense module checklist status
+
+See [`docs/MCP.md`](./MCP.md) for client configuration examples.
+
+---
+
+## 5. On-Disk Encrypted Vault & E2EE Sync Envelope Formats
+
+- **Local Vault (`household.enc.json`):** JSON envelope encrypted with **AES-256-GCM**, unique 96-bit CSPRNG IV per write, and **OWASP scrypt** (`N=131072, r=8, p=1`, 256-bit random salt) key derivation. Written atomically via temp-file + `rename` with `0600` file permissions inside `0700` data directories.
+- **BYO E2EE Sync Envelope (`SyncEnvelopeV1`):** Authenticated `abrogare-sync-v1` JSON schema containing opaque `deviceId`, monotonic `revision`/`parentRevision`, UTC timestamp, scrypt KDF parameters, and base64 `iv`/`authTag`/`ciphertext`. Outbound transports enforce `serializeVerifiedEncryptedSyncEnvelope()` fail-closed so plaintext files can never leave the host.

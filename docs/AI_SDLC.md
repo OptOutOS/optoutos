@@ -133,4 +133,15 @@ Never substitute source-string checks for user-observable behavior.
 | Zero broken repo-relative paths in core governance docs | `packages/core/src/architecture-harness.test.ts` |
 | Stage-0 structured GitHub Issue intake forms (lane routing + PII warning) | `packages/core/src/architecture-harness.test.ts` + `.github/ISSUE_TEMPLATE/config.yml` |
 | Spec frontmatter, archive lifecycle, EARS `SHALL` wording, zero `[OPEN:]`, and `AC-N` → test traceability | `packages/core/src/spec-harness.test.ts` |
-| SAST, dependency CVEs, container CVEs, and default-HTTPS DISA STIG smoke test | `.github/workflows/ci.yml` (Semgrep, `npm audit`, Trivy, Docker) |
+| SAST, dependency CVEs, container CVEs, and default-HTTPS DISA STIG smoke test | `.github/workflows/ci.yml` (Semgrep, `npm audit --audit-level=moderate`, Trivy, Docker) |
+| Immutable `@sha256:` Docker base images & top-level `permissions: {}` on every workflow | `packages/core/src/repo-hygiene.test.ts` + OpenSSF Scorecard |
+| Property-based security fuzzing (`fast-check`) on untrusted-input boundaries | `packages/core/src/security-fuzz.test.ts` + OpenSSF Scorecard `Fuzzing` |
+| SLSA provenance + CycloneDX SBOM attestation + Cosign keyless signing + `SHA256SUMS.txt` | `.github/workflows/publish-ghcr.yml` + `.github/workflows/desktop-build.yml` |
+
+## Mandatory OpenSSF Best Practices & OSPS Baseline Gate
+
+Abrogare treats **OpenSSF Best Practices Passing** (`https://www.bestpractices.dev/en/criteria/0`), **OpenSSF OSPS Baseline v2026.08.28** (`https://baseline.openssf.org/`, Levels 1–2 minimum, Level 3 path), and **OpenSSF Scorecard** as non-negotiable engineering standards (tracked in [`docs/OPENSSF_COMPLIANCE.md`](./OPENSSF_COMPLIANCE.md)):
+
+- **Zero unaddressed Code Scanning alerts:** Every open alert across CodeQL, OpenSSF Scorecard, Semgrep, Trivy, and `zizmor` (`gh api repos/abrogare/abrogare/code-scanning/alerts?state=open`) must be fixed at the root or—only when provably non-exploitable—dismissed with an auditable `OSPS-VM-06.02` justification.
+- **Full supply-chain pinning:** Every GitHub Action is 40-char SHA-pinned with `persist-credentials: false`, every workflow declares top-level `permissions: {}`, and every external `Dockerfile` `FROM` image is pinned by immutable `@sha256:` digest (without hyphenated `AS` stage aliases).
+- **Governance & trust artifacts stay current:** `SECURITY.md`, `GOVERNANCE.md`, `.github/CODEOWNERS`, `CHANGELOG.md`, `docs/API_REFERENCE.md`, `docs/OPENSSF_COMPLIANCE.md`, and `https://abrogare.org/.well-known/security.txt` must be updated in the same PR whenever interfaces, threat boundaries, or release processes change.
