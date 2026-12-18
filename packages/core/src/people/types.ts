@@ -78,6 +78,15 @@ export const BrokerEmailRequestSchema = z.object({
       observedState: z.string().max(40).optional(),
     })
     .optional(),
+  /**
+   * Domain-verified https:// confirmation URL extracted from a broker's IMAP
+   * reply (stored strictly inside the encrypted vault — never logged to disk).
+   */
+  pendingConfirmationUrl: z.string().url().max(2048).optional(),
+  /** ISO timestamp when a trusted confirmation link completed verification. */
+  confirmationLinkVerifiedAt: z.string().datetime().optional(),
+  /** Latest confirmation-link verification status for this email thread. */
+  confirmationLinkStatus: z.enum(["pending", "confirmed", "blocked", "failed"]).optional(),
 });
 
 export type BrokerEmailRequest = z.infer<typeof BrokerEmailRequestSchema>;
@@ -396,6 +405,8 @@ export const HouseholdSchema = z
     tierBCatalogOverride: TierBCatalogSnapshotSchema.optional(),
     privacyShieldProgress: z.record(z.string(), PrivacyShieldEntrySchema).optional(),
     lastBackupAt: z.string().datetime().optional(),
+    /** Vault-only 32-byte AES-256 key (base64) for encrypting on-disk screenshot proof artifacts. Never exposed via API. */
+    proofKey: z.string().min(32).max(128).optional(),
   })
   .superRefine((household, ctx) => {
     const seenIds = new Set<string>();

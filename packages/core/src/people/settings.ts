@@ -49,6 +49,7 @@ export interface EffectiveEmailTransportSettings {
   aliasDomain: string | null;
   aliasPrefix: string;
   maxEmailsPerDay: number;
+  confirmLinksAutomatically: boolean;
   smtpConfigured: boolean;
   imapConfigured: boolean;
   source: SettingSource;
@@ -129,6 +130,7 @@ export interface EmailTransportSettingsPatch {
   aliasDomain?: string | null;
   aliasPrefix?: string | null;
   maxEmailsPerDay?: number | null;
+  confirmLinksAutomatically?: boolean | null;
 }
 
 export interface HouseholdSettingsPatch {
@@ -388,6 +390,14 @@ function mergeEmailTransportPatch(
       delete next.maxEmailsPerDay;
     } else {
       next.maxEmailsPerDay = patch.maxEmailsPerDay;
+    }
+  }
+
+  if ("confirmLinksAutomatically" in patch) {
+    if (patch.confirmLinksAutomatically === null || patch.confirmLinksAutomatically === undefined) {
+      delete next.confirmLinksAutomatically;
+    } else {
+      next.confirmLinksAutomatically = Boolean(patch.confirmLinksAutomatically);
     }
   }
 
@@ -725,6 +735,7 @@ export function resolveEffectiveSettings(
     aliasDomain: runtimeMail.aliasDomain ?? null,
     aliasPrefix: runtimeMail.aliasPrefix ?? "optout",
     maxEmailsPerDay: runtimeMail.maxEmailsPerDay,
+    confirmLinksAutomatically: Boolean(savedMail?.confirmLinksAutomatically),
     smtpConfigured: runtimeMail.smtpConfigured,
     imapConfigured: runtimeMail.imapConfigured,
     source: emailTransportSource,

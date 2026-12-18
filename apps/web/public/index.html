@@ -876,7 +876,7 @@
           <div class="panel-header">
             <div>
               <h2 class="panel-title">Non-Broker Privacy Defenses</h2>
-              <p id="privacy-shield-progress-summary" class="panel-subtitle">0 / 10 completed (0%)</p>
+              <p id="privacy-shield-progress-summary" class="panel-subtitle">0 / 22 completed (0%)</p>
             </div>
             <span class="badge badge-emerald">100% Free · Official HTTPS Links Only</span>
           </div>
@@ -1440,6 +1440,16 @@
                   <input id="setting-mail-alias-domain" type="text" placeholder="privacy.yourdomain.com" aria-label="Alias domain" autocomplete="off" spellcheck="false">
                 </div>
               </div>
+            </div>
+
+            <div class="settings-toggle-row">
+              <div class="toggle-copy">
+                <div class="field-label-row">
+                  <label class="toggle-title" for="setting-mail-auto-confirm">Auto-Confirm Domain-Verified Links (Opt-In)</label>
+                </div>
+                <span class="field-hint">Off by default (fail-closed). When enabled, IMAPS reply sync automatically visits domain-verified broker confirmation links in headless Playwright and rejects redirects to untrusted domains.</span>
+              </div>
+              <input id="setting-mail-auto-confirm" type="checkbox" role="switch" class="toggle-switch">
             </div>
 
             <div class="settings-test-row">

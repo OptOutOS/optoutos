@@ -16,6 +16,12 @@ import {
   type ReplyClassification,
 } from "./reply-classifier.js";
 import {
+  extractConfirmationLinks,
+  type ConfirmLinkClickResult,
+  type ConfirmationLinkTrustPolicy,
+  type EvaluatedConfirmationLink,
+} from "../verification/confirmation-link.js";
+import {
   generateMessageId,
   sendSmtpEmail,
   type SmtpMessage,
@@ -160,6 +166,13 @@ export interface SyncBrokerRepliesInput {
   existingRequest: BrokerEmailRequest;
   now?: Date;
   signal?: AbortSignal;
+  /** Optional broker trust policy for extracting domain-bound confirmation links from IMAP replies. */
+  confirmationLinkPolicy?: ConfirmationLinkTrustPolicy;
+  /** Optional explicit opt-in automatic link verifier (never clicks unless enabled === true). */
+  autoConfirm?: {
+    enabled: boolean;
+    clickFn: (url: string) => Promise<ConfirmLinkClickResult>;
+  };
   fetchFn?: (config: ImapTransportConfig, query: ImapReplyQuery) => Promise<FetchedImapReply[]>;
 }
 
@@ -171,6 +184,10 @@ export interface SyncBrokerRepliesOutput {
   latestSubject?: string;
   classification?: ReplyClassification;
   updatedRequest: BrokerEmailRequest;
+  /** All extracted confirmation links inspected against confirmationLinkPolicy (safe and blocked). */
+  confirmationLinks?: EvaluatedConfirmationLink[];
+  /** Result of opt-in automatic link verification, if invoked. */
+  autoConfirmResult?: ConfirmLinkClickResult;
 }
 
 /**
@@ -235,7 +252,7 @@ export async function syncBrokerRepliesViaImap(
       : classification.category;
 
   const nowIso = (input.now ?? new Date()).toISOString();
-  const updatedRequest: BrokerEmailRequest = {
+  let updatedRequest: BrokerEmailRequest = {
     ...input.existingRequest,
     state: nextState,
     ...(classification.brokerTicketId ? { brokerTicketId: classification.brokerTicketId } : {}),
@@ -245,6 +262,51 @@ export async function syncBrokerRepliesViaImap(
     lastUpdatedAt: nowIso,
   };
 
+  let confirmationLinks: EvaluatedConfirmationLink[] | undefined;
+  let autoConfirmResult: ConfirmLinkClickResult | undefined;
+
+  if (input.confirmationLinkPolicy) {
+    const inspected = extractConfirmationLinks(combinedReply, input.confirmationLinkPolicy);
+    if (inspected.length > 0) {
+      confirmationLinks = inspected;
+      const safeLink = inspected.find((link) => link.safeToVisit);
+      if (safeLink) {
+        updatedRequest = {
+          ...updatedRequest,
+          pendingConfirmationUrl: safeLink.url,
+          confirmationLinkStatus: "pending",
+        };
+        if (input.autoConfirm?.enabled) {
+          const clickRes = await input.autoConfirm.clickFn(safeLink.url);
+          autoConfirmResult = clickRes;
+          if (clickRes.confirmed && clickRes.finalDomainTrusted) {
+            updatedRequest = {
+              ...updatedRequest,
+              state: updatedRequest.state === "click_link" ? "received" : updatedRequest.state,
+              confirmationLinkStatus: "confirmed",
+              confirmationLinkVerifiedAt: nowIso,
+              lastUpdatedAt: nowIso,
+            };
+          } else {
+            updatedRequest = {
+              ...updatedRequest,
+              confirmationLinkStatus: clickRes.finalDomainTrusted ? "failed" : "blocked",
+              lastUpdatedAt: nowIso,
+            };
+          }
+        }
+      } else {
+        const withoutPending = { ...updatedRequest };
+        delete withoutPending.pendingConfirmationUrl;
+        updatedRequest = {
+          ...withoutPending,
+          confirmationLinkStatus: "blocked",
+          lastUpdatedAt: nowIso,
+        };
+      }
+    }
+  }
+
   return {
     fetchedCount: fetched.length,
     newRepliesCount: unseen.length,
@@ -253,6 +315,8 @@ export async function syncBrokerRepliesViaImap(
     latestSubject: newest.subject,
     classification,
     updatedRequest,
+    ...(confirmationLinks ? { confirmationLinks } : {}),
+    ...(autoConfirmResult ? { autoConfirmResult } : {}),
   };
 }
 

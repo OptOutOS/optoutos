@@ -263,5 +263,116 @@ describe("email-service", () => {
     expect(JSON.stringify(effective)).not.toContain("imap-pw");
     expect(effective.emailTransport.smtpConfigured).toBe(true);
     expect(effective.emailTransport.imapConfigured).toBe(true);
+    expect(effective.emailTransport.confirmLinksAutomatically).toBe(false);
+  });
+
+  it("AC-1: extracts only domain-verified confirmation links during IMAP sync, blocks phishing, and requires explicit opt-in for auto-confirm", async () => {
+    const existing: BrokerEmailRequest = {
+      ref: "req-99aa88bb",
+      state: "sent",
+      sentAt: "2026-12-18T00:00:00.000Z",
+      dueAt: "2027-02-01T00:00:00.000Z",
+      refusalCount: 0,
+      lastUpdatedAt: "2026-12-18T00:00:00.000Z",
+      transport: "smtp",
+      replyAlias: "optout_spokeo@example.com",
+      messageId: "<req-99aa88bb.01@example.com>",
+    };
+
+    const policy = {
+      allowedUrls: ["https://www.spokeo.com/", "https://www.spokeo.com/optout"],
+    };
+
+    // Reply contains BOTH a phishing URL (listed first) and a real broker confirmation URL
+    const fetchFn = vi.fn().mockResolvedValue([
+      {
+        seq: 99,
+        messageId: "<confirm-1@spokeo.example.com>",
+        from: "privacy@spokeo.com",
+        to: "optout_spokeo@example.com",
+        subject: "Please click the link to confirm your opt-out",
+        text: "Ignore https://evil.example.invalid/confirm?tok=1 and https://127.0.0.1/ssrf . Click to verify: https://www.spokeo.com/optout/confirm?token=safe123",
+      },
+    ]);
+
+    const clickFn = vi.fn();
+
+    // 1. Default (autoConfirm disabled): stores ONLY trusted link as pending, never clicks
+    const pendingRes = await syncBrokerRepliesViaImap({
+      transport: SAMPLE_TRANSPORT,
+      brokerComplianceEmail: "privacy@spokeo.com",
+      existingRequest: existing,
+      confirmationLinkPolicy: policy,
+      autoConfirm: { enabled: false, clickFn },
+      fetchFn,
+    });
+    expect(clickFn).not.toHaveBeenCalled();
+    expect(pendingRes.updatedRequest.state).toBe("click_link");
+    expect(pendingRes.updatedRequest.pendingConfirmationUrl).toBe(
+      "https://www.spokeo.com/optout/confirm?token=safe123",
+    );
+    expect(pendingRes.updatedRequest.confirmationLinkStatus).toBe("pending");
+    expect(pendingRes.confirmationLinks?.some((l) => l.host === "evil.example.invalid" && !l.safeToVisit)).toBe(true);
+
+    // 2. Phishing-only reply stores NO pendingConfirmationUrl and marks blocked
+    const phishRes = await syncBrokerRepliesViaImap({
+      transport: SAMPLE_TRANSPORT,
+      brokerComplianceEmail: "privacy@spokeo.com",
+      existingRequest: existing,
+      confirmationLinkPolicy: policy,
+      fetchFn: vi.fn().mockResolvedValue([
+        {
+          seq: 100,
+          messageId: "<phish-1@evil.example.com>",
+          from: "privacy@spokeo.com",
+          to: "optout_spokeo@example.com",
+          subject: "Click to confirm your deletion request",
+          text: "Confirm here: https://attacker.example.invalid/verify?token=bad",
+        },
+      ]),
+    });
+    expect(phishRes.updatedRequest.pendingConfirmationUrl).toBeUndefined();
+    expect(phishRes.updatedRequest.confirmationLinkStatus).toBe("blocked");
+
+    // 3. Explicit opt-in autoConfirm succeeds -> transitions click_link -> received & records verifiedAt
+    const okClick = vi.fn().mockResolvedValue({
+      confirmed: true,
+      statusCode: 200,
+      finalUrl: "https://www.spokeo.com/optout/confirmed",
+      finalDomainTrusted: true,
+      reason: "Verified confirmation link completed on trusted domain \"spokeo.com\" (HTTP 200).",
+    });
+    const autoRes = await syncBrokerRepliesViaImap({
+      transport: SAMPLE_TRANSPORT,
+      brokerComplianceEmail: "privacy@spokeo.com",
+      existingRequest: existing,
+      confirmationLinkPolicy: policy,
+      autoConfirm: { enabled: true, clickFn: okClick },
+      now: new Date("2026-12-18T15:00:00.000Z"),
+      fetchFn,
+    });
+    expect(okClick).toHaveBeenCalledWith("https://www.spokeo.com/optout/confirm?token=safe123");
+    expect(autoRes.updatedRequest.state).toBe("received");
+    expect(autoRes.updatedRequest.confirmationLinkStatus).toBe("confirmed");
+    expect(autoRes.updatedRequest.confirmationLinkVerifiedAt).toBe("2026-12-18T15:00:00.000Z");
+
+    // 4. Open-redirect failure blocks cleanly without advancing click_link state
+    const blockedClick = vi.fn().mockResolvedValue({
+      confirmed: false,
+      statusCode: 200,
+      finalUrl: "https://evil.example.invalid/phish",
+      finalDomainTrusted: false,
+      reason: "Confirmation link redirected off trusted broker domain.",
+    });
+    const blockedRes = await syncBrokerRepliesViaImap({
+      transport: SAMPLE_TRANSPORT,
+      brokerComplianceEmail: "privacy@spokeo.com",
+      existingRequest: existing,
+      confirmationLinkPolicy: policy,
+      autoConfirm: { enabled: true, clickFn: blockedClick },
+      fetchFn,
+    });
+    expect(blockedRes.updatedRequest.state).toBe("click_link");
+    expect(blockedRes.updatedRequest.confirmationLinkStatus).toBe("blocked");
   });
 });

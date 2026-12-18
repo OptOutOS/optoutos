@@ -6,6 +6,7 @@ import { generateCheckInCalendarIcs } from "./calendar-ics.js";
 import { buildOnboardingPlan } from "./onboarding-plan.js";
 import {
   PRIVACY_SHIELD_MODULES,
+  generateProtectedConsumerFreezeLetter,
   setPrivacyShieldModuleStatus,
   summarizePrivacyShield,
 } from "./privacy-shield.js";
@@ -144,12 +145,29 @@ describe("Spec 016: Consumer Onboarding, Encrypted Vault Backup/Restore, Zero-PI
     expect(() => assertNoPiiInMcpOutput({ ics }, household)).not.toThrow();
   });
 
-  it("AC-4 & AC-6: enforces official HTTPS-only Privacy Shield modules and tracks household completion cleanly", () => {
-    expect(PRIVACY_SHIELD_MODULES.length).toBeGreaterThanOrEqual(9);
+  it("AC-4 & AC-6 & Spec 016c AC-3: enforces official HTTPS-only 22-module Wave 3 Privacy Shield catalog and protected-consumer freeze letter generation", () => {
+    expect(PRIVACY_SHIELD_MODULES.length).toBe(22);
     for (const mod of PRIVACY_SHIELD_MODULES) {
       const parsed = new URL(mod.officialUrl);
       expect(parsed.protocol).toBe("https:");
-      expect(mod.cost).toBe("free");
+      expect(["free", "nominal_fee"]).toContain(mod.cost);
+      if (mod.cost === "nominal_fee") {
+        expect(mod.costNote && mod.costNote.length > 0).toBe(true);
+      }
+    }
+
+    // Verify every Wave 3 category is covered
+    const categories = new Set(PRIVACY_SHIELD_MODULES.map((m) => m.category));
+    expect(categories.has("search_deindexing")).toBe(true);
+    expect(categories.has("biometric_optout")).toBe(true);
+    expect(categories.has("ad_networks")).toBe(true);
+    expect(categories.has("special_protections")).toBe(true);
+
+    // Biometric modules MUST include explicit ID-redaction caution notes
+    const biometric = PRIVACY_SHIELD_MODULES.filter((m) => m.category === "biometric_optout");
+    expect(biometric.length).toBeGreaterThanOrEqual(2);
+    for (const mod of biometric) {
+      expect(mod.cautionNote).toMatch(/redact|watermark/i);
     }
 
     const household: Household = {
@@ -159,6 +177,7 @@ describe("Spec 016: Consumer Onboarding, Encrypted Vault Backup/Restore, Zero-PI
     const initial = summarizePrivacyShield(household);
     // CA DROP excluded for TX resident unless includeOutOfState: true
     expect(initial.modules.some((m) => m.id === "california-drop")).toBe(false);
+    expect(initial.totalModules).toBe(21);
     expect(initial.completedCount).toBe(0);
 
     const entry = setPrivacyShieldModuleStatus(household, "freeze-equifax", {
@@ -175,5 +194,34 @@ describe("Spec 016: Consumer Onboarding, Encrypted Vault Backup/Restore, Zero-PI
     // Toggle back to incomplete
     setPrivacyShieldModuleStatus(household, "freeze-equifax", { completed: false });
     expect(summarizePrivacyShield(household).completedCount).toBe(0);
+
+    // Protected-consumer (minor_child / authorized_adult) federal credit freeze letter
+    const minorPerson: PersonRecord = {
+      ...makeSyntheticPerson("TX"),
+      firstName: "Jamie",
+      lastName: "Synthetic",
+      authorizationRole: "minor_child",
+      authorizedAgentName: "Morgan Synthetic",
+    };
+    const letter = generateProtectedConsumerFreezeLetter({
+      person: minorPerson,
+      bureau: "equifax",
+      representativeName: "Morgan Synthetic",
+      now: new Date("2026-12-18T12:00:00.000Z"),
+    });
+    expect(letter.bureauId).toBe("equifax");
+    expect(letter.subject).toContain("Protected Consumer");
+    expect(letter.body).toContain("15 U.S.C. § 1681c-1(j)");
+    expect(letter.body).toContain("Jamie Synthetic");
+    expect(letter.body).toContain("Morgan Synthetic");
+    expect(letter.body).toContain("Equifax");
+
+    // Fails closed for non-protected ("self") profile
+    expect(() =>
+      generateProtectedConsumerFreezeLetter({
+        person: makeSyntheticPerson("TX"),
+        bureau: "equifax",
+      }),
+    ).toThrow(/minor_child|authorized_adult/i);
   });
 });

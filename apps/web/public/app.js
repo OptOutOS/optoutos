@@ -2024,13 +2024,100 @@ function makeCallout(titleText, bodyText, tone = "info") {
 
 function emailStateLabel(state) {
   const labels = {
-    sent: "Sent", acknowledged: "Acknowledged", demands_id: "Demands ID",
-    demands_extra_pii: "Demands Extra PII", directed_to_form: "Directed to Form",
-    confirm_link: "Confirm Link", refused: "Refused", final_notice_sent: "Final Notice Sent",
-    escalated: "Escalated", done_claimed: "Done (Broker Claim — Unverified)",
+    sent: "Sent", acknowledged: "Acknowledged", received: "Received",
+    demands_id: "Demands ID", demands_extra_pii: "Demands Extra PII",
+    directed_to_form: "Directed to Form", confirm_link: "Confirm Link",
+    click_link: "Confirm Link", refused: "Refused",
+    final_notice_sent: "Final Notice Sent", escalated: "Escalated",
+    done_claimed: "Done (Broker Claim — Unverified)",
     no_record_claimed: "No Record Claimed", bounced: "Bounced",
   };
   return labels[state] || formatStatusLabel(state);
+}
+
+function createProofViewerWidget(personId, brokerId) {
+  const proofContainer = document.createElement("div");
+  proofContainer.className = "proof-gallery";
+  proofContainer.hidden = true;
+  let activeProofBlobUrls = [];
+  const viewProofsBtn = document.createElement("button");
+  viewProofsBtn.type = "button";
+  viewProofsBtn.className = "btn btn-secondary btn-xs";
+  viewProofsBtn.dataset.viewProofBroker = brokerId;
+  viewProofsBtn.textContent = "View Encrypted Proofs";
+  viewProofsBtn.addEventListener("click", async () => {
+    if (!proofContainer.hidden) {
+      for (const u of activeProofBlobUrls) URL.revokeObjectURL(u);
+      activeProofBlobUrls = [];
+      proofContainer.replaceChildren();
+      proofContainer.hidden = true;
+      viewProofsBtn.textContent = "View Encrypted Proofs";
+      return;
+    }
+    viewProofsBtn.disabled = true;
+    viewProofsBtn.textContent = "Decrypting…";
+    try {
+      const res = await api(
+        `/api/people/${encodeURIComponent(personId)}/brokers/${encodeURIComponent(brokerId)}/proofs`,
+      );
+      const list = Array.isArray(res?.proofs) ? res.proofs : [];
+      for (const u of activeProofBlobUrls) URL.revokeObjectURL(u);
+      activeProofBlobUrls = [];
+      if (list.length === 0) {
+        const emptyNote = document.createElement("p");
+        emptyNote.className = "field-hint";
+        emptyNote.textContent = "No encrypted proof screenshots captured for this broker yet.";
+        proofContainer.replaceChildren(emptyNote);
+      } else {
+        const cards = [];
+        for (const meta of list) {
+          const card = document.createElement("div");
+          card.className = "proof-card";
+          const head = document.createElement("div");
+          head.className = "proof-card-head";
+          const kindBadge = document.createElement("span");
+          kindBadge.className =
+            meta.kind === "after_verified_gone"
+              ? "badge badge-emerald"
+              : meta.kind === "reappearance_proof"
+                ? "badge badge-rose"
+                : "badge badge-sky";
+          kindBadge.textContent = meta.kind.replace(/_/g, " ");
+          const stamp = document.createElement("span");
+          stamp.className = "proof-card-meta";
+          stamp.textContent = `${new Date(meta.capturedAt).toLocaleString()} · sha256:${String(meta.sha256 || "").slice(0, 12)}`;
+          head.append(kindBadge, stamp);
+          card.appendChild(head);
+          if (meta.mimeType === "image/png" || meta.mimeType === "image/jpeg") {
+            const imgRes = await fetch(
+              `/api/people/${encodeURIComponent(personId)}/brokers/${encodeURIComponent(brokerId)}/proofs/${encodeURIComponent(meta.kind)}`,
+              { credentials: "same-origin" },
+            );
+            if (imgRes.ok) {
+              const blob = await imgRes.blob();
+              const objUrl = URL.createObjectURL(blob);
+              activeProofBlobUrls.push(objUrl);
+              const img = document.createElement("img");
+              img.src = objUrl;
+              img.alt = `${brokerId} ${meta.kind.replace(/_/g, " ")} encrypted proof`;
+              img.className = "proof-card-img";
+              card.appendChild(img);
+            }
+          }
+          cards.push(card);
+        }
+        proofContainer.replaceChildren(...cards);
+      }
+      proofContainer.hidden = false;
+      viewProofsBtn.textContent = "Hide Encrypted Proofs";
+    } catch (err) {
+      showToast(err.message || "Could not load encrypted proofs.", "danger");
+      viewProofsBtn.textContent = "View Encrypted Proofs";
+    } finally {
+      viewProofsBtn.disabled = false;
+    }
+  });
+  return { button: viewProofsBtn, container: proofContainer };
 }
 
 function safeHttpsUrl(value) {
@@ -2045,7 +2132,10 @@ function safeHttpsUrl(value) {
 function renderEmailSection(row, person) {
   const brokerHasEmail = Boolean(row && row.complianceEmail);
   const emailRequest = row && row.emailRequest;
-  if (!brokerHasEmail && !emailRequest) return null;
+  const hasProofEvidence = Boolean(row && row.verification && row.verification.proofSha256);
+  const personId = person && person.id;
+  const brokerId = row && row.brokerId;
+  if (!brokerHasEmail && !emailRequest && !hasProofEvidence) return null;
 
   const section = document.createElement("section");
   section.className = "review-section email-review-section";
@@ -2054,9 +2144,18 @@ function renderEmailSection(row, person) {
   head.className = "review-section-head";
   const title = document.createElement("h3");
   title.className = "review-section-title";
-  title.textContent = "4. Email Deletion Letter & Follow-Up";
+  title.textContent =
+    !brokerHasEmail && !emailRequest
+      ? "4. Encrypted Verification Proofs"
+      : "4. Email Deletion Letter & Follow-Up";
   head.appendChild(title);
   section.appendChild(head);
+
+  if (!brokerHasEmail && !emailRequest && hasProofEvidence && personId && brokerId) {
+    const widget = createProofViewerWidget(personId, brokerId);
+    section.append(widget.button, widget.container);
+    return section;
+  }
 
   if (emailDraftError) section.appendChild(makeCallout("Email draft unavailable", emailDraftError, "warn"));
 
@@ -2171,6 +2270,65 @@ function renderEmailSection(row, person) {
     details.className = "email-lifecycle-details";
     details.textContent = `Sent ${sentAt} · Due ${dueAt ? dueAt.toLocaleDateString() : "unknown"}${emailRequest.brokerTicketId ? ` · Ticket ${emailRequest.brokerTicketId}` : ""}${emailRequest.refusalCount > 0 ? ` · Refusals ${emailRequest.refusalCount}` : ""}${overdue ? " · OVERDUE" : ""}`;
     banner.append(bannerHead, details);
+
+    if (emailRequest.pendingConfirmationUrl && emailRequest.confirmationLinkStatus !== "confirmed") {
+      const confirmBanner = document.createElement("div");
+      confirmBanner.className = "confirm-link-banner";
+      let linkHost = "broker domain";
+      try {
+        linkHost = new URL(emailRequest.pendingConfirmationUrl).hostname;
+      } catch {
+        // fallback label
+      }
+      const confirmText = document.createElement("span");
+      confirmText.textContent = `Verified confirmation link ready on ${linkHost} (status: ${emailRequest.confirmationLinkStatus || "pending"}).`;
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.className = "btn btn-primary btn-sm";
+      confirmBtn.dataset.confirmLinkBroker = brokerId;
+      confirmBtn.textContent = "Verify & Confirm Link";
+      confirmBtn.addEventListener("click", async () => {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = "Verifying…";
+        try {
+          const res = await api(
+            `/api/people/${encodeURIComponent(personId)}/brokers/${encodeURIComponent(brokerId)}/confirm-link/execute`,
+            { method: "POST", body: JSON.stringify({}) },
+          );
+          if (res && res.confirmed) {
+            showToast("Confirmation link verified and accepted by broker.", "success");
+          } else {
+            showToast("Confirmation link did not verify — check thread details.", "danger");
+          }
+          await refreshDashboard();
+        } catch (err) {
+          showToast(err.message || "Confirmation link verification failed.", "danger");
+        } finally {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = "Verify & Confirm Link";
+        }
+      });
+      confirmBanner.append(confirmText, confirmBtn);
+      banner.appendChild(confirmBanner);
+    } else if (emailRequest.confirmationLinkStatus === "blocked") {
+      const blockedNote = makeCallout(
+        "Blocked Untrusted Confirmation Link",
+        "A link in the latest broker reply failed domain safety verification (or redirected off-domain) and was blocked.",
+        "danger",
+      );
+      banner.appendChild(blockedNote);
+    } else if (emailRequest.confirmationLinkStatus === "confirmed") {
+      const confirmedBadge = document.createElement("span");
+      confirmedBadge.className = "badge badge-emerald";
+      confirmedBadge.textContent = "Confirmation Link Verified";
+      bannerHead.appendChild(confirmedBadge);
+    }
+
+    if (personId && brokerId) {
+      const proofWidget = createProofViewerWidget(personId, brokerId);
+      bannerHead.appendChild(proofWidget.button);
+      banner.appendChild(proofWidget.container);
+    }
 
     const deadlines = row && row.statutoryDeadlines;
     if (deadlines) {
@@ -4081,6 +4239,7 @@ const settingMailPasswordHint = document.getElementById("setting-mail-password-h
 const settingMailAliasStrategy = document.getElementById("setting-mail-alias-strategy");
 const settingMailAliasPrefix = document.getElementById("setting-mail-alias-prefix");
 const settingMailAliasDomain = document.getElementById("setting-mail-alias-domain");
+const settingMailAutoConfirm = document.getElementById("setting-mail-auto-confirm");
 const testSmtpButton = document.getElementById("test-smtp-button");
 const testImapButton = document.getElementById("test-imap-button");
 let mailProviderPresets = {};
@@ -4117,6 +4276,7 @@ function collectEmailTransportDraft() {
     aliasPrefix: settingMailAliasPrefix ? (settingMailAliasPrefix.value.trim() || null) : null,
     aliasDomain: settingMailAliasDomain ? (settingMailAliasDomain.value.trim() || null) : null,
     maxEmailsPerDay: Number.isInteger(maxPerDayRaw) && maxPerDayRaw >= 1 && maxPerDayRaw <= 500 ? maxPerDayRaw : 15,
+    confirmLinksAutomatically: Boolean(settingMailAutoConfirm && settingMailAutoConfirm.checked),
   };
 }
 
@@ -4204,6 +4364,7 @@ function populateSettingsForm(data) {
   if (settingMailAliasPrefix) settingMailAliasPrefix.value = mail.aliasPrefix || "";
   if (settingMailAliasDomain) settingMailAliasDomain.value = mail.aliasDomain || "";
   if (settingMailMaxPerDay) settingMailMaxPerDay.value = String(mail.maxEmailsPerDay || 15);
+  if (settingMailAutoConfirm) settingMailAutoConfirm.checked = Boolean(mail.confirmLinksAutomatically);
 }
 
 async function openSettingsModal() {
@@ -5105,6 +5266,7 @@ consumerUxController = initConsumerUx({
     }
   },
   openSettingsModal: () => void openSettingsModal(),
+  getPeople: () => cachedPeople,
   onVaultRestored: async () => {
     await refreshHousehold();
     await refreshOverview();

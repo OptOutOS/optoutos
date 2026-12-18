@@ -1,10 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import { describe, expect, it, vi } from "vitest";
 import { runBrokersForPerson } from "../brokers/run-for-person.js";
+import type { SearchCandidate } from "../brokers/matching.js";
 import type { BrokerAdapter } from "../brokers/types.js";
 import { buildHouseholdDashboard } from "../dashboard/summary.js";
 import { buildRegulatorComplaintPacket } from "../email/cppa-compliance.js";
@@ -25,6 +26,10 @@ import {
   decryptProofArtifact,
   encryptProofArtifact,
 } from "./evidence-proof.js";
+import {
+  EncryptedProofStore,
+  ensureHouseholdProofKey,
+} from "./proof-store.js";
 import {
   buildZeroPiiProgressDigest,
   renderRegulatorComplaintHtml,
@@ -553,5 +558,154 @@ describe("Spec 015: Full-Loop Verification, Proof Artifacts, Cascade Suppression
 
     // Re-verify directly through the Tier 1 MCP PII boundary
     expect(() => assertNoPiiInMcpOutput(digest, household)).not.toThrow();
+  });
+
+  it("AC-2: persists AES-256-GCM encrypted before/after/reappearance proof screenshots on disk and captures them during runBrokersForPerson()", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "abrogare-proof-test-"));
+    try {
+      const storePath = join(dir, "household.enc.json");
+      const proofDir = join(dir, "household.enc.json.proofs");
+      const store = new LocalEncryptedFileStore(storePath, "ProofTestPassphrase!99");
+      const person = makeSyntheticPerson({
+        brokerRunHistory: {
+          spokeo: {
+            lastRunAt: "2026-12-10T00:00:00.000Z",
+            lastStatus: "submitted",
+            emailRequest: {
+              ref: "req-1234abcd",
+              state: "done_claimed",
+              sentAt: "2026-12-01T00:00:00.000Z",
+              dueAt: "2027-01-15T00:00:00.000Z",
+              refusalCount: 0,
+              lastUpdatedAt: "2026-12-10T00:00:00.000Z",
+            },
+          },
+        },
+      });
+      const initialHousehold: Household = { people: [person], relationships: [] };
+      const key = ensureHouseholdProofKey(initialHousehold);
+      expect(key.length).toBe(32);
+      expect(typeof initialHousehold.proofKey).toBe("string");
+      await store.save(initialHousehold);
+
+      const proofStore = new EncryptedProofStore(proofDir);
+      const fakePngBefore = Buffer.from("\x89PNG\r\n\x1a\nBEFORE-LISTING-SYNTHETIC-AVERY", "binary");
+      const fakePngAfter = Buffer.from("\x89PNG\r\n\x1a\nAFTER-GONE-PROOF-BYTES", "binary");
+      const fakePngReappeared = Buffer.from("\x89PNG\r\n\x1a\nREAPPEARED-PROOF-BYTES", "binary");
+
+      // Reject path traversal IDs cleanly
+      await expect(
+        proofStore.saveProof({
+          personId: person.id,
+          brokerId: "../escape",
+          kind: "before_removal",
+          mimeType: "image/png",
+          payload: fakePngBefore,
+          key,
+        }),
+      ).rejects.toThrow(/brokerId/i);
+
+      // Build controllable adapter returning match -> no_match -> match
+      const candidate: SearchCandidate = {
+        candidateId: "cand-1",
+        observedName: "Avery Exampleton",
+        observedCity: "Austin",
+        observedState: "TX",
+        profileUrl: "https://www.spokeo.com/Avery-Exampleton/Austin-TX/p1",
+      };
+      let phase: "before" | "after" | "reappeared" = "before";
+      const adapter: BrokerAdapter = makeFakeAdapter("spokeo", {
+        search: vi.fn(async () => (phase === "after" ? [] : [candidate])),
+      });
+
+      const makePage = (png: Buffer) =>
+        ({
+          screenshot: vi.fn().mockResolvedValue(png),
+        }) as unknown as Page;
+
+      // 1. Re-scan while still listed -> captures before_removal proof
+      await runBrokersForPerson({
+        store,
+        personId: person.id,
+        adapters: [adapter],
+        page: makePage(fakePngBefore),
+        dryRun: true,
+        proofStore,
+        captureProofScreenshots: true,
+      });
+
+      // 2. Re-scan after removal -> verified_gone + after_verified_gone proof
+      phase = "after";
+      await runBrokersForPerson({
+        store,
+        personId: person.id,
+        adapters: [adapter],
+        page: makePage(fakePngAfter),
+        dryRun: true,
+        proofStore,
+        captureProofScreenshots: true,
+      });
+
+      const afterHousehold = await store.load();
+      const afterEntry = afterHousehold.people[0]!.brokerRunHistory.spokeo!;
+      expect(afterEntry.verification?.state).toBe("verified_gone");
+      expect(afterEntry.verification?.proofSha256).toMatch(/^[0-9a-f]{64}$/);
+
+      // Verify on-disk proof artifact is ciphertext-only (zero plaintext PNG or PII)
+      const diskPath = join(proofDir, person.id, "spokeo", "before_removal.proof.json");
+      const rawDisk = await readFile(diskPath, "utf8");
+      expect(rawDisk).not.toContain("BEFORE-LISTING");
+      expect(rawDisk).not.toContain("AVERY");
+
+      // Verify metadata list + decrypted round-trip
+      const listed = await proofStore.listProofsForBroker(person.id, "spokeo");
+      expect(listed.map((p) => p.kind).sort()).toEqual(["after_verified_gone", "before_removal"]);
+      const decryptedAfter = await proofStore.readDecryptedProof(
+        person.id,
+        "spokeo",
+        "after_verified_gone",
+        key,
+      );
+      expect(decryptedAfter?.payload.equals(fakePngAfter)).toBe(true);
+      expect(decryptedAfter?.metadata.sha256).toBe(afterEntry.verification?.proofSha256);
+
+      // Wrong key fails closed
+      await expect(
+        proofStore.readDecryptedProof(person.id, "spokeo", "after_verified_gone", randomBytes(32)),
+      ).rejects.toThrow();
+
+      // Tampered ciphertext on disk fails closed
+      const parsedEnvelope = JSON.parse(rawDisk) as Record<string, unknown>;
+      parsedEnvelope.ciphertext = Buffer.from("tampered-ciphertext").toString("base64");
+      await writeFile(diskPath, JSON.stringify(parsedEnvelope), "utf8");
+      await expect(
+        proofStore.readDecryptedProof(person.id, "spokeo", "before_removal", key),
+      ).rejects.toThrow();
+
+      // 3. Listing reappears -> captures reappearance_proof
+      phase = "reappeared";
+      await runBrokersForPerson({
+        store,
+        personId: person.id,
+        adapters: [adapter],
+        page: makePage(fakePngReappeared),
+        dryRun: true,
+        proofStore,
+        captureProofScreenshots: true,
+      });
+      const reappearedHousehold = await store.load();
+      expect(reappearedHousehold.people[0]!.brokerRunHistory.spokeo?.verification?.state).toBe(
+        "reappeared",
+      );
+      const decryptedReappeared = await proofStore.readDecryptedProof(
+        person.id,
+        "spokeo",
+        "reappearance_proof",
+        key,
+      );
+      expect(decryptedReappeared?.payload.equals(fakePngReappeared)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

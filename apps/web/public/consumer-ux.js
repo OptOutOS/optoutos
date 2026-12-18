@@ -9,18 +9,26 @@
 
 const SHIELD_CATEGORY_LABELS = {
   credit_freeze: "Credit & Banking Security Freezes",
+  search_deindexing: "Search-Engine De-Indexing & Maps Blurring",
+  biometric_optout: "Biometric & Face-Search Opt-Outs",
+  government_portals: "Government Privacy Portals",
   prescreened_offers: "Prescreened Credit & Insurance Offers",
   telemarketing_mail: "Telemarketing & Direct Mail",
+  ad_networks: "Behavioral Ad Networks",
   specialty_bureaus: "Specialty Consumer Reporting Bureaus",
-  government_portals: "Government Privacy Portals",
+  special_protections: "Special-Circumstance Protections (Clinicians, Survivors, Minors)",
 };
 
 const SHIELD_CATEGORY_ORDER = [
   "credit_freeze",
+  "search_deindexing",
+  "biometric_optout",
   "government_portals",
   "prescreened_offers",
   "telemarketing_mail",
+  "ad_networks",
   "specialty_bureaus",
+  "special_protections",
 ];
 
 function safeHttpsUrl(rawUrl) {
@@ -62,6 +70,7 @@ export function initConsumerUx(deps) {
     setActiveView,
     openSettingsModal,
     onVaultRestored,
+    getPeople,
   } = deps;
 
   const navBadgeShield = document.getElementById("nav-badge-shield");
@@ -413,7 +422,13 @@ export function initConsumerUx(deps) {
         top.appendChild(label);
 
         const badges = createTextEl("div", "shield-module-badges");
-        badges.appendChild(createTextEl("span", "badge badge-emerald", "FREE"));
+        if (mod.cost === "nominal_fee") {
+          badges.appendChild(
+            createTextEl("span", "badge badge-amber", mod.costNote || "NOMINAL FEE"),
+          );
+        } else {
+          badges.appendChild(createTextEl("span", "badge badge-emerald", "FREE"));
+        }
         if (mod.estimatedMinutes) {
           badges.appendChild(
             createTextEl("span", "badge badge-muted", `~${mod.estimatedMinutes} min`),
@@ -426,6 +441,78 @@ export function initConsumerUx(deps) {
 
         card.appendChild(top);
         card.appendChild(createTextEl("p", "shield-module-summary", mod.summary));
+
+        if (mod.cautionNote) {
+          card.appendChild(createTextEl("p", "shield-caution-note", mod.cautionNote));
+        }
+
+        if (mod.id === "minor-credit-freeze-guide" && typeof getPeople === "function") {
+          const protectedPeople = (getPeople() || []).filter(
+            (p) => p && (p.authorizationRole === "minor_child" || p.authorizationRole === "authorized_adult"),
+          );
+          if (protectedPeople.length > 0) {
+            const letterBox = createTextEl("div", "shield-freeze-letter-box");
+            const personSelect = document.createElement("select");
+            personSelect.className = "shield-freeze-select";
+            personSelect.setAttribute("aria-label", "Protected consumer profile");
+            for (const person of protectedPeople) {
+              const opt = document.createElement("option");
+              opt.value = person.id;
+              opt.textContent = `${person.firstName} ${person.lastName}`.trim();
+              personSelect.appendChild(opt);
+            }
+            const bureauSelect = document.createElement("select");
+            bureauSelect.className = "shield-freeze-select";
+            bureauSelect.setAttribute("aria-label", "Credit bureau");
+            for (const [bId, bLabel] of [
+              ["equifax", "Equifax"],
+              ["experian", "Experian"],
+              ["transunion", "TransUnion"],
+              ["innovis", "Innovis"],
+            ]) {
+              const opt = document.createElement("option");
+              opt.value = bId;
+              opt.textContent = bLabel;
+              bureauSelect.appendChild(opt);
+            }
+            const downloadLetterBtn = document.createElement("button");
+            downloadLetterBtn.type = "button";
+            downloadLetterBtn.className = "btn btn-primary btn-sm";
+            downloadLetterBtn.textContent = "Download Freeze Letter (.txt)";
+            downloadLetterBtn.addEventListener("click", async () => {
+              const personId = personSelect.value;
+              const bureau = bureauSelect.value;
+              if (!personId) return;
+              downloadLetterBtn.disabled = true;
+              try {
+                const url = `/api/people/${encodeURIComponent(personId)}/minor-freeze-letter?bureau=${encodeURIComponent(bureau)}&format=txt`;
+                const res = await fetch(url, { credentials: "same-origin" });
+                if (!res.ok) {
+                  let errMsg = `Freeze letter download failed (${res.status})`;
+                  try {
+                    const errJson = await res.json();
+                    if (errJson && errJson.error) errMsg = errJson.error;
+                  } catch {
+                    // ignore non-json error
+                  }
+                  throw new Error(errMsg);
+                }
+                const text = await res.text();
+                triggerBlobDownload(
+                  new Blob([text], { type: "text/plain;charset=utf-8" }),
+                  `protected-consumer-freeze-${bureau}.txt`,
+                );
+                showToast(`Downloaded ${bureau} protected-consumer freeze letter.`, "success");
+              } catch (err) {
+                showToast(err.message || "Could not download freeze letter.", "danger");
+              } finally {
+                downloadLetterBtn.disabled = false;
+              }
+            });
+            letterBox.append(personSelect, bureauSelect, downloadLetterBtn);
+            card.appendChild(letterBox);
+          }
+        }
 
         const footer = createTextEl("div", "shield-module-footer");
         const verifiedUrl = safeHttpsUrl(mod.officialUrl);

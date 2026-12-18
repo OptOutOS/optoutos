@@ -1,7 +1,7 @@
 # Roadmap
 
-Where Abrogare actually stands, and what's next. Updated 2026-12-17
-(PRs #62–#103 + Specs `005`–`013` — SAST/Gitleaks/Trivy/CodeQL
+Where Abrogare actually stands, and what's next. Updated 2026-12-18
+(PRs #62–#110 + Specs `005`–`016c` — SAST/Gitleaks/Trivy/CodeQL
 `security-extended` hardening, automated TLS SMTP/IMAPS email transport,
 built-in `patchright` Cloudflare & Turnstile solver, per-broker request
 throttling and cooldowns, Tier 1 PII-free MCP server (`stdio` + opt-in TLS
@@ -17,10 +17,19 @@ first-class CalPrivacy / CPPA & California Delete Act compliance
 rebrand to Abrogare (Spec `010`), Anti-Enrichment & Observed-Only Disclosure
 Gate (Spec `011`), Built-In Local ONNX reCAPTCHA v2 Solver & Optional FOSS
 Sidecar (`onnxruntime-node` + SHA-256-pinned 14-class tile classifier,
-Spec `012`), 15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`),
+Spec `012`), Declarative Tier A Adapter Engine expanding to **47 active Tier A
+adapters** (**21 live-searchable**, **41 verified compliance emails**,
+Spec `014`), Full-Loop Verification, Encrypted Before/After Screenshot Proofs,
+Domain-Verified IMAPS Confirmation-Link Execution, Parent-Company Cascade
+Suppression, Printable HTML Regulator Packets, & Zero-PII Progress Digests
+(Specs `015`/`016c`), Consumer UX Parity, Encrypted Backup/Restore with Dry-Run
+Preview, Zero-PII `.ics` Check-Ins, Full 22-Module Wave 3 Privacy Shield with
+Protected Consumer Freeze Letters, Real Playwright Chromium HTTPS E2E, &
+Deterministic Local Mock-Broker Full-Loop E2E (Specs `016`/`016b`/`016c`),
+15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`),
 FOSS Zero-Knowledge Vision (`docs/VISION.md`), and repo-native AI SDLC /
-Spec-First SDD harness; **Spec `014` — Declarative Tier A Adapter Expansion
-(`16` → `45+` People-Search Sites) — queued next**).
+Spec-First SDD harness; **Waves 1, 2, & 3 complete — Spec `017` (1-Click
+Desktop Companion + Free Zero-Knowledge E2EE Sync) queued next**).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for what still separates pre-alpha from a v0.1 release.
 

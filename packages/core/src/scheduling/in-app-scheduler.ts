@@ -5,6 +5,8 @@ import type { BrokerAdapter } from "../brokers/types.js";
 import { syncBrokerRepliesViaImap } from "../email/email-service.js";
 import type { FetchedImapReply, ImapReplyQuery, ImapTransportConfig } from "../email/imap-transport.js";
 import { JsonlRunLogger } from "../logging/run-logger.js";
+import { clickVerifiedConfirmationLink, type ConfirmationLinkTrustPolicy, type ConfirmLinkClickResult } from "../verification/confirmation-link.js";
+import type { EncryptedProofStore } from "../verification/proof-store.js";
 import { isBrokerExcluded } from "../people/catalog-commands.js";
 import {
   DEFAULT_SCHEDULER_TICK_INTERVAL_MINUTES,
@@ -69,6 +71,7 @@ export interface InAppSchedulerState {
 export interface InAppSchedulerContext {
   store: PeopleStore;
   logPath: string;
+  proofStore?: EncryptedProofStore;
 }
 
 export type SchedulerTimerHandle = ReturnType<typeof globalThis.setTimeout> | number;
@@ -102,6 +105,11 @@ export interface InAppSchedulerOptions {
     config: ImapTransportConfig,
     query: ImapReplyQuery,
   ) => Promise<FetchedImapReply[]>;
+  /** Injectable confirmation-link click verifier for deterministic tests. */
+  confirmLinkClickFn?: (
+    url: string,
+    policy: ConfirmationLinkTrustPolicy,
+  ) => Promise<ConfirmLinkClickResult>;
   /** Injectable clock for deterministic tests. */
   now?: () => Date;
   /** Injectable timer functions for deterministic tests. */
@@ -384,6 +392,9 @@ export class InAppScheduler {
                 now: tickNow,
                 logger,
                 throttler: this.options.throttler,
+                ...(ctx.proofStore
+                  ? { proofStore: ctx.proofStore, captureProofScreenshots: true }
+                  : {}),
               }),
             controller.signal,
           ),
@@ -473,6 +484,26 @@ export class InAppScheduler {
 
               imapCheckedRequests++;
               try {
+                const adapterForBroker = resolveAdapterById(brokerId);
+                const allowedUrls: string[] = [];
+                if (adapterForBroker?.searchUrl) allowedUrls.push(adapterForBroker.searchUrl);
+                if (adapterForBroker?.optOutUrl) allowedUrls.push(adapterForBroker.optOutUrl);
+                if (adapterForBroker?.sharedPortalFamily?.portalUrl) {
+                  allowedUrls.push(adapterForBroker.sharedPortalFamily.portalUrl);
+                }
+                if (target.privacyUrl) allowedUrls.push(target.privacyUrl);
+                for (const site of target.tierBEntry?.websites ?? []) {
+                  allowedUrls.push(site);
+                }
+                if (target.customBroker?.website) allowedUrls.push(target.customBroker.website);
+                const confirmationLinkPolicy: ConfirmationLinkTrustPolicy = {
+                  allowedUrls,
+                  extraAllowedDomains: target.allowedProfileHosts,
+                };
+                const autoConfirmEnabled = Boolean(
+                  latestHousehold.settings?.emailTransport?.confirmLinksAutomatically,
+                );
+
                 const synced = await raceWithAbort(
                   syncBrokerRepliesViaImap({
                     transport: runtimeTransport,
@@ -480,6 +511,26 @@ export class InAppScheduler {
                     existingRequest,
                     now: nowFn(),
                     signal: controller.signal,
+                    confirmationLinkPolicy,
+                    ...(autoConfirmEnabled
+                      ? {
+                          autoConfirm: {
+                            enabled: true,
+                            clickFn: async (url) => {
+                              if (this.options.confirmLinkClickFn) {
+                                return this.options.confirmLinkClickFn(url, confirmationLinkPolicy);
+                              }
+                              return this.options.withBrowserPage(
+                                (page) =>
+                                  clickVerifiedConfirmationLink(page, url, confirmationLinkPolicy, {
+                                    allowAutoConfirm: true,
+                                  }),
+                                controller.signal,
+                              );
+                            },
+                          },
+                        }
+                      : {}),
                     fetchFn: this.options.fetchImapRepliesFn,
                   }),
                   controller.signal,
