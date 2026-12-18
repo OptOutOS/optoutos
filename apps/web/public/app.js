@@ -4,6 +4,7 @@
 // and all icons use safe SVG DOM creation via createElementNS().
 
 import { initDirectoryView } from "./directory.js";
+import { initConsumerUx } from "./consumer-ux.js";
 
 const el = (id) => document.getElementById(id);
 
@@ -190,6 +191,7 @@ const navCountRels = el("nav-count-rels");
 const navCountLogs = el("nav-count-logs");
 const overviewScreen = el("overview-screen");
 const directoryScreen = el("directory-screen");
+const privacyShieldScreen = el("privacy-shield-screen");
 const statusFlaresolverr = el("status-flaresolverr");
 const statusTurnstile = el("status-turnstile");
 const statusPaywall = el("status-paywall");
@@ -521,6 +523,7 @@ async function refreshSystemStatus(opts = {}) {
 
 // ==================== NAVIGATION ====================
 let directoryController = null;
+let consumerUxController = null;
 
 function setActiveView(viewName) {
   activeView = viewName;
@@ -528,6 +531,7 @@ function setActiveView(viewName) {
   householdScreen.hidden = viewName !== "household";
   dashboardScreen.hidden = viewName !== "brokers";
   if (directoryScreen) directoryScreen.hidden = viewName !== "directory";
+  if (privacyShieldScreen) privacyShieldScreen.hidden = viewName !== "privacy-shield";
   relationshipsScreen.hidden = viewName !== "relationships";
   logsScreen.hidden = viewName !== "logs";
 
@@ -557,6 +561,9 @@ for (const btn of document.querySelectorAll("[data-nav]")) {
       }
       setActiveView("directory");
       if (directoryController) await directoryController.refresh();
+    } else if (target === "privacy-shield") {
+      setActiveView("privacy-shield");
+      if (consumerUxController) await consumerUxController.loadPrivacyShield();
     } else if (target === "relationships") {
       setActiveView("relationships");
       await refreshHousehold();
@@ -634,6 +641,7 @@ async function refreshUnlockStatus() {
     activeReviewBrokerId = null;
     clearEmailModalState();
     if (directoryController) directoryController.clearAndReset();
+    if (consumerUxController) consumerUxController.reset();
     if (settingsModalBackdrop) settingsModalBackdrop.hidden = true;
     if (schedulerPollTimer) {
       clearTimeout(schedulerPollTimer);
@@ -1086,7 +1094,7 @@ if (authRoleSelect) {
   authRoleSelect.addEventListener("change", syncAuthRoleVisibility);
 }
 
-async function downloadMarkdownFromApi(url, fallbackFilename) {
+async function downloadMarkdownFromApi(url, fallbackFilename, mimeType = "text/markdown;charset=utf-8") {
   const res = await fetch(url, { credentials: "same-origin" });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -1096,7 +1104,7 @@ async function downloadMarkdownFromApi(url, fallbackFilename) {
   const disposition = res.headers.get("content-disposition") || "";
   const match = disposition.match(/filename="([^"]+)"/i);
   const filename = (match && match[1]) ? match[1] : fallbackFilename;
-  const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+  const blob = new Blob([text], { type: mimeType });
   const blobUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = blobUrl;
@@ -2144,6 +2152,21 @@ function renderEmailSection(row, person) {
     const ref = document.createElement("code");
     ref.textContent = emailRequest.ref;
     bannerHead.append(stateBadge, ref);
+    if (row && row.verification && row.verification.state) {
+      const vState = row.verification.state;
+      const vClass =
+        vState === "verified_gone"
+          ? "badge-emerald"
+          : vState === "reappeared"
+            ? "badge-rose"
+            : vState === "still_listed"
+              ? "badge-amber"
+              : "badge-sky";
+      const vBadge = document.createElement("span");
+      vBadge.className = `badge ${vClass}`;
+      vBadge.textContent = `Verification: ${vState.replace(/_/g, " ")}`;
+      bannerHead.appendChild(vBadge);
+    }
     const details = document.createElement("div");
     details.className = "email-lifecycle-details";
     details.textContent = `Sent ${sentAt} · Due ${dueAt ? dueAt.toLocaleDateString() : "unknown"}${emailRequest.brokerTicketId ? ` · Ticket ${emailRequest.brokerTicketId}` : ""}${emailRequest.refusalCount > 0 ? ` · Refusals ${emailRequest.refusalCount}` : ""}${overdue ? " · OVERDUE" : ""}`;
@@ -2228,7 +2251,74 @@ function renderEmailSection(row, person) {
       }
     });
     followups.appendChild(packetFullBtn);
+
+    const packetHtmlBtn = document.createElement("button");
+    packetHtmlBtn.type = "button";
+    packetHtmlBtn.id = "download-complaint-html-btn";
+    packetHtmlBtn.className = "btn btn-secondary btn-sm";
+    packetHtmlBtn.textContent = "Printable Complaint (HTML)";
+    packetHtmlBtn.addEventListener("click", async () => {
+      try {
+        const jParam = selectedEmailJurisdictionId
+          ? `&jurisdictionId=${encodeURIComponent(selectedEmailJurisdictionId)}`
+          : "";
+        await downloadMarkdownFromApi(
+          `/api/people/${currentPersonId}/brokers/${row.brokerId}/complaint-packet?format=html${jParam}`,
+          `complaint-packet-${row.brokerId}.html`,
+          "text/html;charset=utf-8",
+        );
+        showToast("Downloaded standalone printable HTML regulator complaint.", "success");
+      } catch (err) {
+        showToast(err.message || "Could not export printable HTML complaint.", "danger");
+      }
+    });
+    followups.appendChild(packetHtmlBtn);
+
+    const cascadeBtn = document.createElement("button");
+    cascadeBtn.type = "button";
+    cascadeBtn.id = "apply-cascade-suppression-btn";
+    cascadeBtn.className = "btn btn-secondary btn-sm";
+    cascadeBtn.textContent = "Cascade Siblings";
+    const cascadeStatusEl = document.createElement("div");
+    cascadeStatusEl.id = "cascade-suppression-status";
+    cascadeStatusEl.className = "cascade-status-note";
+    cascadeStatusEl.hidden = true;
+    cascadeBtn.addEventListener("click", async () => {
+      cascadeBtn.disabled = true;
+      try {
+        const res = await api(
+          `/api/people/${currentPersonId}/brokers/${row.brokerId}/cascade`,
+          {
+            method: "POST",
+            body: JSON.stringify({ apply: true }),
+          },
+        );
+        const appliedCount = Array.isArray(res && res.appliedSiblingBrokerIds)
+          ? res.appliedSiblingBrokerIds.length
+          : 0;
+        const familyLabel = (res && res.familyName) || "parent-company family";
+        cascadeStatusEl.textContent =
+          appliedCount > 0
+            ? `Cascade applied (${familyLabel}): marked ${appliedCount} sibling broker(s) as cascade-covered.`
+            : res && res.familyId
+              ? `Cascade checked (${familyLabel}): all sibling brokers are already covered.`
+              : "No parent-company cascade siblings configured for this broker.";
+        cascadeStatusEl.hidden = false;
+        showToast(cascadeStatusEl.textContent, "success");
+        await refreshDashboard();
+        if (consumerUxController) void consumerUxController.refreshOverviewWidgets();
+      } catch (err) {
+        cascadeStatusEl.textContent = err.message || "Could not apply cascade suppression.";
+        cascadeStatusEl.hidden = false;
+        showToast(cascadeStatusEl.textContent, "danger");
+      } finally {
+        cascadeBtn.disabled = false;
+      }
+    });
+    followups.appendChild(cascadeBtn);
+
     section.appendChild(followups);
+    section.appendChild(cascadeStatusEl);
 
     if (emailRequest.refusalCount >= 2 || ["final_notice_sent", "escalated"].includes(emailRequest.state)) {
       const regulator = (activeEmailDraft && activeEmailDraft.regulatorName)
@@ -3473,6 +3563,7 @@ function renderBrokers(rows) {
       const candCount = Array.isArray(result && result.scoredCandidates) ? result.scoredCandidates.length : 0;
       const reviewBtn = document.createElement("button");
       reviewBtn.type = "button";
+      reviewBtn.dataset.reviewBroker = row.brokerId;
       reviewBtn.className = candCount > 0 ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
       reviewBtn.textContent = result ? (candCount > 0 ? `Review (${candCount})` : "Inspect") : "Email Follow-Up";
       reviewBtn.addEventListener("click", () => openReviewModal(row.brokerId));
@@ -4910,6 +5001,9 @@ async function refreshOverview() {
   try {
     const data = await api("/api/dashboard");
     renderOverview(data);
+    if (consumerUxController) {
+      await consumerUxController.refreshOverviewWidgets();
+    }
   } catch (err) {
     if (overviewError) {
       overviewError.textContent = err.message || "Failed to load privacy dashboard.";
@@ -4992,6 +5086,29 @@ directoryController = initDirectoryView({
   },
   onNavBadgeUpdate: (total) => {
     if (navCountDirectory) navCountDirectory.textContent = String(total);
+  },
+});
+
+consumerUxController = initConsumerUx({
+  api,
+  showToast,
+  setActiveView: (viewName) => {
+    setActiveView(viewName);
+    if (viewName === "household") void refreshHousehold();
+    else if (viewName === "brokers") {
+      if (!currentPersonId && cachedPeople.length > 0) currentPersonId = cachedPeople[0].id;
+      void refreshDashboard();
+    } else if (viewName === "privacy-shield") {
+      if (consumerUxController) void consumerUxController.loadPrivacyShield();
+    } else if (viewName === "overview") {
+      void refreshOverview();
+    }
+  },
+  openSettingsModal: () => void openSettingsModal(),
+  onVaultRestored: async () => {
+    await refreshHousehold();
+    await refreshOverview();
+    if (consumerUxController) await consumerUxController.loadPrivacyShield();
   },
 });
 hydrateIcons();

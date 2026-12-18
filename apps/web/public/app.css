@@ -2362,6 +2362,283 @@ input:focus, textarea:focus, select:focus {
   color: var(--danger, #ef4444);
 }
 
+/* ==================== CONSUMER UX (SPEC 016b) ==================== */
+
+.panel-actions-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.consumer-progress-track {
+  height: 0.5rem;
+  margin-bottom: 1rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.consumer-progress-track .progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--emerald), var(--emerald-bright, #34d399));
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.onboarding-steps-list {
+  display: grid;
+  gap: 0.65rem;
+}
+.onboarding-step-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.onboarding-step-item.is-complete {
+  opacity: 0.82;
+  border-color: var(--border);
+}
+.onboarding-step-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.onboarding-step-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--surface-3, var(--surface));
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+.onboarding-step-marker.done {
+  background: var(--emerald-soft, rgba(16, 185, 129, 0.16));
+  border-color: var(--emerald);
+  color: var(--emerald);
+}
+.onboarding-step-copy {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.onboarding-step-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.onboarding-step-title {
+  font-size: 0.92rem;
+  color: var(--text);
+}
+.onboarding-step-eta {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.onboarding-step-desc {
+  margin: 0;
+  font-size: 0.83rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.digest-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+.digest-metric-tile {
+  padding: 0.8rem 0.95rem;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.digest-metric-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+.digest-metric-tile.tone-emerald .digest-metric-value { color: var(--emerald); }
+.digest-metric-tile.tone-danger .digest-metric-value { color: var(--danger, #ef4444); }
+.digest-metric-tile.tone-amber .digest-metric-value { color: var(--amber, #f59e0b); }
+.digest-metric-tile.tone-sky .digest-metric-value { color: var(--sky, #38bdf8); }
+.digest-metric-label {
+  font-size: 0.77rem;
+  color: var(--muted);
+  margin-top: 0.2rem;
+}
+.digest-alert-brokers {
+  display: grid;
+  gap: 0.5rem;
+}
+.digest-alert-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.digest-broker-code {
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.digest-clean-note {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.shield-categories-stack {
+  display: grid;
+  gap: 1.25rem;
+}
+.shield-category-heading {
+  margin: 0 0 0.65rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.shield-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 0.85rem;
+}
+.shield-module-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.95rem 1rem;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.shield-module-card.is-complete {
+  border-color: var(--emerald);
+}
+.shield-module-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.shield-check-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  cursor: pointer;
+  flex: 1;
+  min-width: 180px;
+}
+.shield-checkbox {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-top: 0.12rem;
+  accent-color: var(--emerald);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.shield-module-title {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+.shield-module-badges {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.shield-module-summary {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.shield-module-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.shield-completed-meta {
+  font-size: 0.76rem;
+  color: var(--emerald);
+}
+
+.backup-grid {
+  gap: 1.1rem;
+}
+.backup-card {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  padding: 1rem;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.backup-card-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.backup-card-desc {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.backup-action-row {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.backup-preview-box {
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--emerald);
+  background: var(--surface);
+}
+.backup-preview-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--emerald);
+}
+.backup-preview-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-top: 0.25rem;
+}
+.consumer-inline-status {
+  margin-top: 0.25rem;
+  font-size: 0.82rem;
+}
+.cascade-status-note {
+  margin-top: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
 /* ==================== RESPONSIVE ==================== */
 
 @media (max-width: 980px) {

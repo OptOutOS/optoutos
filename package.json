@@ -17,7 +17,7 @@
     "test": "npm run test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "verify": "npm run build && npm run lint && npm run typecheck && npm test && node --check apps/web/public/app.js && node --check apps/web/public/directory.js",
+    "verify": "npm run build && npm run lint && npm run typecheck && npm test && node --check apps/web/public/app.js && node --check apps/web/public/directory.js && node --check apps/web/public/consumer-ux.js",
     "web": "npm run start --workspace=@abrogare/web"
   },
   "devDependencies": {

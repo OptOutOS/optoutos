@@ -172,6 +172,11 @@
           <span class="nav-text">Relationships</span>
           <span id="nav-count-rels" class="nav-badge">0</span>
         </button>
+        <button id="nav-privacy-shield" type="button" class="nav-item" data-nav="privacy-shield">
+          <span class="nav-icon" data-icon="shield"></span>
+          <span class="nav-text">Privacy Shield</span>
+          <span id="nav-badge-shield" class="nav-badge">0/10</span>
+        </button>
         <button id="nav-logs" type="button" class="nav-item" data-nav="logs">
           <span class="nav-icon" data-icon="file"></span>
           <span class="nav-text">Audit Log</span>
@@ -383,6 +388,38 @@
           </div>
 
           <!-- Lower Split: Per-Person Health + Recent Activity -->
+          <div class="panel" id="onboarding-plan-panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Guided Setup &amp; Protection Plan</h2>
+                <p id="onboarding-progress-label" class="panel-subtitle">Loading household protection checklist…</p>
+              </div>
+              <div class="panel-actions-inline">
+                <span id="onboarding-states-badge" class="badge badge-sky" hidden></span>
+                <button type="button" id="onboarding-next-step-btn" class="btn btn-primary btn-sm">Protect My Household</button>
+              </div>
+            </div>
+            <div class="progress-track consumer-progress-track">
+              <div id="onboarding-progress-bar" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div id="onboarding-steps-list" class="onboarding-steps-list"></div>
+          </div>
+
+          <div class="panel" id="progress-digest-panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Zero-PII Proof Digest &amp; Check-In Calendar</h2>
+                <p class="panel-subtitle">Verification proof counts and recurring reminder export with zero household personal data.</p>
+              </div>
+              <div class="panel-actions-inline">
+                <button type="button" id="download-digest-md-btn" class="btn btn-secondary btn-sm">Export Digest (.md)</button>
+                <button type="button" id="download-checkin-ics-btn" class="btn btn-secondary btn-sm">Download Calendar (.ics)</button>
+              </div>
+            </div>
+            <div id="digest-summary-metrics" class="digest-metrics-grid"></div>
+            <div id="digest-alert-brokers" class="digest-alert-brokers"></div>
+          </div>
+
           <div class="overview-lower-grid">
             <div class="panel">
               <div class="panel-header-inline">
@@ -440,8 +477,8 @@
               <span class="kpi-label">Broker Adapters</span>
               <span class="kpi-icon kpi-icon-sky" data-icon="radar"></span>
             </div>
-            <div id="kpi-adapters" class="kpi-value">16</div>
-            <div id="kpi-adapters-sub" class="kpi-sub">9 live search · 2 built-in solver · 5 manual</div>
+            <div id="kpi-adapters" class="kpi-value">47</div>
+            <div id="kpi-adapters-sub" class="kpi-sub">21 live search · 26 manual · 749 registry</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-top">
@@ -818,6 +855,79 @@
           </div>
           <div id="dir-empty" class="empty-inline" hidden>No brokers match the current search or filters.</div>
           <div id="dir-list" class="dir-list"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: PRIVACY SHIELD & VAULT PORTABILITY ==================== -->
+      <section id="privacy-shield-screen" class="view" hidden>
+        <header class="page-header">
+          <div>
+            <h1 class="page-title">Privacy Shield &amp; Vault Portability</h1>
+            <p class="page-subtitle">
+              Free official US credit freezes, telemarketing &amp; prescreen opt-outs, California DROP, encrypted vault backups, and zero-PII check-in calendars.
+            </p>
+          </div>
+          <div class="page-actions">
+            <button type="button" id="shield-download-ics-btn" class="btn btn-secondary">Download Check-In Calendar (.ics)</button>
+          </div>
+        </header>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Non-Broker Privacy Defenses</h2>
+              <p id="privacy-shield-progress-summary" class="panel-subtitle">0 / 10 completed (0%)</p>
+            </div>
+            <span class="badge badge-emerald">100% Free · Official HTTPS Links Only</span>
+          </div>
+          <div class="progress-track consumer-progress-track">
+            <div id="privacy-shield-progress-bar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div id="privacy-shield-categories" class="shield-categories-stack"></div>
+        </div>
+
+        <div class="panel" id="vault-backup-panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Portable Encrypted Vault Backup &amp; Restore</h2>
+              <p class="panel-subtitle">
+                Self-contained <code>scrypt</code> + <code>AES-256-GCM</code> + <code>SHA-256</code> backup file. Restores require a non-destructive dry-run preview before replacing your active vault.
+              </p>
+            </div>
+            <span class="badge badge-sky">Zero-Knowledge Local Crypto</span>
+          </div>
+
+          <div class="grid-2 backup-grid">
+            <div class="backup-card">
+              <h3 class="backup-card-title">1. Export Encrypted Backup</h3>
+              <p class="backup-card-desc">Choose a dedicated backup passphrase (minimum 12 characters). Your vault plaintext never leaves your machine unencrypted.</p>
+              <div class="field">
+                <label for="backup-export-passphrase">Backup Passphrase (min 12 chars)</label>
+                <input id="backup-export-passphrase" type="password" autocomplete="new-password" placeholder="Enter strong backup passphrase…" />
+              </div>
+              <button type="button" id="backup-export-btn" class="btn btn-primary">Download Encrypted Backup (.json)</button>
+              <div id="backup-export-status" class="callout callout-info consumer-inline-status" hidden></div>
+            </div>
+
+            <div class="backup-card">
+              <h3 class="backup-card-title">2. Preview &amp; Restore Backup</h3>
+              <p class="backup-card-desc">Verify passphrase &amp; SHA-256 integrity with a safe dry-run preview first. Confirm Restore stays locked until preview succeeds.</p>
+              <div class="field">
+                <label for="backup-restore-file">Encrypted Backup File (.json)</label>
+                <input id="backup-restore-file" type="file" accept=".json,application/json" />
+              </div>
+              <div class="field">
+                <label for="backup-restore-passphrase">Backup Passphrase</label>
+                <input id="backup-restore-passphrase" type="password" autocomplete="off" placeholder="Passphrase used when exporting…" />
+              </div>
+              <div class="backup-action-row">
+                <button type="button" id="backup-preview-btn" class="btn btn-secondary">Preview Restore (Dry-Run)</button>
+                <button type="button" id="backup-confirm-btn" class="btn btn-danger" disabled>Restore Vault from Backup</button>
+              </div>
+              <div id="backup-restore-preview" class="backup-preview-box" hidden></div>
+              <div id="backup-restore-status" class="callout callout-info consumer-inline-status" hidden></div>
+            </div>
+          </div>
         </div>
       </section>
 
