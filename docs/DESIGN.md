@@ -394,8 +394,9 @@ headers, and CIS/DISA STIG container hardening.
   failing CI if real PII or credentials ever enter the tree.
 - Zero-CDN, XSS-safe vanilla HTML/CSS/JS frontend (`public/index.html`,
   `app.js`, `directory.js`, `app.css`) with dark/light theme, honest broker
-  capability badges, searchable **Two-Tier Broker Directory** (16 Tier A +
-  625 official CalPrivacy Data Broker Registry Tier B entries + encrypted
+  capability badges, searchable **Two-Tier Multi-State Broker Directory**
+  (16 Tier A + 749 official CA/TX/OR Data Broker Registry Tier B entries +
+  state/priority/breach/child-data/parent-cascade filters + encrypted
   Custom Brokers & per-household Exclusions + California DROP banner + local
   CSV refresh), Review & Request Transparency modal (including Section 4
   Email Deletion Letter & Follow-Up), opt-in Non-Public Registry Deletion
@@ -428,13 +429,16 @@ frameworks (`spec-kit`, `OpenSpec`, `BMAD`, or `Kiro`).
   traceability are all checked deterministically on every `npm run verify` and
   CI run.
 
-### 14. Two-tier broker catalog, custom brokers, and skip-list hygiene (Spec 005, 2026-12-16)
+### 14. Two-tier multi-state broker catalog, custom brokers, and skip-list hygiene (Specs 005 & 013, 2026-12-16..17)
 **Decision:** Split broker coverage into **(1) Tier A** hand-verified
-live-search TypeScript adapters (16), **(2) Tier B** the bundled official
-625-broker California Privacy Protection Agency (CalPrivacy / CPPA) Data
-Broker Registry snapshot (`packages/core/data/ca-registry-catalog.json`) with
-local CSV override support, and **(3) encrypted Custom Brokers &
-per-household Exclusions** inside `Household`.
+live-search TypeScript adapters (16), **(2) Tier B** the clean-room bundled
+**749-broker Multi-State Data Broker Registry Master Catalog**
+(`packages/core/data/master-broker-catalog.json`, schema `version: 2`,
+reproducibly built via `scripts/build-master-catalog.mjs` from official public
+CA CalPrivacy/CPPA, TX Secretary of State Ch. 510, & OR DFR ORS 646A.593
+government files plus a ready VT Act 138 `2027-01-01` parser hook) with
+backward-compatible local v1/v2 CSV override support, and **(3) encrypted Custom
+Brokers & per-household Exclusions** inside `Household`.
 **Why:**
 - **Honest separation of public vs. non-public brokers:** Tier A adapters
   keep the strict `MATCH_CONFIDENCE_THRESHOLD >= 0.60` search-first gate
@@ -443,11 +447,20 @@ per-household Exclusions** inside `Household`.
   `acknowledgeNonPublicBroker: true` and sends strictly minimized identity
   fields (name, city/state, and reply email — never DOB, street address,
   phone, or relatives).
-- **Zero individual employee emails in git:** Only validated public
-  role-based compliance mailboxes (522 entries) are committed in
-  `ca-registry-catalog.json`; the remaining 103 individual/non-role addresses
-  fall back to `contactKind: "privacy_portal"`, enforced by
-  `repo-hygiene.test.ts` on every CI run.
+- **Zero individual employee emails & zero `CC BY-NC-SA` copying in git:** Only
+  validated public role-based compliance mailboxes (574 entries) are committed
+  in `master-broker-catalog.json`; individual/non-role addresses fall back to
+  `contactKind: "privacy_portal"` or `"directory_only"`, enforced by
+  `repo-hygiene.test.ts` on every CI run. Every entry is fused directly from
+  official US state public records — never copied from third-party
+  `CC BY-NC-SA` lists.
+- **Uniqueness-guarded entity fusion & deterministic priority/cascade scoring:**
+  All 625 California `cppa-*` IDs are preserved unchanged; net-new TX/OR/VT
+  brokers get `tx-*`, `or-*`, `vt-*` IDs; shared corporate parent domains never
+  falsely collapse distinct legal subsidiaries; TX breach disclosures, minor /
+  known-child disclosures, multi-state presence, and 20 verified parent-company
+  cascade families (`packages/core/src/brokers/cascade-families.ts`) drive
+  deterministic `critical` / `high` / `standard` / `low` priority triage.
 - **Skip-list hygiene & California DROP:** Brokers covered by Tier A,
   asking for excessive ID/biometrics (`asks_too_much`), or citing statutory
   exemptions (`regulated_exempt`) receive clear advisory badges, and
