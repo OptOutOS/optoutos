@@ -63,4 +63,8 @@ export * from "./scheduling/scheduler.js";
 export * from "./scheduling/run-scheduled.js";
 export * from "./scheduling/in-app-scheduler.js";
 export * from "./dashboard/summary.js";
+export * from "./onboarding/privacy-shield.js";
+export * from "./onboarding/vault-backup.js";
+export * from "./onboarding/calendar-ics.js";
+export * from "./onboarding/onboarding-plan.js";
 export * from "./web/unlock.js";
