@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Abrogare — Privacy as a Right.</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
@@ -14,9 +15,12 @@
     <div class="unlock-topbar">
       <div class="brand-inline">
         <span class="brand-emblem brand-emblem-sm" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <path d="m9 12 2 2 4-4"/>
+          <svg viewBox="0 0 64 64" fill="none">
+            <polygon points="20,4 44,4 60,20 60,44 44,60 20,60 4,44 4,20" fill="#0b0d11" stroke="#d4a259" stroke-width="3.2"/>
+            <polygon points="22.5,9.5 41.5,9.5 54.5,22.5 54.5,41.5 41.5,54.5 22.5,54.5 9.5,41.5 9.5,22.5" stroke="rgba(212,162,89,0.28)" stroke-width="1.2"/>
+            <path d="M32 16 L46 47 H39.6 L36.6 40 H27.4 L24.4 47 H18 L32 16 Z M34.5 34.8 L32 28.6 L29.5 34.8 H34.5 Z" fill="#f5efe2"/>
+            <line x1="17" y1="37" x2="47" y2="27" stroke="#d4a259" stroke-width="2.6" stroke-linecap="round"/>
+            <circle cx="47" cy="27" r="3" fill="#2db88a"/>
           </svg>
         </span>
         <span class="brand-name">Abrogare</span>
@@ -28,10 +32,12 @@
     <div class="unlock-card">
       <div class="unlock-hero">
         <div class="vault-emblem" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <rect x="9" y="11" width="6" height="5" rx="1"/>
-            <path d="M10 11V9a2 2 0 1 1 4 0v2"/>
+          <svg viewBox="0 0 64 64" fill="none">
+            <polygon points="20,4 44,4 60,20 60,44 44,60 20,60 4,44 4,20" fill="#0b0d11" stroke="#d4a259" stroke-width="3.2"/>
+            <polygon points="22.5,9.5 41.5,9.5 54.5,22.5 54.5,41.5 41.5,54.5 22.5,54.5 9.5,41.5 9.5,22.5" stroke="rgba(212,162,89,0.28)" stroke-width="1.2"/>
+            <path d="M32 16 L46 47 H39.6 L36.6 40 H27.4 L24.4 47 H18 L32 16 Z M34.5 34.8 L32 28.6 L29.5 34.8 H34.5 Z" fill="#f5efe2"/>
+            <line x1="17" y1="37" x2="47" y2="27" stroke="#d4a259" stroke-width="2.6" stroke-linecap="round"/>
+            <circle cx="47" cy="27" r="3" fill="#2db88a"/>
           </svg>
         </div>
         <span id="unlock-mode-badge" class="badge badge-emerald">ENCRYPTED VAULT</span>
@@ -133,9 +139,12 @@
       <div class="sidebar-header">
         <div class="brand-inline">
           <span class="brand-emblem" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-              <path d="m9 12 2 2 4-4"/>
+            <svg viewBox="0 0 64 64" fill="none">
+              <polygon points="20,4 44,4 60,20 60,44 44,60 20,60 4,44 4,20" fill="#0b0d11" stroke="#d4a259" stroke-width="3.2"/>
+              <polygon points="22.5,9.5 41.5,9.5 54.5,22.5 54.5,41.5 41.5,54.5 22.5,54.5 9.5,41.5 9.5,22.5" stroke="rgba(212,162,89,0.28)" stroke-width="1.2"/>
+              <path d="M32 16 L46 47 H39.6 L36.6 40 H27.4 L24.4 47 H18 L32 16 Z M34.5 34.8 L32 28.6 L29.5 34.8 H34.5 Z" fill="#f5efe2"/>
+              <line x1="17" y1="37" x2="47" y2="27" stroke="#d4a259" stroke-width="2.6" stroke-linecap="round"/>
+              <circle cx="47" cy="27" r="3" fill="#2db88a"/>
             </svg>
           </span>
           <div>
@@ -946,7 +955,7 @@
                 <select id="sync-backend-select">
                   <option value="none">Disabled (Local Only)</option>
                   <option value="folder">Local Synced Folder (Syncthing, iCloud, SMB)</option>
-                  <option value="webdav">WebDAV (Nextcloud, Synology, Fastmail)</option>
+                  <option value="webdav">WebDAV (Nextcloud, Fastmail, OwnCloud)</option>
                   <option value="s3">S3-Compatible (Cloudflare R2, Backblaze B2, MinIO, S3)</option>
                 </select>
               </div>
@@ -1285,7 +1294,7 @@
               <div class="field-label-row">
                 <span class="field-label-group">
                   <label for="setting-flaresolverr-timeout">Solver Timeout</label>
-                  <button type="button" class="info-tip" aria-label="Solver timeout help" data-tooltip="How long to wait for FlareSolverr/Byparr to launch a browser and clear a Cloudflare challenge (10–300 seconds; default 90s for slower NAS hosts).">?</button>
+                  <button type="button" class="info-tip" aria-label="Solver timeout help" data-tooltip="How long to wait for FlareSolverr/Byparr to launch a browser and clear a Cloudflare challenge (10–300 seconds; default 90s for slower hosts).">?</button>
                 </span>
                 <span id="setting-source-timeout" class="badge badge-xs badge-muted">default</span>
               </div>

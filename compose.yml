@@ -1,5 +1,5 @@
 # Abrogare — Privacy as a Right.
-# Container stack for Docker Desktop, Rancher Desktop, Linux servers, and Synology NAS.
+# Container stack for Docker Desktop, Rancher Desktop, Podman, Linux servers, and home lab hosts.
 #
 # Quick start using the prebuilt GHCR image (HTTPS on https://127.0.0.1:4173):
 #   docker compose pull && docker compose up -d
@@ -7,11 +7,11 @@
 # Or build locally from source:
 #   docker compose up -d --build
 #
-# NAS / LAN deployment (HTTPS on https://<nas-ip>:<port> or any custom port; SAN auto-added):
+# LAN deployment (HTTPS on https://<host-ip>:<port> or any custom port; SAN auto-added):
 #   ABROGARE_PUBLISH_HOST=0.0.0.0 ABROGARE_WEB_PORT=4173 \
-#     ABROGARE_ALLOWED_ORIGIN=https://<nas-ip>:4173 docker compose up -d
+#     ABROGARE_ALLOWED_ORIGIN=https://<host-ip>:4173 docker compose up -d
 #
-# Optional internal-only FlareSolverr sidecar override (older NAS kernels < 3.17):
+# Optional internal-only FlareSolverr sidecar override (for older Linux kernels < 3.17):
 #   FLARESOLVERR_URL=http://flaresolverr:8191 docker compose --profile flaresolverr up -d
 
 services:
@@ -40,8 +40,8 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      # Defaults to host loopback (127.0.0.1:4173). For NAS/LAN hosting, set
-      # ABROGARE_PUBLISH_HOST=0.0.0.0 (or your NAS IP), any ABROGARE_WEB_PORT,
+      # Defaults to host loopback (127.0.0.1:4173). For LAN hosting, set
+      # ABROGARE_PUBLISH_HOST=0.0.0.0 (or your host IP), any ABROGARE_WEB_PORT,
       # and ABROGARE_ALLOWED_ORIGIN to match the https:// URL you open in your browser.
       - "${ABROGARE_PUBLISH_HOST:-${OPTOUTOS_PUBLISH_HOST:-127.0.0.1}}:${ABROGARE_WEB_PORT:-${OPTOUTOS_WEB_PORT:-4173}}:4173"
     environment:
@@ -64,7 +64,7 @@ services:
       # Optional Bitwarden Secrets Manager backend (supply via shell env or untracked .env):
       BWS_ACCESS_TOKEN: ${BWS_ACCESS_TOKEN:-}
       ABROGARE_BWS_SECRET_ID: ${ABROGARE_BWS_SECRET_ID:-${OPTOUTOS_BWS_SECRET_ID:-}}
-      # Required when accessing over LAN or a reverse proxy (exact origin, e.g. https://<nas-ip>:4173 or https://<fqdn>):
+      # Required when accessing over LAN or a reverse proxy (exact origin, e.g. https://<host-ip>:4173 or https://<fqdn>):
       ABROGARE_ALLOWED_ORIGIN: ${ABROGARE_ALLOWED_ORIGIN:-${OPTOUTOS_ALLOWED_ORIGIN:-}}
       # Built-in on-demand patchright solver (default ON; set to "0" to disable; auto-skipped on Linux < 3.17):
       ABROGARE_BUILTIN_SOLVER: ${ABROGARE_BUILTIN_SOLVER:-${OPTOUTOS_BUILTIN_SOLVER:-}}

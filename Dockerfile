@@ -7,7 +7,7 @@
 #   1. Code-only deploys reuse cached `bws`, `deps-prod` (`node_modules`), and `builder` devDeps
 #      (no post-source `npm prune` busting the runtime `COPY --chown node_modules` layer).
 #   2. `builder` chains `FROM deps-prod` so BuildKit never runs two `npm ci` processes in parallel
-#      on low-RAM 4-core NAS hosts, while bounding sockets and V8 heap to avoid swap thrashing.
+#      on low-RAM 4-core hosts, while bounding sockets and V8 heap to avoid swap thrashing.
 FROM mcr.microsoft.com/playwright:v1.66.0-noble AS bws-installer
 
 ARG TARGETARCH

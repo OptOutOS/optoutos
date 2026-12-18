@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying Abrogare! For questions, NAS tips, or open-ended ideas, consider starting a thread in [GitHub Discussions](https://github.com/abrogare/abrogare/discussions).
+        Thanks for trying Abrogare! For questions, self-hosting tips, or open-ended ideas, consider starting a thread in [GitHub Discussions](https://github.com/abrogare/abrogare/discussions).
 
         **Privacy warning:** Never include real PII, home addresses, email credentials, or personal broker profile URLs.
 
@@ -14,7 +14,7 @@ body:
     attributes:
       label: Area
       options:
-        - "Installation / Docker / NAS"
+        - "Installation / Docker / Self-Hosting"
         - "Web UI & Onboarding"
         - "Email (SMTP/IMAPS) & Verification"
         - "Direct Defenses & Vault Sync"

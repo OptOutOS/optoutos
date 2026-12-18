@@ -388,4 +388,41 @@ describe("Spec 018: abrogare.org public zero-backend static website", () => {
     expect(yaml).toContain("pages: write");
     expect(yaml).toContain("id-token: write");
   });
+
+  it("keeps the Docker Web UI styling matched to the public site theme and host-agnostic copy free of Synology NAS wording", () => {
+    const siteCss = readFileSync(resolve(REPO_ROOT, "site/src/assets/site.css"), "utf8");
+    const webCss = readFileSync(resolve(REPO_ROOT, "apps/web/public/app.css"), "utf8");
+    const siteFavicon = readFileSync(resolve(REPO_ROOT, "site/src/assets/favicon.svg"), "utf8")
+      .replace(/\r\n/g, "\n")
+      .trim();
+    const webFavicon = readFileSync(resolve(REPO_ROOT, "apps/web/public/favicon.svg"), "utf8")
+      .replace(/\r\n/g, "\n")
+      .trim();
+    const webHtml = readFileSync(resolve(REPO_ROOT, "apps/web/public/index.html"), "utf8");
+
+    // Web UI shares the exact Civic-Editorial Legal-Privacy theme tokens with abrogare.org
+    for (const token of [
+      "--bg: #0b0d11;",
+      "--surface: #151a23;",
+      "--text: #f5f1e8;",
+      "--emerald: #d4a259;",
+      "--primary-fg: #0b0d11;",
+      "--sky: #2db88a;",
+      "--bg: #f7f4ec;",
+      "--emerald: #7a4c0f;",
+      "--font-display:",
+    ]) {
+      expect(siteCss, `site.css missing token ${token}`).toContain(token);
+      expect(webCss, `app.css missing matching token ${token}`).toContain(token);
+    }
+    expect(webFavicon).toBe(siteFavicon);
+    expect(webHtml).toContain('href="/favicon.svg"');
+
+    // Public site & Web UI copy stay Docker host-agnostic (never centered on Synology NAS)
+    expect(webHtml).not.toMatch(/synology|\bNAS\b/i);
+    for (const htmlFile of readdirSync(tmpOutDir).filter((f: string) => f.endsWith(".html"))) {
+      const html = readFileSync(join(tmpOutDir, htmlFile), "utf8");
+      expect(html, `${htmlFile} must stay host-agnostic`).not.toMatch(/synology|\bNAS\b/i);
+    }
+  });
 });
