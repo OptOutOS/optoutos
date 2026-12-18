@@ -71,6 +71,7 @@ export * from "./dashboard/summary.js";
 export * from "./verification/removal-verifier.js";
 export * from "./verification/confirmation-link.js";
 export * from "./verification/evidence-proof.js";
+export * from "./verification/proof-store.js";
 export * from "./verification/cascade-planner.js";
 export * from "./verification/progress-digest.js";
 export * from "./onboarding/privacy-shield.js";

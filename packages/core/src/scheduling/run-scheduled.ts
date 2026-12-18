@@ -8,6 +8,10 @@ import { runRemoval } from "../brokers/engine.js";
 import { BrokerThrottler, orderAdaptersForSpacing } from "../brokers/throttler.js";
 import { isDue } from "./scheduler.js";
 import { JsonlRunLogger } from "../logging/run-logger.js";
+import type { BrokerVerificationRecord } from "../people/types.js";
+import { evaluateRemovalVerification } from "../verification/removal-verifier.js";
+import { MAX_PROOF_ARTIFACT_BYTES, type ProofArtifactKind } from "../verification/evidence-proof.js";
+import { ensureHouseholdProofKey, type EncryptedProofStore } from "../verification/proof-store.js";
 
 export interface RunScheduledChecksOptions {
   store: PeopleStore;
@@ -43,6 +47,10 @@ export interface RunScheduledChecksOptions {
   logger?: JsonlRunLogger;
   /** Optional shared broker throttler / rate-limit cooldown circuit breaker. */
   throttler?: BrokerThrottler;
+  /** Optional encrypted proof store for capturing before/after/reappearance PNG screenshots. */
+  proofStore?: EncryptedProofStore;
+  /** When true (and proofStore + page are provided), capture encrypted PNG screenshots on match/verified_gone/reappeared. */
+  captureProofScreenshots?: boolean;
 }
 
 export interface RunScheduledChecksSummary {
@@ -178,18 +186,24 @@ export async function runScheduledChecks(
       | "requires_manual_verification"
       | "requires_extra_data_approval"
       | "failed",
+    verification?: BrokerVerificationRecord,
+    proofKey?: string,
   ) => {
     if (signal?.aborted) return;
     const write = async () => {
       if (signal?.aborted) return;
       const fresh = await store.load();
       if (signal?.aborted) return;
+      if (!fresh.proofKey && proofKey) {
+        fresh.proofKey = proofKey;
+      }
       const freshPerson = fresh.people.find((p) => p.id === personId);
       if (!freshPerson) return;
       freshPerson.brokerRunHistory[brokerId] = {
         ...freshPerson.brokerRunHistory[brokerId],
         lastRunAt,
         lastStatus,
+        ...(verification ? { verification } : {}),
       };
       await store.save(fresh);
     };
@@ -250,7 +264,69 @@ export async function runScheduledChecks(
           errorCount++;
         }
 
-        await persistSingleHistory(person.id, adapter.brokerId, result.timestamp, result.status);
+        const verificationEval = evaluateRemovalVerification({
+          previous: person.brokerRunHistory[adapter.brokerId],
+          result,
+        });
+
+        let proofSha256: string | undefined;
+        let generatedProofKey: string | undefined;
+        if (
+          options.proofStore &&
+          options.captureProofScreenshots &&
+          typeof page?.screenshot === "function"
+        ) {
+          let proofKind: ProofArtifactKind | undefined;
+          if (verificationEval.verification?.state === "verified_gone") {
+            proofKind = "after_verified_gone";
+          } else if (verificationEval.verification?.state === "reappeared") {
+            proofKind = "reappearance_proof";
+          } else if (
+            result.status === "dry_run_match_found" ||
+            result.status === "submitted" ||
+            result.status === "requires_manual_verification"
+          ) {
+            proofKind = "before_removal";
+          }
+          if (proofKind) {
+            try {
+              const rawShot = await page.screenshot({ type: "png" });
+              const pngBuffer = Buffer.isBuffer(rawShot) ? rawShot : Buffer.from(rawShot);
+              if (pngBuffer.length > 0 && pngBuffer.length <= MAX_PROOF_ARTIFACT_BYTES) {
+                const keyBuf = ensureHouseholdProofKey(currentHousehold);
+                generatedProofKey = currentHousehold.proofKey;
+                const savedMeta = await options.proofStore.saveProof({
+                  personId: person.id,
+                  brokerId: adapter.brokerId,
+                  kind: proofKind,
+                  mimeType: "image/png",
+                  payload: pngBuffer,
+                  key: keyBuf,
+                  capturedAt: result.timestamp,
+                });
+                proofSha256 = savedMeta.sha256;
+              }
+            } catch {
+              // Best-effort proof screenshot capture never aborts a scheduled check.
+            }
+          }
+        }
+
+        const finalVerification = verificationEval.verification
+          ? {
+              ...verificationEval.verification,
+              ...(proofSha256 ? { proofSha256 } : {}),
+            }
+          : undefined;
+
+        await persistSingleHistory(
+          person.id,
+          adapter.brokerId,
+          result.timestamp,
+          result.status,
+          finalVerification,
+          generatedProofKey,
+        );
 
         if (logger && !signal?.aborted) {
           try {

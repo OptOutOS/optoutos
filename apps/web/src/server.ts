@@ -110,13 +110,25 @@ import {
   buildZeroPiiProgressDigest,
   renderRegulatorComplaintHtml,
   applyCascadeSuppression,
+  clickVerifiedConfirmationLink,
   extractConfirmationLinks,
   verifyConfirmationLinkSafety,
+  type ConfirmationLinkTrustPolicy,
+  type ConfirmLinkClickResult,
+  EncryptedProofStore,
+  ensureHouseholdProofKey,
+  getHouseholdProofKey,
+  isValidProofKind,
+  proofDirForStore,
+  MAX_PROOF_ARTIFACT_BYTES,
+  type ProofArtifactMime,
   listBrokerAdapters,
   buildOnboardingPlan,
   exportEncryptedVaultBackup,
   importEncryptedVaultBackup,
   generateCheckInCalendarIcs,
+  generateProtectedConsumerFreezeLetter,
+  type ProtectedConsumerBureauId,
   summarizePrivacyShield,
   setPrivacyShieldModuleStatus,
   getPrivacyShieldModule,
@@ -240,6 +252,11 @@ export interface WebServerOptions {
   testSmtpFn?: (config: SmtpTransportConfig) => Promise<{ ok: true; host: string; port: number }>;
   testImapFn?: (config: ImapTransportConfig) => Promise<{ ok: true; host: string; port: number; mailbox: string }>;
   fetchImapRepliesFn?: (config: ImapTransportConfig, query: ImapReplyQuery) => Promise<FetchedImapReply[]>;
+  /** Optional test override for confirmation-link verification click navigation. */
+  confirmLinkClickFn?: (
+    url: string,
+    policy: ConfirmationLinkTrustPolicy,
+  ) => Promise<ConfirmLinkClickResult>;
   /** Optional broker throttler override (defaults to a shared server-wide BrokerThrottler). */
   throttler?: BrokerThrottler;
   /** Optional MCP Streamable HTTP endpoint configuration override (defaults to env; OFF by default). */
@@ -591,7 +608,11 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     options.allowedOrigin ?? readAppEnv("ALLOWED_ORIGIN"),
   );
 
-  function resolveSchedulerContext(): { store: PeopleStore; logPath: string } | null {
+  function resolveSchedulerContext(): {
+    store: PeopleStore;
+    logPath: string;
+    proofStore: EncryptedProofStore;
+  } | null {
     checkIdleTimeout({ isBackgroundCheck: true });
     if (isSessionUnlocked()) {
       return resolveHouseholdContext();
@@ -628,19 +649,27 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     };
     const source = resolveUnlockSource();
     if (source.kind === "bws" && backgroundSchedulerBwsSecretId) {
+      const logPath = runLogPathFor({ kind: "bws", secretId: backgroundSchedulerBwsSecretId });
       return {
         store: wrapBackgroundStore(createBwsStore(backgroundSchedulerBwsSecretId)),
-        logPath: runLogPathFor({ kind: "bws", secretId: backgroundSchedulerBwsSecretId }),
+        logPath,
+        proofStore: new EncryptedProofStore(
+          proofDirForStore({ bwsSecretId: backgroundSchedulerBwsSecretId, fallbackDir: dirname(logPath) }),
+        ),
       };
     }
     if (source.kind !== "bws" && backgroundSchedulerPassphrase) {
       const storePath = readAppEnv("WEB_STORE_PATH");
       if (!storePath) return null;
+      const logPath = runLogPathFor({ kind: "local-file", path: storePath });
       return {
         store: wrapBackgroundStore(
           new LocalEncryptedFileStore(storePath, backgroundSchedulerPassphrase),
         ),
-        logPath: runLogPathFor({ kind: "local-file", path: storePath }),
+        logPath,
+        proofStore: new EncryptedProofStore(
+          proofDirForStore({ storePath, fallbackDir: dirname(logPath) }),
+        ),
       };
     }
     return null;
@@ -666,6 +695,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     throttler: brokerThrottler,
     defaultIdleMinutes,
     fetchImapRepliesFn: options.fetchImapRepliesFn,
+    confirmLinkClickFn: options.confirmLinkClickFn,
     ...(options.schedulerSetTimer ? { setTimer: options.schedulerSetTimer } : {}),
     ...(options.schedulerClearTimer ? { clearTimer: options.schedulerClearTimer } : {}),
     now: () => new Date(now()),
@@ -778,25 +808,37 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     };
   }
 
-  function resolveHouseholdContext(): { store: PeopleStore; logPath: string } | null {
+  function resolveHouseholdContext(): {
+    store: PeopleStore;
+    logPath: string;
+    proofStore: EncryptedProofStore;
+  } | null {
     const boundGeneration = unlockGeneration;
     const source = resolveUnlockSource();
     if (source.kind === "bws") {
       if (!bwsUnlocked) return null;
+      const logPath = runLogPathFor({ kind: "bws", secretId: source.secretId });
       return {
         store: wrapRevocableStore(createBwsStore(source.secretId), boundGeneration),
-        logPath: runLogPathFor({ kind: "bws", secretId: source.secretId }),
+        logPath,
+        proofStore: new EncryptedProofStore(
+          proofDirForStore({ bwsSecretId: source.secretId, fallbackDir: dirname(logPath) }),
+        ),
       };
     }
     if (!passphraseSession.hasPassphrase()) return null;
     const storePath = readAppEnv("WEB_STORE_PATH");
     if (!storePath) return null;
+    const logPath = runLogPathFor({ kind: "local-file", path: storePath });
     return {
       store: wrapRevocableStore(
         new LocalEncryptedFileStore(storePath, passphraseSession.getPassphrase()),
         boundGeneration,
       ),
-      logPath: runLogPathFor({ kind: "local-file", path: storePath }),
+      logPath,
+      proofStore: new EncryptedProofStore(
+        proofDirForStore({ storePath, fallbackDir: dirname(logPath) }),
+      ),
     };
   }
 
@@ -2307,6 +2349,30 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     });
   });
 
+  function buildBrokerConfirmationPolicy(
+    brokerId: string,
+    household: Household,
+  ): ConfirmationLinkTrustPolicy | null {
+    const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
+    if (!target) return null;
+    const adapter = resolveAdapter(brokerId);
+    const allowedUrls: string[] = [];
+    if (adapter?.searchUrl) allowedUrls.push(adapter.searchUrl);
+    if (adapter?.optOutUrl) allowedUrls.push(adapter.optOutUrl);
+    if (adapter?.sharedPortalFamily?.portalUrl) {
+      allowedUrls.push(adapter.sharedPortalFamily.portalUrl);
+    }
+    if (target.privacyUrl) allowedUrls.push(target.privacyUrl);
+    for (const site of target.tierBEntry?.websites ?? []) {
+      allowedUrls.push(site);
+    }
+    if (target.customBroker?.website) allowedUrls.push(target.customBroker.website);
+    return {
+      allowedUrls,
+      extraAllowedDomains: target.allowedProfileHosts,
+    };
+  }
+
   app.post("/api/people/:id/brokers/:brokerId/confirm-link/inspect", async (c) => {
     c.header("Cache-Control", "no-store");
     const ctx = resolveHouseholdContext();
@@ -2326,26 +2392,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       return c.json({ error: "Person not found" }, 404);
     }
 
-    const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
-    if (!target) return c.json({ error: "Broker not found." }, 404);
+    const policy = buildBrokerConfirmationPolicy(brokerId, household);
+    if (!policy) return c.json({ error: "Broker not found." }, 404);
 
-    const adapter = resolveAdapter(brokerId);
-    const allowedUrls: string[] = [];
-    if (adapter?.searchUrl) allowedUrls.push(adapter.searchUrl);
-    if (adapter?.optOutUrl) allowedUrls.push(adapter.optOutUrl);
-    if (adapter?.sharedPortalFamily?.portalUrl) {
-      allowedUrls.push(adapter.sharedPortalFamily.portalUrl);
-    }
-    if (target.privacyUrl) allowedUrls.push(target.privacyUrl);
-    for (const site of target.tierBEntry?.websites ?? []) {
-      allowedUrls.push(site);
-    }
-    if (target.customBroker?.website) allowedUrls.push(target.customBroker.website);
-
-    const policy = {
-      allowedUrls,
-      extraAllowedDomains: target.allowedProfileHosts,
-    };
     if (typeof body.url === "string" && body.url.trim()) {
       return c.json({
         links: [verifyConfirmationLinkSafety(body.url, policy)],
@@ -2357,6 +2406,315 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       });
     }
     return c.json({ error: "Provide either 'url' or 'replyText' to inspect." }, 400);
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/confirm-link/execute", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    let body: { url?: string } = {};
+    try {
+      body = (await c.req.json()) as { url?: string };
+    } catch {
+      // Optional body: falls back to vault-stored pendingConfirmationUrl.
+    }
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+
+    return serializeEmailStatus(`${personId}:${brokerId}`, async () => {
+      const household = await ctx.store.load();
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      const person = household.people.find((entry) => entry.id === personId);
+      if (!person) return c.json({ error: "Person not found." }, 404);
+
+      const policy = buildBrokerConfirmationPolicy(brokerId, household);
+      if (!policy) return c.json({ error: "Broker not found." }, 404);
+
+      const existingReq = person.brokerRunHistory[brokerId]?.emailRequest;
+      const targetUrl =
+        (typeof body.url === "string" && body.url.trim()) ||
+        existingReq?.pendingConfirmationUrl ||
+        "";
+      if (!targetUrl) {
+        return c.json(
+          { error: "No confirmation URL provided or stored for this broker thread." },
+          400,
+        );
+      }
+
+      const preCheck = verifyConfirmationLinkSafety(targetUrl, policy);
+      if (!preCheck.safeToVisit) {
+        if (existingReq) {
+          const blockedReq: BrokerEmailRequest = {
+            ...existingReq,
+            confirmationLinkStatus: "blocked",
+            lastUpdatedAt: new Date(now()).toISOString(),
+          };
+          await saveBrokerEmailRequest(ctx.store, person.id, brokerId, blockedReq);
+        }
+        return c.json(
+          {
+            confirmed: false,
+            blocked: true,
+            evaluation: preCheck,
+            error: preCheck.rejectionReason || "Confirmation link failed domain safety verification.",
+          },
+          400,
+        );
+      }
+
+      const clickResult = options.confirmLinkClickFn
+        ? await options.confirmLinkClickFn(targetUrl, policy)
+        : await withBrowserPage((page) =>
+            clickVerifiedConfirmationLink(page, targetUrl, policy, { allowAutoConfirm: true }),
+          );
+
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+
+      const nowIso = new Date(now()).toISOString();
+      let updatedRequest: BrokerEmailRequest | null = null;
+      if (existingReq) {
+        if (clickResult.confirmed && clickResult.finalDomainTrusted) {
+          updatedRequest = {
+            ...existingReq,
+            state: existingReq.state === "click_link" ? "received" : existingReq.state,
+            pendingConfirmationUrl: targetUrl,
+            confirmationLinkStatus: "confirmed",
+            confirmationLinkVerifiedAt: nowIso,
+            lastUpdatedAt: nowIso,
+          };
+        } else {
+          updatedRequest = {
+            ...existingReq,
+            confirmationLinkStatus: clickResult.finalDomainTrusted === false ? "blocked" : "failed",
+            lastUpdatedAt: nowIso,
+          };
+        }
+        await saveBrokerEmailRequest(ctx.store, person.id, brokerId, updatedRequest);
+      }
+
+      return c.json({
+        confirmed: clickResult.confirmed,
+        result: clickResult,
+        emailRequest: updatedRequest,
+      });
+    });
+  });
+
+  // Encrypted before/after/reappearance proof bundle endpoints (Spec 016c AC-2)
+  const ALLOWED_PROOF_MIMES = new Set<ProofArtifactMime>([
+    "image/png",
+    "image/jpeg",
+    "text/plain",
+    "application/json",
+  ]);
+  const MAX_PROOF_BASE64_CHARS = Math.ceil((MAX_PROOF_ARTIFACT_BYTES * 4) / 3) + 16;
+
+  app.get("/api/people/:id/brokers/:brokerId/proofs", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+    const household = await ctx.store.load();
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    if (!household.people.some((entry) => entry.id === personId)) {
+      return c.json({ error: "Person not found." }, 404);
+    }
+
+    try {
+      const proofs = await ctx.proofStore.listProofsForBroker(personId, brokerId);
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      return c.json({ proofs });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "Invalid proof lookup." }, 400);
+    }
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/proofs", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    let body: { kind?: string; mimeType?: string; payloadBase64?: string };
+    try {
+      body = (await c.req.json()) as { kind?: string; mimeType?: string; payloadBase64?: string };
+    } catch {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+    if (!body.kind || !isValidProofKind(body.kind)) {
+      return c.json({ error: "Invalid proof artifact kind." }, 400);
+    }
+    if (!body.mimeType || !ALLOWED_PROOF_MIMES.has(body.mimeType as ProofArtifactMime)) {
+      return c.json({ error: "Unsupported proof artifact mimeType." }, 400);
+    }
+    if (
+      typeof body.payloadBase64 !== "string" ||
+      body.payloadBase64.length === 0 ||
+      body.payloadBase64.length > MAX_PROOF_BASE64_CHARS
+    ) {
+      return c.json(
+        { error: `Proof payload must be between 1 and ${MAX_PROOF_ARTIFACT_BYTES} bytes.` },
+        400,
+      );
+    }
+    const payload = Buffer.from(body.payloadBase64, "base64");
+    if (payload.length === 0 || payload.length > MAX_PROOF_ARTIFACT_BYTES) {
+      return c.json(
+        { error: `Proof payload must be between 1 and ${MAX_PROOF_ARTIFACT_BYTES} bytes.` },
+        400,
+      );
+    }
+
+    return withStoreWriteLock(async () => {
+      const household = await ctx.store.load();
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      const person = household.people.find((entry) => entry.id === personId);
+      if (!person) return c.json({ error: "Person not found." }, 404);
+
+      const hadKey = Boolean(household.proofKey);
+      const key = ensureHouseholdProofKey(household);
+      let metadata;
+      try {
+        metadata = await ctx.proofStore.saveProof({
+          personId,
+          brokerId,
+          kind: body.kind as "before_removal" | "after_verified_gone" | "reappearance_proof",
+          mimeType: body.mimeType as ProofArtifactMime,
+          payload,
+          key,
+          capturedAt: new Date(now()).toISOString(),
+        });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : "Failed to save proof." }, 400);
+      }
+
+      const historyEntry = person.brokerRunHistory[brokerId];
+      if (!hadKey || historyEntry?.verification) {
+        if (historyEntry?.verification) {
+          historyEntry.verification = {
+            ...historyEntry.verification,
+            proofSha256: metadata.sha256,
+          };
+        }
+        await ctx.store.save(household);
+      }
+      return c.json({ metadata }, 201);
+    });
+  });
+
+  app.get("/api/people/:id/brokers/:brokerId/proofs/:kind", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+    const kind = c.req.param("kind");
+    if (!isValidProofKind(kind)) {
+      return c.json({ error: "Invalid proof artifact kind." }, 400);
+    }
+
+    const household = await ctx.store.load();
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    if (!household.people.some((entry) => entry.id === personId)) {
+      return c.json({ error: "Person not found." }, 404);
+    }
+    const key = getHouseholdProofKey(household);
+    if (!key) return c.json({ error: "Proof artifact not found." }, 404);
+
+    try {
+      const record = await ctx.proofStore.readDecryptedProof(personId, brokerId, kind, key);
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      if (!record) return c.json({ error: "Proof artifact not found." }, 404);
+      return new Response(new Uint8Array(record.payload), {
+        status: 200,
+        headers: {
+          "content-type": record.metadata.mimeType,
+          "content-security-policy": "default-src 'none'",
+          "x-content-type-options": "nosniff",
+          "cache-control": "no-store",
+          "x-proof-sha256": record.metadata.sha256,
+        },
+      });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Proof artifact integrity check failed." },
+        500,
+      );
+    }
+  });
+
+  // Protected Consumer (minor_child / authorized_adult) federal credit freeze letter (Spec 016c AC-3)
+  app.get("/api/people/:id/minor-freeze-letter", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    const personId = c.req.param("id");
+    const bureau = (c.req.query("bureau") ?? "equifax").trim().toLowerCase();
+    const format = (c.req.query("format") ?? "json").trim().toLowerCase();
+    const representativeName = c.req.query("representativeName")?.trim() || undefined;
+
+    const household = await ctx.store.load();
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    const person = household.people.find((entry) => entry.id === personId);
+    if (!person) return c.json({ error: "Person not found." }, 404);
+
+    try {
+      const letter = generateProtectedConsumerFreezeLetter({
+        person,
+        bureau: bureau as ProtectedConsumerBureauId,
+        representativeName,
+        now: new Date(now()),
+      });
+      if (format === "txt") {
+        return new Response(letter.body, {
+          status: 200,
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "content-disposition": `attachment; filename="protected-consumer-freeze-${letter.bureauId}.txt"`,
+            "content-security-policy": "default-src 'none'",
+            "x-content-type-options": "nosniff",
+            "cache-control": "no-store",
+          },
+        });
+      }
+      c.header("Cache-Control", "no-store");
+      return c.json({ letter });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Invalid freeze letter request." },
+        400,
+      );
+    }
   });
 
   app.get("/api/relationships", async (c) => {
@@ -3526,11 +3884,33 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
 
       try {
+        const confirmationLinkPolicy = buildBrokerConfirmationPolicy(brokerId, household) ?? undefined;
+        const autoConfirmEnabled = Boolean(
+          household.settings?.emailTransport?.confirmLinksAutomatically,
+        );
         const synced = await syncBrokerRepliesViaImap({
           transport: runtimeMail,
           brokerComplianceEmail: target.complianceEmail,
           existingRequest: existing,
           now: new Date(now()),
+          confirmationLinkPolicy,
+          ...(autoConfirmEnabled && confirmationLinkPolicy
+            ? {
+                autoConfirm: {
+                  enabled: true,
+                  clickFn: async (url) => {
+                    if (options.confirmLinkClickFn) {
+                      return options.confirmLinkClickFn(url, confirmationLinkPolicy);
+                    }
+                    return withBrowserPage((page) =>
+                      clickVerifiedConfirmationLink(page, url, confirmationLinkPolicy, {
+                        allowAutoConfirm: true,
+                      }),
+                    );
+                  },
+                },
+              }
+            : {}),
           fetchFn: options.fetchImapRepliesFn ?? fetchBrokerRepliesViaImap,
         });
 
@@ -3563,6 +3943,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
           newRepliesCount: synced.newRepliesCount,
           latestDate: synced.latestDate ?? null,
           classification: synced.classification ?? null,
+          confirmationLinks: synced.confirmationLinks ?? [],
+          autoConfirmResult: synced.autoConfirmResult ?? null,
           emailRequest: synced.updatedRequest,
         });
       } catch (err) {
@@ -3986,6 +4368,8 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             signal: runController.signal,
             serializeSave: withStoreWriteLock,
             throttler: brokerThrottler,
+            proofStore: ctx.proofStore,
+            captureProofScreenshots: true,
             onProgress: (ev) => {
               if (ev.phase === "starting") {
                 job.currentBroker = { brokerId: ev.brokerId, brokerName: ev.brokerName };

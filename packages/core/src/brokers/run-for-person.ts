@@ -9,6 +9,8 @@ import { isDue } from "../scheduling/scheduler.js";
 import type { JsonlRunLogger } from "../logging/run-logger.js";
 import type { BrokerVerificationRecord } from "../people/types.js";
 import { evaluateRemovalVerification } from "../verification/removal-verifier.js";
+import { MAX_PROOF_ARTIFACT_BYTES, type ProofArtifactKind } from "../verification/evidence-proof.js";
+import { ensureHouseholdProofKey, type EncryptedProofStore } from "../verification/proof-store.js";
 
 export type BrokerRunResult = RemovalResult & { matchDetails?: MatchScoreResult };
 
@@ -53,6 +55,10 @@ export interface RunBrokersForPersonOptions {
   serializeSave?: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Optional shared broker throttler / rate-limit cooldown circuit breaker. */
   throttler?: BrokerThrottler;
+  /** Optional encrypted proof store for capturing before/after/reappearance PNG screenshots. */
+  proofStore?: EncryptedProofStore;
+  /** When true (and proofStore + page are provided), capture encrypted PNG screenshots on match, verified_gone, or reappearance. */
+  captureProofScreenshots?: boolean;
 }
 
 export interface RunBrokersForPersonSummary {
@@ -175,10 +181,59 @@ export async function runBrokersForPerson(
       result,
     });
 
+    let proofSha256: string | undefined;
+    if (
+      options.proofStore &&
+      options.captureProofScreenshots &&
+      typeof options.page?.screenshot === "function"
+    ) {
+      let proofKind: ProofArtifactKind | undefined;
+      if (verificationEval.verification?.state === "verified_gone") {
+        proofKind = "after_verified_gone";
+      } else if (verificationEval.verification?.state === "reappeared") {
+        proofKind = "reappearance_proof";
+      } else if (
+        result.status === "dry_run_match_found" ||
+        result.status === "submitted" ||
+        result.status === "requires_manual_verification"
+      ) {
+        proofKind = "before_removal";
+      }
+
+      if (proofKind) {
+        try {
+          const rawShot = await options.page.screenshot({ type: "png" });
+          const pngBuffer = Buffer.isBuffer(rawShot) ? rawShot : Buffer.from(rawShot);
+          if (pngBuffer.length > 0 && pngBuffer.length <= MAX_PROOF_ARTIFACT_BYTES) {
+            const proofKey = ensureHouseholdProofKey(household);
+            const savedMeta = await options.proofStore.saveProof({
+              personId: options.personId,
+              brokerId: adapter.brokerId,
+              kind: proofKind,
+              mimeType: "image/png",
+              payload: pngBuffer,
+              key: proofKey,
+              capturedAt: result.timestamp,
+            });
+            proofSha256 = savedMeta.sha256;
+          }
+        } catch {
+          // Best-effort proof screenshot capture never aborts a broker scan.
+        }
+      }
+    }
+
+    const finalVerification = verificationEval.verification
+      ? {
+          ...verificationEval.verification,
+          ...(proofSha256 ? { proofSha256 } : {}),
+        }
+      : undefined;
+
     historyUpdates.set(adapter.brokerId, {
       lastRunAt: result.timestamp,
       lastStatus: result.status,
-      ...(verificationEval.verification ? { verification: verificationEval.verification } : {}),
+      ...(finalVerification ? { verification: finalVerification } : {}),
     });
     results.push(result);
 
@@ -207,6 +262,9 @@ export async function runBrokersForPerson(
       // brokerRunHistory timestamps/statuses so concurrent person/settings/email/
       // dismissal edits made during a long browser run are never clobbered.
       const fresh = await store.load();
+      if (!fresh.proofKey && household.proofKey) {
+        fresh.proofKey = household.proofKey;
+      }
       const freshPerson = fresh.people.find((p) => p.id === personId);
       if (!freshPerson) return;
       for (const [brokerId, update] of historyUpdates.entries()) {

@@ -255,17 +255,21 @@ describe("Spec 016b: Consumer Web UI Parity & Playwright Chromium E2E", () => {
           rel: a.getAttribute("rel") ?? "",
         })),
       );
-      expect(shieldLinks.length).toBeGreaterThanOrEqual(10);
+      expect(shieldLinks.length).toBeGreaterThanOrEqual(22);
       for (const link of shieldLinks) {
         expect(link.href.startsWith("https://")).toBe(true);
         expect(link.rel).toContain("noopener");
         expect(link.rel).toContain("noreferrer");
       }
+      // Verify Wave 3 modules render inline with safety cautions & honest fee badge
+      await page.waitForSelector('[data-shield-module="google-results-about-you"]');
+      await page.waitForSelector('[data-shield-module="pimeyes-optout"] .shield-caution-note');
+      await page.waitForSelector('[data-shield-module="dmachoice-mail-optout"] .badge-amber');
 
       await page.check('[data-shield-toggle="freeze-equifax"]');
       await page.waitForFunction(() => {
         const summary = document.getElementById("privacy-shield-progress-summary")?.textContent ?? "";
-        return summary.includes("1 / 10");
+        return summary.includes("1 / 22");
       });
 
       // Full page reload — verify persisted Privacy Shield toggle survives reload
