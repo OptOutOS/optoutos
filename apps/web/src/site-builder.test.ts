@@ -147,6 +147,7 @@ describe("Spec 018: abrogare.org public zero-backend static website", () => {
       "CNAME",
       "robots.txt",
       "sitemap.xml",
+      ".well-known/security.txt",
       "assets/site.css",
       "assets/site.js",
       "assets/favicon.svg",
@@ -166,6 +167,21 @@ describe("Spec 018: abrogare.org public zero-backend static website", () => {
     expect(sitemap).toContain("https://abrogare.org/shield.html");
     expect(sitemap).toContain("https://abrogare.org/compare.html");
     expect(sitemap).toContain("https://abrogare.org/docs.html");
+
+    // RFC 9116 security.txt + OpenSSF Best Practices footer links
+    const securityTxt = readFileSync(join(tmpOutDir, ".well-known/security.txt"), "utf8");
+    expect(securityTxt).toContain("Contact: https://github.com/abrogare/abrogare/security/advisories/new");
+    expect(securityTxt).toContain("Policy: https://github.com/abrogare/abrogare/blob/main/SECURITY.md");
+    expect(securityTxt).toContain("Canonical: https://abrogare.org/.well-known/security.txt");
+    expect(securityTxt).toContain("Expires: ");
+
+    const homeHtml = readFileSync(join(tmpOutDir, "index.html"), "utf8");
+    expect(homeHtml).toContain("/blob/main/CONTRIBUTING.md");
+    expect(homeHtml).toContain("/blob/main/SECURITY.md");
+    expect(homeHtml).toContain("/blob/main/docs/API_REFERENCE.md");
+    expect(homeHtml).toContain("/issues");
+    expect(homeHtml).toContain("/discussions");
+    expect(homeHtml).toContain("/blob/main/LICENSE");
   });
 
   it("AC-2: derives broker directory and Privacy Shield counts directly from @abrogare/core", () => {

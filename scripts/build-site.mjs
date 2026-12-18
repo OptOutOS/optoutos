@@ -139,9 +139,13 @@ ${bodyHtml}
       </div>
       <div class="footer-links">
         <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">Source Code</a>
+        <a href="${REPO_URL}/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Contributing</a>
+        <a href="${REPO_URL}/issues" target="_blank" rel="noopener noreferrer">Bug Reports</a>
         <a href="${REPO_URL}/discussions" target="_blank" rel="noopener noreferrer">Discussions</a>
+        <a href="${REPO_URL}/blob/main/docs/API_REFERENCE.md" target="_blank" rel="noopener noreferrer">API Reference</a>
+        <a href="${REPO_URL}/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security Policy</a>
+        <a href="${REPO_URL}/security/advisories/new" target="_blank" rel="noopener noreferrer">Report Vulnerability</a>
         <a href="${REPO_URL}/blob/main/THREAT_MODEL.md" target="_blank" rel="noopener noreferrer">Threat Model</a>
-        <a href="${REPO_URL}/security/advisories/new" target="_blank" rel="noopener noreferrer">Report Security Issue</a>
         <a href="${REPO_URL}/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0 License</a>
       </div>
     </div>
@@ -271,7 +275,7 @@ function renderIndexPage(totals) {
           <pre id="quickstart-code">${escapeHtml(quickStartCmd)}</pre>
         </div>
         <div class="callout">
-          <strong>Shipped &amp; Zero-Knowledge Today:</strong> Full local removal engine, 796-broker multi-state catalog, encrypted before/after proof viewer, 22 Direct Defenses, <strong>Bring-Your-Own Zero-Knowledge E2EE Sync</strong> (Syncthing/iCloud folder, WebDAV, and pure-Node S3 SigV4), and <strong>Ed25519 Signed Catalog Manifests</strong> are all shipped and CIS-hardened for Docker. Native 1-click Tauri desktop packaging is queued next.
+          <strong>Shipped &amp; Zero-Knowledge Today:</strong> Full local removal engine, 796-broker multi-state catalog, encrypted before/after proof viewer, 22 Direct Defenses, <strong>Bring-Your-Own Zero-Knowledge E2EE Sync</strong> (Syncthing/iCloud folder, WebDAV, and pure-Node S3 SigV4), <strong>Ed25519 Signed Catalog Manifests</strong>, and <strong>Native Tauri 2 Desktop Packaging</strong> (Windows, macOS, and Linux) are all shipped alongside the CIS-hardened Docker container.
           <a href="./docs.html">Read full self-hosting, sync &amp; security docs →</a>
         </div>
       </div>
@@ -764,6 +768,7 @@ export async function buildSite(options = {}) {
   rmSync(outputDir, { recursive: true, force: true });
   mkdirSync(join(outputDir, "assets"), { recursive: true });
   mkdirSync(join(outputDir, "data"), { recursive: true });
+  mkdirSync(join(outputDir, ".well-known"), { recursive: true });
 
   const filesWritten = [];
   const writeArtifact = (relPath, content) => {
@@ -794,6 +799,17 @@ export async function buildSite(options = {}) {
   writeArtifact("404.html", renderNotFoundPage(totals));
   writeArtifact("CNAME", "abrogare.org\n");
   writeArtifact("robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`);
+  writeArtifact(
+    ".well-known/security.txt",
+    [
+      `Contact: ${REPO_URL}/security/advisories/new`,
+      `Policy: ${REPO_URL}/blob/main/SECURITY.md`,
+      `Canonical: ${SITE_ORIGIN}/.well-known/security.txt`,
+      "Preferred-Languages: en",
+      "Expires: 2027-12-18T00:00:00.000Z",
+      "",
+    ].join("\n"),
+  );
 
   const sitemapUrls = ["/", "/directory.html", "/shield.html", "/compare.html", "/docs.html"];
   const sitemapXml = [

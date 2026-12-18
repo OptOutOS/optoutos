@@ -41,8 +41,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Production dependency audit (HIGH/CRITICAL)
-        run: npm audit --omit=dev --audit-level=high
+      - name: Production dependency audit (MODERATE/HIGH/CRITICAL)
+        run: npm audit --omit=dev --audit-level=moderate
 
       - name: Gitleaks secret-history scan
         env:
