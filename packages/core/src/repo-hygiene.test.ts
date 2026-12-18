@@ -22,6 +22,12 @@ const ALLOWLISTED_PUBLIC_EMAILS = new Set([
   "support@searchpeoplefree.com",
   "privacy@truthfinder.com",
   "privacy@instantcheckmate.com",
+  "privacy@peopleconnect.us",
+  "privacy@mylife.com",
+  "privacy@truepeoplesearch.com",
+  "privacy@familytreenow.com",
+  "support@nuwber.com",
+  "privacyinfo@spyfly.com",
 ]);
 const MASKED_PLACEHOLDER_EMAIL = /^x{6,}@/i;
 const BINARY_EXTENSIONS = new Set([
