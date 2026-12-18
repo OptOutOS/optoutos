@@ -28,11 +28,12 @@ Protected Consumer Freeze Letters, Real Playwright Chromium HTTPS E2E, &
 Deterministic Local Mock-Broker Full-Loop E2E (Specs `016`/`016b`/`016c`),
 15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`),
 FOSS Zero-Knowledge Vision (`docs/VISION.md`), repo-native AI SDLC /
-Spec-First SDD harness, and the zero-backend `abrogare.org` public static
-website generator (`scripts/build-site.mjs` + `.github/workflows/deploy-pages.yml`,
-Spec `018`); **Waves 1, 2, & 3 + static site complete — Spec `017` (Free
-Zero-Knowledge E2EE Sync + Signed Catalog Manifest + 1-Click Desktop Companion)
-queued next**).
+Spec-First SDD harness, the zero-backend `abrogare.org` public static website
+generator (`scripts/build-site.mjs` + `.github/workflows/deploy-pages.yml`,
+Spec `018`), and **Spec `017` Free Zero-Knowledge E2EE Sync (BYO Folder /
+WebDAV / S3 SigV4) + Ed25519 Signed Catalog Update Manifest**; **Waves 1, 2,
+& 3 + static site + Zero-Knowledge E2EE Sync complete — native Tauri 2 desktop
+installer packaging queued next**).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for what still separates pre-alpha from a v0.1 release.
 

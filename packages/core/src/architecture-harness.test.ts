@@ -732,6 +732,7 @@ const ALLOWED_NETWORK_EGRESS_FILES = new Set([
   "packages/core/src/recaptcha-solver.ts",
   "packages/core/src/email/smtp-transport.ts",
   "packages/core/src/email/imap-transport.ts",
+  "packages/core/src/sync/sync-transports.ts",
   "apps/web/src/server.ts",
   "apps/web/src/healthcheck.ts",
 ]);

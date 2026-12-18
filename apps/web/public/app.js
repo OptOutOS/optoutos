@@ -563,7 +563,10 @@ for (const btn of document.querySelectorAll("[data-nav]")) {
       if (directoryController) await directoryController.refresh();
     } else if (target === "privacy-shield") {
       setActiveView("privacy-shield");
-      if (consumerUxController) await consumerUxController.loadPrivacyShield();
+      if (consumerUxController) {
+        await consumerUxController.loadPrivacyShield();
+        await consumerUxController.loadSyncSettings();
+      }
     } else if (target === "relationships") {
       setActiveView("relationships");
       await refreshHousehold();

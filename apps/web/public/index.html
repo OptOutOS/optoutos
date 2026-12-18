@@ -929,6 +929,90 @@
             </div>
           </div>
         </div>
+
+        <div class="panel" id="sync-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Zero-Knowledge E2EE Sync (Bring Your Own Storage)</h2>
+              <p class="panel-sub">Sync AES-256-GCM encrypted vault snapshots across personal devices via Syncthing/iCloud folder, Nextcloud WebDAV, or S3/R2/B2 — zero Abrogare server, zero accounts, $0 forever.</p>
+            </div>
+            <span id="sync-rev-badge" class="badge badge-neutral">Rev 0</span>
+          </div>
+          <div class="grid-2 backup-grid">
+            <div class="backup-card">
+              <h3 class="backup-card-title">1. Storage Backend</h3>
+              <div class="field">
+                <label for="sync-backend-select">Sync Backend</label>
+                <select id="sync-backend-select">
+                  <option value="none">Disabled (Local Only)</option>
+                  <option value="folder">Local Synced Folder (Syncthing, iCloud, SMB)</option>
+                  <option value="webdav">WebDAV (Nextcloud, Synology, Fastmail)</option>
+                  <option value="s3">S3-Compatible (Cloudflare R2, Backblaze B2, MinIO, S3)</option>
+                </select>
+              </div>
+              <div id="sync-folder-fields" hidden>
+                <div class="field">
+                  <label for="sync-folder-path">Local Folder Path</label>
+                  <input id="sync-folder-path" type="text" placeholder="/data/syncthing/abrogare" />
+                </div>
+              </div>
+              <div id="sync-webdav-fields" hidden>
+                <div class="field">
+                  <label for="sync-webdav-url">WebDAV File URL (https://)</label>
+                  <input id="sync-webdav-url" type="url" placeholder="https://cloud.example.com/remote.php/dav/files/you/abrogare-vault.sync.enc.json" />
+                </div>
+                <div class="field">
+                  <label for="sync-webdav-user">Username</label>
+                  <input id="sync-webdav-user" type="text" autocomplete="username" />
+                </div>
+                <div class="field">
+                  <label for="sync-webdav-pass">App Password (stored only inside vault)</label>
+                  <input id="sync-webdav-pass" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved password" />
+                </div>
+              </div>
+              <div id="sync-s3-fields" hidden>
+                <div class="field">
+                  <label for="sync-s3-endpoint">S3 Endpoint URL (https://)</label>
+                  <input id="sync-s3-endpoint" type="url" placeholder="https://ACCOUNT_ID.r2.cloudflarestorage.com" />
+                </div>
+                <div class="field">
+                  <label for="sync-s3-bucket">Bucket Name</label>
+                  <input id="sync-s3-bucket" type="text" placeholder="my-private-vaults" />
+                </div>
+                <div class="field">
+                  <label for="sync-s3-region">Region</label>
+                  <input id="sync-s3-region" type="text" placeholder="auto or us-east-1" />
+                </div>
+                <div class="field">
+                  <label for="sync-s3-key-id">Access Key ID</label>
+                  <input id="sync-s3-key-id" type="text" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="sync-s3-secret">Secret Access Key (stored only inside vault)</label>
+                  <input id="sync-s3-secret" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved key" />
+                </div>
+              </div>
+              <div class="backup-action-row">
+                <button type="button" id="sync-save-btn" class="btn btn-primary">Save Sync Backend</button>
+                <button type="button" id="sync-test-btn" class="btn btn-secondary">Test Backend</button>
+              </div>
+            </div>
+
+            <div class="backup-card">
+              <h3 class="backup-card-title">2. Encrypted Push &amp; Pull</h3>
+              <p class="backup-card-desc">Remote storage receives strictly opaque AES-256-GCM ciphertext with authenticated revision headers. Leave Sync Passphrase blank to reuse your unlocked local vault passphrase, or enter a dedicated 12+ character passphrase.</p>
+              <div class="field">
+                <label for="sync-passphrase-input">Sync Passphrase (optional if local vault unlocked; min 12 chars)</label>
+                <input id="sync-passphrase-input" type="password" autocomplete="off" placeholder="Optional dedicated sync passphrase…" />
+              </div>
+              <div class="backup-action-row">
+                <button type="button" id="sync-push-btn" class="btn btn-primary">Push Encrypted Snapshot</button>
+                <button type="button" id="sync-pull-btn" class="btn btn-secondary">Pull &amp; Merge</button>
+              </div>
+              <div id="sync-status" class="callout callout-info consumer-inline-status" hidden></div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- ==================== VIEW 4: NON-PII AUDIT LOG ==================== -->
