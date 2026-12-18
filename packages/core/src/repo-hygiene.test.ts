@@ -297,4 +297,27 @@ describe("repository leak scanner", () => {
     }
     expect(unpinned, unpinned.join("\n")).toEqual([]);
   });
+
+  it("forbids verbose LOG_LEVEL (info/debug/trace) and HTML logging on compose.yml solver sidecars so search URLs with PII are never written to container logs", () => {
+    const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const compose = readFileSync(resolve(repositoryRoot, "compose.yml"), "utf8");
+    // Every LOG_LEVEL in compose.yml must default to error or warning — never info/debug/trace.
+    const logLevelLines = compose
+      .split(/\r?\n/)
+      .map((line, idx) => ({ line, num: idx + 1 }))
+      .filter(({ line }) => /^\s*LOG_LEVEL\s*:/.test(line));
+    expect(logLevelLines.length).toBeGreaterThanOrEqual(2);
+    for (const { line, num } of logLevelLines) {
+      expect(
+        line,
+        `compose.yml:${num} must default LOG_LEVEL to error (not info/debug/trace) to avoid logging search URLs with PII`,
+      ).not.toMatch(/[:-]\s*["']?(?:info|debug|trace)["']?\s*\}?\s*$/i);
+      expect(
+        line,
+        `compose.yml:${num} should default LOG_LEVEL to error or warning`,
+      ).toMatch(/[:-]\s*["']?(?:error|warning|warn|critical)["']?\s*\}?\s*$/i);
+    }
+    // FlareSolverr explicitly disables LOG_HTML so raw broker HTML responses never hit container logs.
+    expect(compose).toMatch(/^\s*LOG_HTML\s*:\s*["']?false["']?\s*$/m);
+  });
 });
