@@ -15,10 +15,11 @@
   "scripts": {
     "prepare": "node -e \"import('node:fs').then(async fs=>{if(fs.existsSync('.git')&&fs.existsSync('.githooks')){const cp=await import('node:child_process');cp.spawnSync('git',['config','core.hooksPath','.githooks'],{stdio:'inherit'})}})\"",
     "build": "npm run build --workspaces --if-present",
+    "build:site": "node scripts/build-site.mjs",
     "test": "npm run test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "verify": "npm run build && npm run lint && npm run typecheck && npm test && node --check apps/web/public/app.js && node --check apps/web/public/directory.js && node --check apps/web/public/consumer-ux.js",
+    "verify": "npm run build && npm run lint && npm run typecheck && npm test && node --check apps/web/public/app.js && node --check apps/web/public/directory.js && node --check apps/web/public/consumer-ux.js && node --check scripts/build-site.mjs && node --check site/src/assets/site.js",
     "web": "npm run start --workspace=@abrogare/web"
   },
   "devDependencies": {

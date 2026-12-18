@@ -1,0 +1,808 @@
+#!/usr/bin/env node
+/**
+ * Zero-dependency static website generator for https://abrogare.org.
+ *
+ * Derives broker directory and Privacy Shield data directly from compiled
+ * @abrogare/core so public figures and catalogs never drift from shipped code.
+ *
+ * Usage:
+ *   node scripts/build-site.mjs [--out <dir>]
+ */
+
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const DEFAULT_OUT_DIR = resolve(REPO_ROOT, "site/dist");
+const ASSETS_SRC_DIR = resolve(REPO_ROOT, "site/src/assets");
+const REPO_URL = "https://github.com/abrogare/abrogare";
+const SITE_ORIGIN = "https://abrogare.org";
+
+/**
+ * Strict fail-closed sanitizer for external public HTTPS URLs.
+ * Rejects javascript:, data:, http:, credentialed URLs, loopback/private IPs,
+ * and malformed strings.
+ *
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+export function sanitizePublicHttpsUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!host || !host.includes(".")) return null;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.startsWith("127.") ||
+    host.startsWith("10.") ||
+    host.startsWith("192.168.") ||
+    host === "0.0.0.0" ||
+    host.startsWith("[")
+  ) {
+    return null;
+  }
+  return parsed.href;
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function extractDomain(urlStr) {
+  if (!urlStr) return null;
+  try {
+    return new URL(urlStr).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+function renderLayout({ title, description, activeNav, canonicalPath, bodyHtml, totals }) {
+  const navItems = [
+    { href: "./index.html", id: "home", label: "Home" },
+    { href: "./directory.html", id: "directory", label: `Directory (${totals.total})` },
+    { href: "./shield.html", id: "shield", label: `Privacy Shield (${totals.privacyShield})` },
+    { href: "./compare.html", id: "compare", label: "Compare" },
+    { href: "./docs.html", id: "docs", label: "Self-Host & Privacy" },
+  ];
+
+  const navHtml = navItems
+    .map(
+      (item) =>
+        `<a href="${item.href}"${item.id === activeNav ? ' aria-current="page"' : ""}>${escapeHtml(item.label)}</a>`,
+    )
+    .join("\n          ");
+
+  const canonical = `${SITE_ORIGIN}${canonicalPath}`;
+
+  return `<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(title)}</title>
+  <meta name="description" content="${escapeHtml(description)}">
+  <meta name="referrer" content="no-referrer">
+  <link rel="canonical" href="${escapeHtml(canonical)}">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="stylesheet" href="./assets/site.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="./index.html">
+        <img src="./assets/favicon.svg" alt="" width="30" height="30">
+        <span>Abrogare</span>
+        <span class="brand-tag">AGPL-3.0 FOSS</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+          ${navHtml}
+      </nav>
+      <div class="nav-actions">
+        <button id="theme-toggle" class="icon-btn" type="button">Light Mode</button>
+        <a class="btn btn-secondary btn-sm" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+${bodyHtml}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Abrogare — Privacy as a Right.</strong>
+        <div>Free &amp; open-source (AGPL-3.0) local-first data-broker removal engine. Zero central PII server, zero subscription, zero telemetry.</div>
+        <div>This static site sets zero cookies, loads zero third-party scripts or fonts, and collects zero personal data.</div>
+      </div>
+      <div class="footer-links">
+        <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">Source Code</a>
+        <a href="${REPO_URL}/discussions" target="_blank" rel="noopener noreferrer">Discussions</a>
+        <a href="${REPO_URL}/blob/main/THREAT_MODEL.md" target="_blank" rel="noopener noreferrer">Threat Model</a>
+        <a href="${REPO_URL}/security/advisories/new" target="_blank" rel="noopener noreferrer">Report Security Issue</a>
+        <a href="${REPO_URL}/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0 License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./assets/site.js" defer></script>
+</body>
+</html>
+`;
+}
+
+function renderIndexPage(totals) {
+  const quickStartCmd = [
+    "mkdir abrogare && cd abrogare",
+    `curl -fsSLO ${REPO_URL.replace("github.com", "raw.githubusercontent.com")}/main/compose.yml`,
+    `curl -fsSL ${REPO_URL.replace("github.com", "raw.githubusercontent.com")}/main/.env.example -o .env`,
+    "docker compose up -d",
+    "# Open https://127.0.0.1:4173",
+  ].join("\n");
+
+  const bodyHtml = `
+    <section class="hero">
+      <div class="container">
+        <div class="eyebrow">Local-First · Zero Central PII Server · Free Forever</div>
+        <h1>Privacy as a Right.<br>Not a Monthly Subscription.</h1>
+        <p class="lead">
+          Abrogare is a free, open-source (AGPL-3.0) engine that searches people-search brokers locally, verifies matches before sending a single deletion request, withholds unlisted PII so brokers never get fresher data than they already published, and re-scans automatically with encrypted proof.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#quickstart">Self-Host in 60 Seconds</a>
+          <a class="btn btn-secondary" href="./directory.html">Explore ${totals.total}-Broker Directory</a>
+          <a class="btn btn-secondary" href="./shield.html">Free ${totals.privacyShield}-Step Privacy Shield</a>
+        </div>
+
+        <div class="kpi-grid" aria-label="Verified catalog capabilities">
+          <div class="kpi-card">
+            <span class="kpi-value">${totals.total}</span>
+            <span class="kpi-label">Built-in data brokers (${totals.tierA} Tier A + ${totals.tierB} statutory registry)</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-value">${totals.tierALiveSearchable}/${totals.tierA}</span>
+            <span class="kpi-label">Tier A adapters live-searchable out of the box</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-value">${totals.privacyShield}</span>
+            <span class="kpi-label">Wave 3 Privacy Shield guides across 9 categories</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-value">${totals.jurisdictions}</span>
+            <span class="kpi-label">Statutory privacy-law jurisdictions + CA DROP</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-value">$0</span>
+            <span class="kpi-label">No paid tier, no SaaS vault, AGPL-3.0 forever</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Why Abrogare Is Built Differently</h2>
+          <p>Commercial removal services ask you to upload your household's complete profile to a central cloud database and mass-email brokers that never listed you. Abrogare reverses that threat model.</p>
+        </div>
+        <div class="card-grid">
+          <article class="card">
+            <h3>Search-First &amp; Anti-Enrichment Gate</h3>
+            <p>Abrogare searches searchable brokers with minimal fields first and scores matches locally (&ge;60% confidence and minimum evidence weight). If a broker does not list you, zero removal request is sent.</p>
+            <p>When you are listed, our structural <strong>Observed-Only Disclosure Gate</strong> transmits strictly the fields that broker already published plus a reply alias — withholding unlisted addresses, ZIPs, DOBs, phone numbers, and relatives.</p>
+          </article>
+          <article class="card">
+            <h3>Zero Central PII Server</h3>
+            <p>Your household profiles, former names, email transport credentials, and encrypted before/after proof screenshots stay inside an AES-256-GCM + OWASP scrypt vault on your own Docker host, NAS, or workstation.</p>
+            <p>No cloud account, no telemetry, no third-party CAPTCHA farms. Built-in local ONNX reCAPTCHA v2 and on-demand Chromium Turnstile solving run strictly on your hardware.</p>
+          </article>
+          <article class="card">
+            <h3>Full-Loop Verification &amp; Proof</h3>
+            <p>Brokers frequently claim deletion while leaving profiles live or re-listing them months later. Abrogare schedules recurring search-only re-checks, captures AES-256-GCM encrypted before/after PNG proofs, and generates printable regulator complaint packets when statutory clocks expire.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>How the Local Loop Works</h2>
+          <p>Every step runs on your own machine under HTTPS with full request transparency before anything leaves your network.</p>
+        </div>
+        <div class="card-grid-4">
+          <article class="card">
+            <div class="step-num">1</div>
+            <h3>Unlock Your Encrypted Vault</h3>
+            <p>Unlock with a local passphrase or Bitwarden Secrets Manager at runtime. Plaintext PII never touches disk logs or container stdout.</p>
+          </article>
+          <article class="card">
+            <div class="step-num">2</div>
+            <h3>Minimal Search &amp; Local Match</h3>
+            <p>Query ${totals.tierALiveSearchable} live-searchable Tier A brokers with first/last name only, review per-field match evidence, and suppress doppelgängers permanently with "Not me".</p>
+          </article>
+          <article class="card">
+            <div class="step-num">3</div>
+            <h3>Observed-Only Deletion</h3>
+            <p>Send jurisdiction-aware statutory deletion requests (CCPA/CPRA, Delete Act, TX, OR, GDPR, and ${totals.jurisdictions - 4} more) via zero-credential mailto/Copy or optional TLS SMTP/IMAPS with domain-verified confirmation-link safety.</p>
+          </article>
+          <article class="card">
+            <div class="step-num">4</div>
+            <h3>Re-Scan, Proof &amp; Escalation</h3>
+            <p>Verify removals independently (<code>verified_gone</code> vs. <code>reappeared</code>), store encrypted PNG evidence, suppress parent-company cascades, and download standalone regulator complaints if a broker stalls.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="quickstart">
+      <div class="container">
+        <div class="section-head">
+          <h2>Run Locally on Docker or Synology NAS</h2>
+          <p>Abrogare is not a hosted service — you run the signed multi-arch GHCR container on hardware you control.</p>
+        </div>
+        <div class="code-box">
+          <div class="code-header">
+            <span>docker-compose · signed ghcr.io/abrogare/abrogare:latest (amd64 + arm64)</span>
+            <button class="copy-btn" type="button" data-copy-target="quickstart-code">Copy</button>
+          </div>
+          <pre id="quickstart-code">${escapeHtml(quickStartCmd)}</pre>
+        </div>
+        <div class="callout">
+          <strong>Honest Pre-Alpha Status:</strong> Waves 1, 2, and 3 (core engine, full Consumer Web UI, 796-broker multi-state catalog, encrypted proof viewer, 22-module Privacy Shield, and deterministic local mock-broker full-loop E2E) are shipped and CIS-hardened for Docker/NAS. Native 1-click desktop packaging and optional BYO zero-knowledge E2EE sync are next on the roadmap.
+          <a href="./docs.html">Read full self-hosting &amp; security docs →</a>
+        </div>
+      </div>
+    </section>
+  `;
+
+  return renderLayout({
+    title: "Abrogare — Privacy as a Right (FOSS Local-First Data Broker Removal)",
+    description: `Remove your personal data from ${totals.total} data brokers locally, free forever, with zero central PII server and AGPL-3.0 open-source transparency.`,
+    activeNav: "home",
+    canonicalPath: "/",
+    bodyHtml,
+    totals,
+  });
+}
+
+function renderDirectoryPage(totals) {
+  const bodyHtml = `
+    <section class="page-hero">
+      <div class="container">
+        <div class="eyebrow">Public Open Data · Generated Live From @abrogare/core</div>
+        <h1>Public ${totals.total}-Broker Directory</h1>
+        <p class="lead">
+          Search and filter all <strong>${totals.tierA} Tier A</strong> people-search adapters (${totals.tierALiveSearchable} live-searchable, ${totals.tierAComplianceEmail} verified compliance emails) and <strong>${totals.tierB} Tier B</strong> official statutory registry brokers fused from California CPPA, Texas SOS, and Oregon DFR.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-secondary btn-sm" href="./data/brokers.json">Download Raw JSON Feed</a>
+          <a class="btn btn-secondary btn-sm" href="${REPO_URL}/issues/new?template=broker.yml" target="_blank" rel="noopener noreferrer">Report Broken Broker / Request Addition ↗</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="toolbar" role="search" aria-label="Filter data brokers">
+          <div class="field">
+            <label for="dir-search">Search name, domain, or family</label>
+            <input id="dir-search" type="search" placeholder="e.g., Spokeo, PeopleConnect, lexisnexis...">
+          </div>
+          <div class="field">
+            <label for="dir-tier">Catalog Tier</label>
+            <select id="dir-tier">
+              <option value="all">All Tiers (${totals.total})</option>
+              <option value="A">Tier A Adapters (${totals.tierA})</option>
+              <option value="B">Tier B State Registries (${totals.tierB})</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="dir-state">State Registry</label>
+            <select id="dir-state">
+              <option value="all">All Registries</option>
+              <option value="CA">California (CalPrivacy / CPPA)</option>
+              <option value="TX">Texas (SOS Ch. 510)</option>
+              <option value="OR">Oregon (DFR)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="dir-feature">Capability / Flag</label>
+            <select id="dir-feature">
+              <option value="all">All Capabilities</option>
+              <option value="live_search">Live-Searchable (${totals.tierALiveSearchable})</option>
+              <option value="has_email">Has Compliance Email</option>
+              <option value="cascade">Parent-Company Cascade</option>
+              <option value="tx_sensitive">TX Breach or Child-Data Flag</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="status-bar">
+          <span id="dir-count">Loading ${totals.total} brokers...</span>
+          <span>100% client-side search — zero requests leave your browser.</span>
+        </div>
+
+        <div id="dir-list" class="broker-list" aria-live="polite"></div>
+
+        <div id="dir-more-wrap" hidden style="margin-top: 1.25rem; text-align: center;">
+          <button id="dir-more-btn" class="btn btn-secondary" type="button">Show all matching brokers</button>
+        </div>
+      </div>
+    </section>
+  `;
+
+  return renderLayout({
+    title: `Public ${totals.total}-Broker Directory — Abrogare`,
+    description: `Browse all ${totals.total} built-in Tier A people-search adapters and Tier B multi-state statutory data brokers in Abrogare.`,
+    activeNav: "directory",
+    canonicalPath: "/directory.html",
+    bodyHtml,
+    totals,
+  });
+}
+
+function renderShieldPage(totals) {
+  const bodyHtml = `
+    <section class="page-hero">
+      <div class="container">
+        <div class="eyebrow">Public Non-Broker Defenses · 100% Browser-Local Checklist</div>
+        <h1>${totals.privacyShield}-Module Privacy Shield Guide</h1>
+        <p class="lead">
+          People-search brokers are only one half of personal exposure. Use this curated, HTTPS-only guide to freeze all 5 credit bureaus, remove results from Google &amp; Bing, opt out of biometric facial search, stop prescreened credit &amp; junk mail, and protect minors or survivors.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="progress-wrap">
+          <div class="progress-head">
+            <strong id="shield-progress-text">Loading checklist...</strong>
+            <button id="shield-reset" class="btn btn-secondary btn-sm" type="button">Reset Local Checklist</button>
+          </div>
+          <div class="progress-track" role="progressbar" aria-label="Privacy Shield completion">
+            <div id="shield-progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div id="shield-pills" class="pill-bar" role="group" aria-label="Filter by category"></div>
+        <div id="shield-grid" class="shield-grid" aria-live="polite"></div>
+      </div>
+    </section>
+  `;
+
+  return renderLayout({
+    title: `${totals.privacyShield}-Module Privacy Shield Guide — Abrogare`,
+    description: `Free, official HTTPS-only checklist covering credit freezes, search de-indexing, biometric opt-outs, junk mail, specialty bureaus, and minor protections.`,
+    activeNav: "shield",
+    canonicalPath: "/shield.html",
+    bodyHtml,
+    totals,
+  });
+}
+
+function renderComparePage(totals) {
+  const bodyHtml = `
+    <section class="page-hero">
+      <div class="container">
+        <div class="eyebrow">Evidence-Backed Architecture Comparison</div>
+        <h1>How Abrogare Compares</h1>
+        <p class="lead">
+          An honest side-by-side comparison of Abrogare against commercial data-removal subscriptions and peer FOSS tools — including the exact trade-offs where a hosted service may still fit better today.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th class="col-highlight">Abrogare (FOSS)</th>
+                <th>DeleteMe / Optery / Incogni</th>
+                <th>delistd (FOSS)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Price &amp; License</strong></td>
+                <td class="col-highlight">$0 forever · AGPL-3.0</td>
+                <td>$80–$300+/yr subscription · Proprietary</td>
+                <td>$0 · MIT</td>
+              </tr>
+              <tr>
+                <td><strong>Where Your PII Lives</strong></td>
+                <td class="col-highlight">Encrypted local vault on your own host (zero central server)</td>
+                <td>Vendor's cloud database</td>
+                <td>Local SQLite on your host</td>
+              </tr>
+              <tr>
+                <td><strong>Search-First Verification</strong></td>
+                <td class="col-highlight">Yes — searches first with minimal fields; never emails searchable brokers that don't list you</td>
+                <td>Varies (Incogni mass-emails; Optery scans with screenshots)</td>
+                <td>Email-first (sends opt-out emails across list without web search)</td>
+              </tr>
+              <tr>
+                <td><strong>Anti-Enrichment (Observed-Only Gate)</strong></td>
+                <td class="col-highlight">Structurally enforced — withholds unlisted addresses, DOBs, phones, &amp; relatives</td>
+                <td>Typically sends full user-supplied profile</td>
+                <td>Sends configured user profile fields</td>
+              </tr>
+              <tr>
+                <td><strong>Built-In Broker Coverage</strong></td>
+                <td class="col-highlight">${totals.total} (${totals.tierA} Tier A people-search + ${totals.tierB} CA/TX/OR statutory registry)</td>
+                <td>~100–600 depending on plan tier</td>
+                <td>Curated email broker list</td>
+              </tr>
+              <tr>
+                <td><strong>Built-In CAPTCHA / Turnstile Solver</strong></td>
+                <td class="col-highlight">Local ONNX reCAPTCHA v2 + on-demand Chromium patchright (zero paid farms)</td>
+                <td>Vendor-managed / human operators</td>
+                <td>Not applicable (email-only)</td>
+              </tr>
+              <tr>
+                <td><strong>Verification &amp; Proof</strong></td>
+                <td class="col-highlight">Automated re-scan + AES-256-GCM before/after PNG proofs + printable regulator complaints</td>
+                <td>PDF reports (Optery includes screenshots on paid tiers)</td>
+                <td>IMAP reply tracking + 25-day follow-ups</td>
+              </tr>
+              <tr>
+                <td><strong>Non-Broker Privacy Shield</strong></td>
+                <td class="col-highlight">${totals.privacyShield} built-in modules + Protected Consumer minor freeze letters</td>
+                <td>Limited / separate paid upsells</td>
+                <td>Not built-in</td>
+              </tr>
+              <tr>
+                <td><strong>Setup Effort Today</strong></td>
+                <td class="col-highlight">Self-hosted Docker / NAS (1-click desktop app queued next)</td>
+                <td>Web signup in 5 minutes</td>
+                <td>Single Go binary / Docker</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="section-head" style="margin-top: 2.5rem;">
+          <h2>Honest Trade-Offs (When NOT to Pick Abrogare Yet)</h2>
+          <p>Credibility matters more than marketing polish. Here is where Abrogare still has real friction:</p>
+        </div>
+        <div class="card-grid">
+          <article class="card">
+            <h3>1. Docker / Self-Hosting Required Today</h3>
+            <p>If you want a 1-click macOS or Windows app without Docker, wait for our upcoming native desktop companion (Spec 017) or run Abrogare on a home NAS/server.</p>
+          </article>
+          <article class="card">
+            <h3>2. Bring Your Own Email for Automation</h3>
+            <p>Zero-credential <code>mailto:</code> and Copy work immediately. Fully unattended SMTP sending and IMAPS reply triage require your own email provider (Purelymail, Migadu, Fastmail, or custom TLS SMTP/IMAPS).</p>
+          </article>
+          <article class="card">
+            <h3>3. No Human Concierge for Phone/ID Brokers</h3>
+            <p>When a broker deliberately imposes a phone verification or government-ID dark pattern, Abrogare fails closed, routes it to your "Needs You" inbox, and refuses to upload your ID automatically.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  `;
+
+  return renderLayout({
+    title: "Compare Abrogare vs. DeleteMe, Incogni, Optery & delistd",
+    description: "Honest architectural comparison of Abrogare against commercial data-removal subscriptions and peer open-source tools.",
+    activeNav: "compare",
+    canonicalPath: "/compare.html",
+    bodyHtml,
+    totals,
+  });
+}
+
+function renderDocsPage(totals) {
+  const composeSnippet = [
+    "# 1. Download compose.yml and .env.example",
+    `curl -fsSLO ${REPO_URL.replace("github.com", "raw.githubusercontent.com")}/main/compose.yml`,
+    `curl -fsSL ${REPO_URL.replace("github.com", "raw.githubusercontent.com")}/main/.env.example -o .env`,
+    "",
+    "# 2. Launch the CIS-hardened Web UI (HTTPS by default on loopback)",
+    "docker compose up -d",
+    "",
+    "# 3. Optional: enable internal-only FlareSolverr sidecar (defaults to LOG_LEVEL=error, LOG_HTML=false)",
+    "docker compose --profile flaresolverr up -d",
+  ].join("\n");
+
+  const bodyHtml = `
+    <section class="page-hero">
+      <div class="container">
+        <div class="eyebrow">Self-Hosting · Threat Model · Zero-Tracker Policy</div>
+        <h1>Self-Hosting, Security &amp; Privacy</h1>
+        <p class="lead">
+          Abrogare runs entirely on your own hardware. This website exists only to publish documentation, the open ${totals.total}-broker directory, and the ${totals.privacyShield}-module Privacy Shield — never to host your data.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Docker &amp; Synology NAS Quick-Start</h2>
+          <p>Multi-architecture (<code>linux/amd64</code> and <code>linux/arm64</code>) images are built from source in GitHub Actions, scanned with Trivy, attested with SLSA Build Provenance, and signed with keyless Sigstore Cosign.</p>
+        </div>
+        <div class="code-box">
+          <div class="code-header">
+            <span>shell · loopback-bound HTTPS container</span>
+            <button class="copy-btn" type="button" data-copy-target="docs-compose">Copy</button>
+          </div>
+          <pre id="docs-compose">${escapeHtml(composeSnippet)}</pre>
+        </div>
+
+        <div class="card-grid-2" style="margin-top: 1.5rem;">
+          <article class="card">
+            <h3>Container &amp; Runtime Hardening</h3>
+            <p><strong>CIS Docker Benchmark defaults:</strong> non-root user, <code>cap_drop: [ALL]</code>, <code>read_only: true</code> root filesystem with <code>noexec,nosuid</code> <code>/tmp</code>, <code>no-new-privileges:true</code>, and loopback port binding by default.</p>
+            <p><strong>Encrypted at rest &amp; in transit:</strong> AES-256-GCM + OWASP scrypt vault, HTTPS by default (<code>ABROGARE_TLS=auto</code> or custom CA/Let's Encrypt certs), strict CSP + Origin enforcement, and <code>LOG_LEVEL=error</code> + <code>LOG_HTML=false</code> on solver sidecars so search URLs never leak into container logs.</p>
+          </article>
+          <article class="card">
+            <h3>This Website's Privacy Policy (abrogare.org)</h3>
+            <p><strong>Zero tracking, period.</strong> This site is 100% static HTML, CSS, and JavaScript built directly from the open repository and served via GitHub Pages.</p>
+            <p>It sets <strong>zero cookies</strong>, loads <strong>zero external scripts, fonts, or CDNs</strong>, runs <strong>zero analytics</strong>, and makes <strong>zero outbound network requests</strong>. Your Privacy Shield checklist progress and theme choice stay exclusively in your browser's local storage.</p>
+          </article>
+        </div>
+
+        <div class="section-head" style="margin-top: 2.4rem;">
+          <h2>Canonical Documentation &amp; Community</h2>
+        </div>
+        <div class="card-grid">
+          <article class="card">
+            <h3>Architecture &amp; Threat Model</h3>
+            <p>Read the full trust boundaries, anti-enrichment invariants, and anti-bot vs. paywall policy.</p>
+            <a class="btn btn-secondary btn-sm" href="${REPO_URL}/blob/main/THREAT_MODEL.md" target="_blank" rel="noopener noreferrer">THREAT_MODEL.md ↗</a>
+          </article>
+          <article class="card">
+            <h3>Privacy Compliance Matrix</h3>
+            <p>CalPrivacy / CPPA, California Delete Act (SB 362 / AB 883), DROP, and 25 statutory jurisdictions.</p>
+            <a class="btn btn-secondary btn-sm" href="${REPO_URL}/blob/main/docs/PRIVACY_COMPLIANCE.md" target="_blank" rel="noopener noreferrer">PRIVACY_COMPLIANCE.md ↗</a>
+          </article>
+          <article class="card">
+            <h3>Community &amp; Security Reporting</h3>
+            <p>Ask setup questions in GitHub Discussions, contribute adapters, or report security issues privately.</p>
+            <div class="badge-row">
+              <a class="btn btn-secondary btn-sm" href="${REPO_URL}/discussions" target="_blank" rel="noopener noreferrer">Discussions ↗</a>
+              <a class="btn btn-secondary btn-sm" href="${REPO_URL}/security/advisories/new" target="_blank" rel="noopener noreferrer">Private Advisory ↗</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  `;
+
+  return renderLayout({
+    title: "Self-Hosting, Security & Privacy — Abrogare",
+    description: "Run Abrogare locally on Docker or Synology NAS with CIS hardening, default HTTPS, and zero central PII server.",
+    activeNav: "docs",
+    canonicalPath: "/docs.html",
+    bodyHtml,
+    totals,
+  });
+}
+
+function renderNotFoundPage(totals) {
+  const bodyHtml = `
+    <section class="hero">
+      <div class="container">
+        <div class="eyebrow">404 · Page Not Found</div>
+        <h1>That page isn't here.</h1>
+        <p class="lead">The page you requested does not exist on abrogare.org. Jump back home or search the ${totals.total}-broker directory.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="./index.html">Back to Home</a>
+          <a class="btn btn-secondary" href="./directory.html">Open Broker Directory</a>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderLayout({
+    title: "Page Not Found — Abrogare",
+    description: "The requested page was not found on abrogare.org.",
+    activeNav: "",
+    canonicalPath: "/404.html",
+    bodyHtml,
+    totals,
+  });
+}
+
+/**
+ * Build the complete static website bundle from compiled @abrogare/core.
+ *
+ * @param {{ outputDir?: string }} [options]
+ */
+export async function buildSite(options = {}) {
+  const outputDir = resolve(options.outputDir || DEFAULT_OUT_DIR);
+  const coreEntryPath = resolve(REPO_ROOT, "packages/core/dist/index.js");
+  if (!existsSync(coreEntryPath)) {
+    throw new Error(
+      `Compiled @abrogare/core not found at ${coreEntryPath}. Run 'npm run build --workspace=@abrogare/core' first.`,
+    );
+  }
+
+  const core = await import(pathToFileURL(coreEntryPath).href);
+  const adapters = core.listBrokerAdapters();
+  const tierBSnapshot = core.loadBundledTierBCatalog();
+  const privacyShieldModules = core.PRIVACY_SHIELD_MODULES;
+  const jurisdictions = core.listJurisdictions();
+
+  const LIVE_SEARCH_CAPABILITIES = new Set([
+    "working",
+    "requires_flaresolverr",
+    "requires_turnstile_solver",
+  ]);
+
+  const tierABrokers = adapters.map((adapter) => {
+    const optOutUrl = sanitizePublicHttpsUrl(adapter.optOutUrl || adapter.searchUrl);
+    return {
+      id: adapter.brokerId,
+      tier: "A",
+      name: adapter.brokerName,
+      category: "people_search",
+      domain: extractDomain(optOutUrl || sanitizePublicHttpsUrl(adapter.searchUrl)),
+      optOutUrl,
+      liveSearchable: LIVE_SEARCH_CAPABILITIES.has(adapter.searchCapability),
+      searchCapability: adapter.searchCapability || "blocked_manual",
+      optOutCapability: adapter.optOutCapability || "manual_only",
+      hasComplianceEmail: Boolean(adapter.complianceEmail),
+      cascadeFamily: adapter.sharedPortalFamily?.portalName || null,
+      registryStates: [],
+      collectsChildData: false,
+      reportedBreach: false,
+    };
+  });
+
+  const tierBBrokers = (tierBSnapshot.entries || []).map((entry) => {
+    const firstWebsite = Array.isArray(entry.websites) ? entry.websites[0] : null;
+    const optOutUrl =
+      sanitizePublicHttpsUrl(entry.privacyUrl) || sanitizePublicHttpsUrl(firstWebsite);
+    const states = Array.isArray(entry.registries)
+      ? [...new Set(entry.registries.map((s) => String(s || "").toUpperCase()).filter(Boolean))].sort()
+      : [];
+    return {
+      id: entry.id,
+      tier: "B",
+      name: entry.name,
+      category: "statutory_registry",
+      domain: extractDomain(optOutUrl),
+      optOutUrl,
+      liveSearchable: false,
+      searchCapability: "registry_only",
+      optOutCapability: entry.complianceEmail ? "email_optout" : "manual_only",
+      hasComplianceEmail: Boolean(entry.complianceEmail),
+      cascadeFamily: null,
+      registryStates: states,
+      collectsChildData: Boolean(entry.txDisclosures?.dataOfKnownChild),
+      reportedBreach: Number(entry.txDisclosures?.securityBreaches || 0) > 0,
+    };
+  });
+
+  const allBrokers = [...tierABrokers, ...tierBBrokers].sort((a, b) => {
+    if (a.tier !== b.tier) return a.tier === "A" ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  const sanitizedShieldModules = privacyShieldModules.map((mod) => {
+    const safeUrl = sanitizePublicHttpsUrl(mod.officialUrl);
+    if (!safeUrl) {
+      throw new Error(`Invalid non-HTTPS Privacy Shield URL on module '${mod.id}'`);
+    }
+    return {
+      id: mod.id,
+      category: mod.category,
+      title: mod.title,
+      summary: mod.summary,
+      officialUrl: safeUrl,
+      estimatedMinutes: mod.estimatedMinutes,
+      cost: mod.cost,
+      costNote: mod.costNote || null,
+      cautionNote: mod.cautionNote || null,
+      stateScope: mod.stateScope || null,
+      recommendedReviewDays: mod.recommendedReviewDays || null,
+    };
+  });
+
+  const totals = {
+    tierA: tierABrokers.length,
+    tierALiveSearchable: tierABrokers.filter((b) => b.liveSearchable).length,
+    tierAComplianceEmail: tierABrokers.filter((b) => b.hasComplianceEmail).length,
+    tierB: tierBBrokers.length,
+    total: allBrokers.length,
+    privacyShield: sanitizedShieldModules.length,
+    jurisdictions: jurisdictions.length,
+  };
+
+  rmSync(outputDir, { recursive: true, force: true });
+  mkdirSync(join(outputDir, "assets"), { recursive: true });
+  mkdirSync(join(outputDir, "data"), { recursive: true });
+
+  const filesWritten = [];
+  const writeArtifact = (relPath, content) => {
+    const dest = join(outputDir, relPath);
+    writeFileSync(dest, content, "utf8");
+    filesWritten.push(relPath);
+  };
+
+  for (const assetName of ["site.css", "site.js", "favicon.svg"]) {
+    copyFileSync(join(ASSETS_SRC_DIR, assetName), join(outputDir, "assets", assetName));
+    filesWritten.push(`assets/${assetName}`);
+  }
+
+  writeArtifact(
+    "data/brokers.json",
+    `${JSON.stringify({ totals, brokers: allBrokers }, null, 2)}\n`,
+  );
+  writeArtifact(
+    "data/privacy-shield.json",
+    `${JSON.stringify({ totalModules: sanitizedShieldModules.length, modules: sanitizedShieldModules }, null, 2)}\n`,
+  );
+
+  writeArtifact("index.html", renderIndexPage(totals));
+  writeArtifact("directory.html", renderDirectoryPage(totals));
+  writeArtifact("shield.html", renderShieldPage(totals));
+  writeArtifact("compare.html", renderComparePage(totals));
+  writeArtifact("docs.html", renderDocsPage(totals));
+  writeArtifact("404.html", renderNotFoundPage(totals));
+  writeArtifact("CNAME", "abrogare.org\n");
+  writeArtifact("robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`);
+
+  const sitemapUrls = ["/", "/directory.html", "/shield.html", "/compare.html", "/docs.html"];
+  const sitemapXml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...sitemapUrls.map((u) => `  <url><loc>${SITE_ORIGIN}${u}</loc></url>`),
+    "</urlset>",
+    "",
+  ].join("\n");
+  writeArtifact("sitemap.xml", sitemapXml);
+
+  return {
+    outputDir,
+    tierACount: totals.tierA,
+    tierALiveSearchableCount: totals.tierALiveSearchable,
+    tierAComplianceEmailCount: totals.tierAComplianceEmail,
+    tierBCount: totals.tierB,
+    totalBrokerCount: totals.total,
+    privacyShieldCount: totals.privacyShield,
+    jurisdictionCount: totals.jurisdictions,
+    filesWritten,
+  };
+}
+
+// CLI entry point when invoked directly (`node scripts/build-site.mjs`)
+const isDirectRun =
+  process.argv[1] &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
+
+if (isDirectRun) {
+  const outIdx = process.argv.indexOf("--out");
+  const outDir = outIdx >= 0 && process.argv[outIdx + 1] ? process.argv[outIdx + 1] : undefined;
+  const result = await buildSite({ outputDir: outDir });
+  console.log(
+    `Built abrogare.org static site to ${result.outputDir} (${result.filesWritten.length} files; ${result.totalBrokerCount} brokers; ${result.privacyShieldCount} Privacy Shield modules).`,
+  );
+}

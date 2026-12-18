@@ -64,8 +64,9 @@ Open `https://127.0.0.1:4173` in your browser, create or unlock your encrypted h
 
 ```bash
 npm ci
-npm run verify   # build, 69-rule Rslint, strict TS7 typecheck, Vitest suite, frontend syntax check
-npm run web      # start the Web UI on https://127.0.0.1:4173
+npm run verify      # build, 69-rule Rslint, strict TS7 typecheck, Vitest suite, frontend syntax check
+npm run build:site  # generate the zero-tracker static website into site/dist/ (GitHub Pages ready)
+npm run web         # start the Web UI on https://127.0.0.1:4173
 ```
 
 ---

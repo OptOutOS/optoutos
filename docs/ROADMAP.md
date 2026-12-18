@@ -27,9 +27,12 @@ Preview, Zero-PII `.ics` Check-Ins, Full 22-Module Wave 3 Privacy Shield with
 Protected Consumer Freeze Letters, Real Playwright Chromium HTTPS E2E, &
 Deterministic Local Mock-Broker Full-Loop E2E (Specs `016`/`016b`/`016c`),
 15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`),
-FOSS Zero-Knowledge Vision (`docs/VISION.md`), and repo-native AI SDLC /
-Spec-First SDD harness; **Waves 1, 2, & 3 complete — Spec `017` (1-Click
-Desktop Companion + Free Zero-Knowledge E2EE Sync) queued next**).
+FOSS Zero-Knowledge Vision (`docs/VISION.md`), repo-native AI SDLC /
+Spec-First SDD harness, and the zero-backend `abrogare.org` public static
+website generator (`scripts/build-site.mjs` + `.github/workflows/deploy-pages.yml`,
+Spec `018`); **Waves 1, 2, & 3 + static site complete — Spec `017` (Free
+Zero-Knowledge E2EE Sync + Signed Catalog Manifest + 1-Click Desktop Companion)
+queued next**).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for what still separates pre-alpha from a v0.1 release.
 
