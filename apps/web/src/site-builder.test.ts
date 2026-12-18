@@ -95,14 +95,17 @@ function startStaticServer(rootDir: string): Promise<{ server: http.Server; base
         res.end("Forbidden");
         return;
       }
-      if (!existsSync(target) || !statSync(target).isFile()) {
+      let data: Buffer;
+      try {
+        data = readFileSync(target);
+      } catch {
         res.writeHead(404);
         res.end("Not Found");
         return;
       }
       const ext = extname(target).toLowerCase();
       res.writeHead(200, { "Content-Type": CONTENT_TYPES[ext] ?? "application/octet-stream" });
-      res.end(readFileSync(target));
+      res.end(data);
     });
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
