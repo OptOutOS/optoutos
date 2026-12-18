@@ -411,7 +411,7 @@ describe("Abrogare Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
         });
         // Spokeo was excluded right above, so duePairsCount excludes spokeo (strictly > 0 and < brokerCount)
         expect(schedDashJson.scheduler.duePairsCount).toBeGreaterThan(0);
-        expect(schedDashJson.scheduler.duePairsCount).toBeLessThan(16);
+        expect(schedDashJson.scheduler.duePairsCount).toBeLessThan(47);
       } finally {
         await close();
       }

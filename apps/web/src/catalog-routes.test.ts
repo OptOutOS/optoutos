@@ -107,7 +107,7 @@ describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", ()
       registeredBrokersCount: number;
       tierBCatalogCount: number;
     };
-    expect(statusJson.registeredBrokersCount).toBe(16);
+    expect(statusJson.registeredBrokersCount).toBe(47);
     expect(statusJson.tierBCatalogCount).toBe(625);
 
     const cookie = await unlockApp(app);
@@ -121,11 +121,11 @@ describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", ()
       totalMatched: number;
       items: Array<{ brokerId: string; tier: string }>;
     };
-    expect(dir.facets.tierA).toBe(16);
+    expect(dir.facets.tierA).toBe(47);
     expect(dir.facets.tierB).toBe(625);
     expect(dir.facets.custom).toBe(0);
     expect(dir.facets.genAi).toBeGreaterThan(20);
-    expect(dir.totalMatched).toBe(641);
+    expect(dir.totalMatched).toBe(672);
     expect(dir.items).toHaveLength(20);
 
     const badTier = await app.request("/api/brokers/directory?tier=bogus", {
