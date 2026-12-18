@@ -1,13 +1,16 @@
 # Roadmap
 
 Where Abrogare actually stands, and what's next. Updated 2026-12-17
-(PRs #62–#100 + Specs `005`–`012` — SAST/Gitleaks/Trivy/CodeQL
+(PRs #62–#103 + Specs `005`–`013` — SAST/Gitleaks/Trivy/CodeQL
 `security-extended` hardening, automated TLS SMTP/IMAPS email transport,
 built-in `patchright` Cloudflare & Turnstile solver, per-broker request
 throttling and cooldowns, Tier 1 PII-free MCP server (`stdio` + opt-in TLS
-Streamable HTTP, Spec `004`), Two-Tier Broker Catalog with 625 official
-CalPrivacy Data Broker Registry entries + encrypted custom brokers &
-exclusions (Spec `005`), built-in opt-in recurring scheduler (Spec `006`),
+Streamable HTTP, Spec `004`), Two-Tier Multi-State Broker Catalog with **749**
+official US Data Broker Registry entries fused clean-room from CA CPPA (`625`),
+TX SOS (`433`), & OR DFR (`399`) + VT Act 138 (`2027-01-01`) parser hook,
+deterministic priority tiers, TX breach/child-data flags, verified parent-company
+cascade families, and encrypted custom brokers & exclusions (Specs `005`/`013`),
+built-in opt-in recurring scheduler (Spec `006`),
 first-class CalPrivacy / CPPA & California Delete Act compliance
 (`docs/PRIVACY_COMPLIANCE.md`, Spec `007`), former/maiden-name aliases
 (Spec `008`), Privacy Command Dashboard & Needs You Inbox (Spec `009`),
@@ -16,8 +19,8 @@ Gate (Spec `011`), Built-In Local ONNX reCAPTCHA v2 Solver & Optional FOSS
 Sidecar (`onnxruntime-node` + SHA-256-pinned 14-class tile classifier,
 Spec `012`), 15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`),
 FOSS Zero-Knowledge Vision (`docs/VISION.md`), and repo-native AI SDLC /
-Spec-First SDD harness; **Spec `013` — Multi-State Statutory Registry Fusion
-(CA + OR + TX + VT) & Clean-Room Master Catalog — queued next**).
+Spec-First SDD harness; **Spec `014` — Declarative Tier A Adapter Expansion
+(`16` → `45+` People-Search Sites) — queued next**).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for what still separates pre-alpha from a v0.1 release.
 

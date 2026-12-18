@@ -2066,14 +2066,38 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     if (!["all", "tier_a", "tier_b", "custom"].includes(tierRaw)) {
       return c.json({ error: "Invalid tier filter. Expected all, tier_a, tier_b, or custom." }, 400);
     }
+    const registryRaw = c.req.query("registry") ?? "all";
+    if (!["all", "ca", "tx", "or", "vt", "multi"].includes(registryRaw)) {
+      return c.json(
+        { error: "Invalid registry filter. Expected all, ca, tx, or, vt, or multi." },
+        400,
+      );
+    }
+    const priorityRaw = c.req.query("priority") ?? "all";
+    if (!["all", "critical", "high", "standard", "low"].includes(priorityRaw)) {
+      return c.json(
+        { error: "Invalid priority filter. Expected all, critical, high, standard, or low." },
+        400,
+      );
+    }
+    const familyRaw = c.req.query("family")?.trim() ?? undefined;
+    if (familyRaw && !/^[a-z0-9-]{1,64}$/.test(familyRaw)) {
+      return c.json({ error: "Invalid family filter. Expected lowercase alphanumeric slug." }, 400);
+    }
     const limitRaw = c.req.query("limit");
     const offsetRaw = c.req.query("offset");
-    const limit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : 50;
-    const offset = offsetRaw !== undefined ? Number.parseInt(offsetRaw, 10) : 0;
-    if (!Number.isFinite(limit) || limit < 1 || limit > 500) {
+    if (limitRaw !== undefined && !/^\d{1,6}$/.test(limitRaw)) {
       return c.json({ error: "limit must be an integer between 1 and 500." }, 400);
     }
-    if (!Number.isFinite(offset) || offset < 0) {
+    if (offsetRaw !== undefined && !/^\d{1,6}$/.test(offsetRaw)) {
+      return c.json({ error: "offset must be a non-negative integer." }, 400);
+    }
+    const limit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : 50;
+    const offset = offsetRaw !== undefined ? Number.parseInt(offsetRaw, 10) : 0;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+      return c.json({ error: "limit must be an integer between 1 and 500." }, 400);
+    }
+    if (!Number.isSafeInteger(offset) || offset < 0) {
       return c.json({ error: "offset must be a non-negative integer." }, 400);
     }
 
@@ -2084,6 +2108,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       {
         query: c.req.query("q") ?? undefined,
         tier: tierRaw as "all" | "tier_a" | "tier_b" | "custom",
+        registry: registryRaw as "all" | "ca" | "tx" | "or" | "vt" | "multi",
+        priority: priorityRaw as "all" | "critical" | "high" | "standard" | "low",
+        familyId: familyRaw,
         personId: c.req.query("personId") ?? undefined,
         emailableOnly: flag("emailable"),
         filterGenAi: flag("genai"),
@@ -2092,6 +2119,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         filterBiometrics: flag("biometrics"),
         filterExempt: flag("exempt"),
         filterAsksTooMuch: flag("asks_too_much"),
+        filterBreached: flag("breached"),
+        filterChildData: flag("child_data"),
+        filterCascade: flag("cascade"),
         excludedOnly: flag("excluded"),
         hideExcluded: flag("hide_excluded"),
         hideSkipped: flag("hide_skipped"),
@@ -2238,7 +2268,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       return c.json(
         {
           error:
-            "Local CalPrivacy CSV overrides are only supported on local encrypted file stores (not BWS vaults). The built-in 625-broker catalog remains active.",
+            "Local CalPrivacy CSV overrides are only supported on local encrypted file stores (not BWS vaults). The built-in multi-state registry catalog remains active.",
         },
         400,
       );
