@@ -215,7 +215,7 @@ function renderIndexPage(totals) {
           </article>
           <article class="card">
             <h3>Zero Central PII Server</h3>
-            <p>Your household profiles, former names, email transport credentials, and encrypted before/after proof screenshots stay inside an AES-256-GCM + OWASP scrypt vault on your own Docker host, NAS, or workstation.</p>
+            <p>Your household profiles, former names, email transport credentials, and encrypted before/after proof screenshots stay inside an AES-256-GCM + OWASP scrypt vault on your own Docker host, home server, or workstation.</p>
             <p>No cloud account, no telemetry, no third-party CAPTCHA farms. Built-in local ONNX reCAPTCHA v2 and on-demand Chromium Turnstile solving run strictly on your hardware.</p>
           </article>
           <article class="card">
@@ -260,8 +260,8 @@ function renderIndexPage(totals) {
     <section class="section" id="quickstart">
       <div class="container">
         <div class="section-head">
-          <h2>Run Locally on Docker or Synology NAS</h2>
-          <p>Abrogare is not a hosted service — you run the signed multi-arch GHCR container on hardware you control.</p>
+          <h2>Run Locally in Docker</h2>
+          <p>Abrogare is not a hosted service — you run the signed multi-arch GHCR container on any Docker host you control (Linux server, Docker Desktop, Rancher Desktop, Podman, or home appliance).</p>
         </div>
         <div class="code-box">
           <div class="code-header">
@@ -271,7 +271,7 @@ function renderIndexPage(totals) {
           <pre id="quickstart-code">${escapeHtml(quickStartCmd)}</pre>
         </div>
         <div class="callout">
-          <strong>Shipped &amp; Zero-Knowledge Today:</strong> Full local removal engine, 796-broker multi-state catalog, encrypted before/after proof viewer, 22 Direct Defenses, <strong>Bring-Your-Own Zero-Knowledge E2EE Sync</strong> (Syncthing/iCloud folder, WebDAV, and pure-Node S3 SigV4), and <strong>Ed25519 Signed Catalog Manifests</strong> are all shipped and CIS-hardened for Docker/NAS. Native 1-click Tauri desktop packaging is queued next.
+          <strong>Shipped &amp; Zero-Knowledge Today:</strong> Full local removal engine, 796-broker multi-state catalog, encrypted before/after proof viewer, 22 Direct Defenses, <strong>Bring-Your-Own Zero-Knowledge E2EE Sync</strong> (Syncthing/iCloud folder, WebDAV, and pure-Node S3 SigV4), and <strong>Ed25519 Signed Catalog Manifests</strong> are all shipped and CIS-hardened for Docker. Native 1-click Tauri desktop packaging is queued next.
           <a href="./docs.html">Read full self-hosting, sync &amp; security docs →</a>
         </div>
       </div>
@@ -484,7 +484,7 @@ function renderComparePage(totals) {
               </tr>
               <tr>
                 <td><strong>Setup Effort Today</strong></td>
-                <td class="col-highlight">Self-hosted Docker / NAS (native Tauri desktop installer queued next)</td>
+                <td class="col-highlight">Self-hosted Docker container (native Tauri desktop installer queued next)</td>
                 <td>Web signup in 5 minutes</td>
                 <td>CLI / Docker setup</td>
               </tr>
@@ -499,7 +499,7 @@ function renderComparePage(totals) {
         <div class="card-grid">
           <article class="card">
             <h3>1. Docker / Self-Hosting Required Today</h3>
-            <p>If you want a 1-click macOS or Windows desktop installer without Docker, wait for our upcoming native Tauri desktop wrapper or run Abrogare on a home NAS/server.</p>
+            <p>If you want a 1-click macOS or Windows desktop installer without Docker, wait for our upcoming native Tauri desktop wrapper or run Abrogare in Docker on any workstation or home server.</p>
           </article>
           <article class="card">
             <h3>2. Bring Your Own Email for Automation</h3>
@@ -551,8 +551,8 @@ function renderDocsPage(totals) {
     <section class="section">
       <div class="container">
         <div class="section-head">
-          <h2>Docker &amp; Synology NAS Quick-Start</h2>
-          <p>Multi-architecture (<code>linux/amd64</code> and <code>linux/arm64</code>) images are built from source in GitHub Actions, scanned with Trivy, attested with SLSA Build Provenance, and signed with keyless Sigstore Cosign.</p>
+          <h2>Docker Quick-Start</h2>
+          <p>Runs anywhere Docker runs — Linux servers, Docker Desktop, Rancher Desktop, Podman, Proxmox, or home appliances. Multi-architecture (<code>linux/amd64</code> and <code>linux/arm64</code>) images are built from source in GitHub Actions, scanned with Trivy, attested with SLSA Build Provenance, and signed with keyless Sigstore Cosign.</p>
         </div>
         <div class="code-box">
           <div class="code-header">
@@ -570,7 +570,7 @@ function renderDocsPage(totals) {
           </article>
           <article class="card">
             <h3>Bring-Your-Own Zero-Knowledge E2EE Sync</h3>
-            <p><strong>No Abrogare cloud server, ever.</strong> Sync AES-256-GCM + OWASP scrypt encrypted snapshots across your own devices using a <strong>Syncthing / iCloud / SMB folder</strong>, <strong>WebDAV</strong> (Nextcloud, Synology, Fastmail), or <strong>S3-compatible object storage</strong> (Cloudflare R2, Backblaze B2, MinIO, AWS S3) via pure-Node SigV4.</p>
+            <p><strong>No Abrogare cloud server, ever.</strong> Sync AES-256-GCM + OWASP scrypt encrypted snapshots across your own devices using a <strong>Syncthing / iCloud / SMB folder</strong>, <strong>WebDAV</strong> (Nextcloud, Fastmail, OwnCloud), or <strong>S3-compatible object storage</strong> (Cloudflare R2, Backblaze B2, MinIO, AWS S3) via pure-Node SigV4.</p>
             <p>Envelope revision metadata is bound as GCM Additional Authenticated Data (AAD) so untrusted storage cannot forge or roll back snapshots, and Ed25519 signed catalog manifests verify broker updates offline.</p>
           </article>
           <article class="card">
@@ -609,7 +609,7 @@ function renderDocsPage(totals) {
 
   return renderLayout({
     title: "Self-Hosting, Security & Privacy — Abrogare",
-    description: "Run Abrogare locally on Docker or Synology NAS with CIS hardening, default HTTPS, and zero central PII server.",
+    description: "Run Abrogare locally in Docker with CIS hardening, default HTTPS, and zero central PII server.",
     activeNav: "docs",
     canonicalPath: "/docs.html",
     bodyHtml,

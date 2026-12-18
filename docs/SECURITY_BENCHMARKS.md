@@ -18,7 +18,7 @@ Abrogare targets practical compliance with applicable controls from the **CIS Do
 | **5.25** | Restrict container from acquiring additional privileges | **Implemented** | `security_opt: [no-new-privileges:true]` on every service. |
 | **5.28** | Confirm cgroup PIDs limit is used | **Implemented** | `pids_limit: 512` on Abrogare (`256` on sidecars). |
 | **5.31** | Do not mount the Docker socket inside containers | **Implemented** | Never mounted; Abrogare has zero Docker API access. |
-| **1.x / 2.x** | Docker daemon & host OS hardening (userns-remap, TLS daemon, AppArmor/seccomp) | **Operator** | Configured on the host NAS / Docker engine (e.g. Synology Container Manager / Linux host). |
+| **1.x / 2.x** | Docker daemon & host OS hardening (userns-remap, TLS daemon, AppArmor/seccomp) | **Operator** | Configured on the Docker host / container engine (Linux host, Docker Desktop, Rancher Desktop, Podman, or home appliance). |
 
 ## 2. DISA Application Security and Development (ASD) STIG (V6R5)
 
@@ -34,7 +34,7 @@ Abrogare targets practical compliance with applicable controls from the **CIS Do
 | **V-222596** | CAT I | Encrypt sensitive data in transit (TLS 1.2+) | **Implemented** | Default HTTPS (`ABROGARE_TLS=auto`) with `minVersion: "TLSv1.2"`, ECDSA P-256 cert + `0600` key, or BYO CA/Let's Encrypt PEM. |
 | **V-222600** | CAT II | Prevent MIME-type sniffing and referrer leakage | **Implemented** | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `COOP: same-origin`, `CORP: same-origin`. |
 | **V-222602** | CAT I | Protect against XSS / script injection | **Implemented** | Strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'`); zero `innerHTML` with untrusted broker data (`textContent` / DOM nodes only). |
-| **V-222603** | CAT II | Protect against Cross-Site Request Forgery (CSRF) | **Implemented** | `SameSite=Strict` session cookie + `Origin` allowlist + `Sec-Fetch-Site: cross-site` rejection + required `Origin` header on LAN/NAS deployments (`ABROGARE_ALLOWED_ORIGIN`). |
+| **V-222603** | CAT II | Protect against Cross-Site Request Forgery (CSRF) | **Implemented** | `SameSite=Strict` session cookie + `Origin` allowlist + `Sec-Fetch-Site: cross-site` rejection + required `Origin` header on LAN/remote deployments (`ABROGARE_ALLOWED_ORIGIN`). |
 | **V-222606** | CAT II | Prevent caching of sensitive pages/API responses | **Implemented** | `Cache-Control: no-store` enforced on every `/api/*` response. |
 | **V-222609** | CAT II | Protect against clickjacking | **Implemented** | Both `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'`. |
 | **V-222555** | CAT II | Do not hardcode credentials or secrets in source/images | **Implemented** | Runtime-only `BWS_ACCESS_TOKEN`; automated `repo-hygiene.test.ts` + GitHub CodeQL + Dependabot guard against leaks and vulnerable deps. |
@@ -42,5 +42,5 @@ Abrogare targets practical compliance with applicable controls from the **CIS Do
 ## 3. Known Remaining Hardening Backlog
 
 - **Encrypted `.runs.jsonl` audit log option** — currently `.runs.jsonl` is strictly PII-free (statuses, timestamps, broker IDs, error codes only), so it remains plaintext for easy troubleshooting. Optional at-rest log encryption can be added if desired.
-- **Dedicated non-shared Docker network** — when running on a NAS alongside other stacks (e.g., media/`*arr` containers), keep Abrogare and its solver sidecar on their own isolated Compose bridge network rather than a shared stack network, and never publish FlareSolverr/Byparr port `8191` to the LAN.
+- **Dedicated non-shared Docker network** — when running alongside other container stacks on the same host, keep Abrogare and its solver sidecar on their own isolated Compose bridge network rather than a shared stack network, and never publish FlareSolverr/Byparr port `8191` to the LAN.
 - **Multi-user RBAC / MFA** — out of scope for a single-household local/LAN vault (use Bitwarden Secrets Manager + reverse proxy with Authentik/Authelia/Tailscale if exposing beyond a trusted LAN).

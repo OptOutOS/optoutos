@@ -1,8 +1,8 @@
-# Running Abrogare in Docker / Rancher Desktop
+# Running Abrogare in Docker
 
 Abrogare ships a multi-stage `Dockerfile` and `compose.yml` designed for
-single-host self-hosting on **Rancher Desktop**, **Docker Desktop**, Linux
-Docker hosts, or **Synology Container Manager**.
+single-host self-hosting anywhere Docker or OCI containers run — **Linux servers**,
+**Docker Desktop**, **Rancher Desktop**, **Podman**, **Proxmox**, or home lab appliances.
 
 The image is built on `mcr.microsoft.com/playwright:v1.66.0-noble`
 (multi-arch `amd64` and `arm64`), includes the matching Playwright Chromium
@@ -25,9 +25,9 @@ Open **https://127.0.0.1:4173** in your browser. On first launch:
   `/data/household.enc.json` (`AES-256-GCM` + `scrypt`) inside the
   `abrogare-data` Docker volume, or connect Bitwarden Secrets Manager.
 
-> **Why Rancher Desktop / home NAS works — and why cloud VPS/Kubernetes does not:**
+> **Why a local workstation or home server works — and why cloud VPS/Kubernetes does not:**
 > People-search brokers aggressively block datacenter IP ranges. Running
-> Abrogare on your workstation or home NAS keeps requests on your residential
+> Abrogare on your workstation or home server keeps requests on your residential
 > IP and avoids exposing household PII to shared infrastructure.
 
 ## Out-of-container config & zero-breakage upgrades
@@ -37,7 +37,7 @@ Abrogare keeps **all persistent state outside the container image**:
 1. **Encrypted household store, Web UI settings, audit logs, and TLS certs** all live under `/data` (`household.enc.json`, `household.enc.json.runs.jsonl`, and `/data/tls/`). Settings changed in the Web UI **Settings** modal are encrypted inside `household.enc.json`, so container rebuilds never lose them.
 2. **Host-specific deployment config** (bind-mounted data directory, LAN publish host/port, `ABROGARE_ALLOWED_ORIGIN`, solver URLs, `BWS_ACCESS_TOKEN`) belongs in an untracked, `chmod 600` `.env` file beside `compose.yml` (copy from `.env.example`).
    - By default `compose.yml` mounts the named `abrogare-data` Docker volume at `/data`.
-   - Set `ABROGARE_DATA_DIR=/path/to/your/data` in `.env` to bind-mount an existing NAS/host directory instead — no forked `compose.nas.yml` required.
+   - Set `ABROGARE_DATA_DIR=/path/to/your/data` in `.env` to bind-mount an existing host directory instead — no forked Compose file required.
    - If you also need extra host-specific Compose keys (such as an external Docker network to reach an already-running FlareSolverr container, or a read-only `/certs` mount), place only those overrides in an untracked `compose.override.yml`, which Docker Compose automatically merges on top of `compose.yml`.
 
 With `.env` (and optional `compose.override.yml`) in place, upgrading Abrogare using the prebuilt multi-arch GHCR image (`ghcr.io/abrogare/abrogare:latest`, or a commit-pinned `sha-<7char>` tag) is:
@@ -89,14 +89,14 @@ Web UI **Settings** modal.
 > **Linux kernel requirement (`>= 3.17`):** Headed Chromium under `Xvfb` inside
 > the `mcr.microsoft.com/playwright:v1.66.0-noble` (Ubuntu 24.04 / glibc 2.39)
 > image calls glibc's `arc4random()`, which requires the `getrandom(2)` syscall
-> introduced in **Linux kernel 3.17**. On older NAS kernels (for example,
-> Synology DS916+ running Linux 3.10), headless Playwright search works normally,
-> while headed Chromium aborts at startup (`Fatal glibc error: cannot get entropy
-> for arc4random`). Abrogare automatically detects Linux `< 3.17` with glibc
-> `>= 2.36`, reports the built-in solver as unavailable (`Kernel <3.17`), and
-> skips it without launching Chromium. On those hosts, use the internal
-> `--profile flaresolverr` sidecar (whose base image uses an older glibc) for
-> Cloudflare JS challenges such as `advancedbackgroundchecks`.
+> introduced in **Linux kernel 3.17**. On older Linux kernels (`< 3.17`),
+> headless Playwright search works normally, while headed Chromium aborts at
+> startup (`Fatal glibc error: cannot get entropy for arc4random`). Abrogare
+> automatically detects Linux `< 3.17` with glibc `>= 2.36`, reports the
+> built-in solver as unavailable (`Kernel <3.17`), and skips it without
+> launching Chromium. On those hosts, use the internal `--profile flaresolverr`
+> sidecar (whose base image uses an older glibc) for Cloudflare JS challenges
+> such as `advancedbackgroundchecks`.
 
 If you prefer an external FlareSolverr / Byparr sidecar override, enable the
 internal-only `flaresolverr` profile (no ports published to the host):
@@ -112,7 +112,7 @@ and `.runs.jsonl` non-PII audit logger (`docs/SCHEDULING.md`) for future
 in-app Web UI scheduling and MCP integration. The standalone `optoutos-cli`
 service was removed so Abrogare ships a single hardened Web UI container.
 
-## Encryption in transit, NAS / LAN access, and Let's Encrypt
+## Encryption in transit, LAN access, and Let's Encrypt
 
 By default, Abrogare enforces **both** encryption at rest (`AES-256-GCM` +
 `scrypt` or Bitwarden Secrets Manager) and encryption in transit (HTTPS with a
@@ -120,12 +120,12 @@ persisted self-signed ECDSA P-256 certificate in `/data/tls`, `TLSv1.2+`).
 `compose.yml` publishes on `127.0.0.1:4173` (`ABROGARE_PUBLISH_HOST=127.0.0.1`)
 until you opt into LAN publishing.
 
-### Option 1: Direct NAS / LAN HTTPS with auto-generated self-signed cert (zero extra setup)
+### Option 1: Direct LAN HTTPS with auto-generated self-signed cert (zero extra setup)
 
 ```bash
 ABROGARE_PUBLISH_HOST=0.0.0.0 \
 ABROGARE_WEB_PORT=4173 \
-ABROGARE_ALLOWED_ORIGIN=https://<nas-ip>:4173 \
+ABROGARE_ALLOWED_ORIGIN=https://<host-ip>:4173 \
   docker compose up -d --build
 ```
 
@@ -141,29 +141,29 @@ browser does not prompt again across restarts or image rebuilds. You can set
 Let's Encrypt **cannot** issue certificates for private RFC 1918 IP addresses
 (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`). To get a browser-trusted green
 padlock on your LAN without opening any port to the internet, issue a cert for
-a domain you own (for example `optout.<yourdomain>` resolving to `<nas-ip>` in
+a domain you own (for example `abrogare.<yourdomain>` resolving to `<host-ip>` in
 your local DNS) via **DNS-01**, then choose either pattern:
 
 1. **Mount the Let's Encrypt cert directly into Abrogare** (for certs renewed by
-   Synology DSM, `acme.sh`, or certbot; also enables `Strict-Transport-Security`):
+   `acme.sh`, `certbot`, or your host's ACME client; also enables `Strict-Transport-Security`):
    ```bash
    ABROGARE_PUBLISH_HOST=0.0.0.0 \
-   ABROGARE_ALLOWED_ORIGIN=https://optout.<yourdomain>:4173 \
+   ABROGARE_ALLOWED_ORIGIN=https://abrogare.<yourdomain>:4173 \
    ABROGARE_TLS_CERT=/certs/fullchain.pem \
    ABROGARE_TLS_KEY=/certs/privkey.pem \
      docker compose up -d --build
    ```
    *(Mount your host certificate directory read-only at `/certs:ro` in a local
    `compose.override.yml`.)*
-2. **Terminate HTTPS at your reverse proxy (Synology Reverse Proxy / Caddy / Traefik / Tailscale Serve):**
+2. **Terminate HTTPS at your reverse proxy (Caddy / Traefik / Nginx / Tailscale Serve):**
    Keep `ABROGARE_PUBLISH_HOST=127.0.0.1`, set `ABROGARE_TLS=off` (plaintext
-   only over container loopback), set `ABROGARE_ALLOWED_ORIGIN=https://optout.<yourdomain>`,
+   only over container loopback), set `ABROGARE_ALLOWED_ORIGIN=https://abrogare.<yourdomain>`,
    and proxy HTTPS to `http://127.0.0.1:4173`.
 
 ### Option 3: SSH local port-forward (zero LAN exposure)
 
 ```bash
-ssh -N -L 4173:127.0.0.1:4173 user@<nas-ip>
+ssh -N -L 4173:127.0.0.1:4173 user@<host-ip>
 ```
 
 Then open `https://127.0.0.1:4173` on your workstation.
@@ -181,7 +181,7 @@ Then open `https://127.0.0.1:4173` on your workstation.
   processes are cleanly reaped between runs.
 - **Email deletion links (`mailto:`):** rendered client-side in your browser,
   so clicking **Open in Mail App ↗** still opens your workstation's local
-  email client even when the container runs on a NAS.
+  email client even when the container runs on a remote LAN host.
 - **CIS Docker & DISA STIG hardening:** `compose.yml` ships with `cap_drop: [ALL]`,
   `read_only: true` + `noexec,nosuid` `/tmp` tmpfs, `pids_limit: 512`, `mem_limit: 2g`,
   `no-new-privileges:true`, strict CSP/clickjacking headers, `HttpOnly; SameSite=Strict; Secure`
@@ -193,7 +193,7 @@ Then open `https://127.0.0.1:4173` on your workstation.
   ```bash
   FLARESOLVERR_URL=http://byparr:8191 docker compose --profile byparr up -d
   ```
-  You can also raise `FLARESOLVERR_TIMEOUT_MS` (default `90000`) on slower NAS CPUs.
+  You can also raise `FLARESOLVERR_TIMEOUT_MS` (default `90000`) on slower CPUs.
 - **Opt-in MCP Streamable HTTP endpoint (`POST /mcp`):** OFF by default (`404`).
   To expose the Tier 1 PII-free MCP server to a LAN AI assistant (such as Hermes
   Agent), set `ABROGARE_MCP_ENABLED=1` and a `>= 32`-character random
