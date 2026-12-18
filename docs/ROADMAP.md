@@ -139,18 +139,22 @@ end-to-end verified removals on most brokers still remain ahead.
   cohesive Web UI surface backed by `@abrogare/core`.)*
 - **Tooling**: linting on **Rslint** (`@rslint/core`) with TypeScript 7.0
   native `.ts` config loading on Node 22.
-- CI/security: GitHub Actions CI (`Security` [npm audit, Gitleaks, Semgrep],
-  `lint`, `typecheck`, `build`, `node --check public/app.js`, and `test`
-  across `packages/core` and `apps/web`, plus CIS-hardened
+- CI/security: GitHub Actions CI (`Security` [actionlint, zizmor, npm audit,
+  Gitleaks, Semgrep], `lint`, `typecheck`, `build`, frontend `node --check`,
+  and `test` across `packages/core` and `apps/web`, plus CIS-hardened
   Docker image build with Trivy CVE scans, `--cap-drop=ALL --read-only`
-  Playwright/patchright, default-HTTPS, and DISA STIG header smoke test), Dependabot
-  alerts and version updates, deterministic Vitest hygiene/architecture/spec
+  Playwright/patchright, default-HTTPS, and DISA STIG header smoke test),
+  CodeQL (`javascript-typescript` and `actions`, excluding `__fixtures__/**`),
+  automated SemVer releases via `release-please` (driving signed multi-arch
+  GHCR image tags with SLSA provenance + keyless Cosign), weekly zero-PII
+  `broker-audit.yml` DNS/MX liveness checks, Dependabot alerts and version
+  updates, Secret Scanning + Push Protection, Private Vulnerability Reporting,
+  GitHub Discussions, and deterministic Vitest hygiene/architecture/spec
   harness sensors (`repo-hygiene.test.ts`, `architecture-harness.test.ts`, and
-  `spec-harness.test.ts`). The repository follows GitHub Flow with a
-  client-side `.githooks/pre-push` guard and is currently private on GitHub
-  Free, so CodeQL is gated on `repository.private == false` (advanced setup
-  excluding `__fixtures__/**`, ready if made public) and GitHub branch
-  protection / secret scanning are inactive while private.
+  `spec-harness.test.ts`). The repository is public on GitHub with an active
+  `Protect main` ruleset enforcing PR-only squash merges and 5 required status
+  checks (Verify, Security, Docker, CodeQL JS/TS, and CodeQL Actions) alongside
+  a client-side `.githooks/pre-push` guard.
 - Governance docs: README, AGENTS, THREAT_MODEL (incl. ToS risk note and the
   revised anti-bot policy), SECURITY, CONTRIBUTING, REQUIREMENTS, DESIGN,
   AI_SDLC, `specs/` (templates + archived specs), DOCKER, BROKER_STATUS (21

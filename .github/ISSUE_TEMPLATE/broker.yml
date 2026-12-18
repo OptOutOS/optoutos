@@ -1,0 +1,52 @@
+name: Broker Report / Request
+description: Report a broken broker adapter, changed opt-out URL/email, dark pattern, or request a new broker.
+labels: ["brokers"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy warning:** Never paste real PII, personal search URLs, or unredacted broker profile pages containing real people. Share only the broker's public domain, opt-out URL, and redacted HTTP/selector symptoms.
+
+  - type: dropdown
+    id: report_type
+    attributes:
+      label: Report Type
+      options:
+        - "Broken Tier A adapter (selector drift, 404, or new anti-bot wall)"
+        - "Changed opt-out URL or compliance email"
+        - "Dark pattern / paywall / ID-requirement update"
+        - "Request a new broker (Tier A or Tier B)"
+    validations:
+      required: true
+
+  - type: input
+    id: broker_name
+    attributes:
+      label: Broker Name & Domain
+      placeholder: "e.g., ExampleBroker (examplebroker.example)"
+    validations:
+      required: true
+
+  - type: input
+    id: optout_url
+    attributes:
+      label: Official Opt-Out URL (if known)
+      placeholder: "https://..."
+    validations:
+      required: false
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Observed Behavior & Evidence
+      description: HTTP status code, Cloudflare/CAPTCHA behavior, updated opt-out procedure, or parent-company relationship. No personal data.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: privacy_confirm
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I confirmed this report contains zero real PII, personal profile URLs, or secrets.
+          required: true

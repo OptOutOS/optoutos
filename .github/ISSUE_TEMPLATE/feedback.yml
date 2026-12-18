@@ -1,0 +1,39 @@
+name: Feedback
+description: Share setup experience, usability friction, or suggestions (for general Q&A, please use GitHub Discussions).
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Abrogare! For questions, NAS tips, or open-ended ideas, consider starting a thread in [GitHub Discussions](https://github.com/abrogare/abrogare/discussions).
+
+        **Privacy warning:** Never include real PII, home addresses, email credentials, or personal broker profile URLs.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - "Installation / Docker / NAS"
+        - "Web UI & Onboarding"
+        - "Email (SMTP/IMAPS) & Verification"
+        - "Privacy Shield"
+        - "Documentation"
+        - "Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: message
+    attributes:
+      label: What worked well or what tripped you up?
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: privacy_confirm
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I confirmed this message contains zero real PII, personal profile URLs, or credentials.
+          required: true
