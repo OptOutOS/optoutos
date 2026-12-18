@@ -17,3 +17,6 @@ compose.override.yaml
 .worktrees/
 .git-commit-msg.txt
 .hermes/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/resources/
+apps/desktop/src-tauri/icons/

@@ -32,9 +32,10 @@ FOSS Zero-Knowledge Vision (`docs/VISION.md`), repo-native AI SDLC /
 Spec-First SDD harness, the zero-backend `abrogare.org` public static website
 generator (`scripts/build-site.mjs` + `.github/workflows/deploy-pages.yml`,
 Spec `018`), and **Spec `017` Free Zero-Knowledge E2EE Sync (BYO Folder /
-WebDAV / S3 SigV4) + Ed25519 Signed Catalog Update Manifest**; **Waves 1, 2,
-& 3 + static site + Zero-Knowledge E2EE Sync complete — native Tauri 2 desktop
-installer packaging queued next**).
+WebDAV / S3 SigV4) + Ed25519 Signed Catalog Update Manifest**, and **Spec `019`
+Native Tauri 2 Desktop Packaging + Cross-Platform CI Build Matrix**; **Waves 1,
+2, & 3 + static site + Zero-Knowledge E2EE Sync + Native Tauri 2 Desktop
+packaging complete — ready for `v0.1.0` release**).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for what still separates pre-alpha from a v0.1 release.
 
@@ -243,7 +244,9 @@ was decided against.
 
 ## Deferred / explicitly out of scope for now
 
-- `apps/desktop` GUI — not started, no timeline.
+- `apps/desktop` GUI — shipped via Spec `019` (Tauri 2 thin native wrapper
+  supervising the local loopback `@abrogare/web` engine; code signing / notarization
+  keys queued for public release channels).
 - `apps/cloud` Terraform/AWS deployment — scaffolded then de-scoped after
   the local-first pivot (see DESIGN.md #1); revisit only if real demand for
   unattended cloud scheduling emerges that a local cron job can't satisfy.

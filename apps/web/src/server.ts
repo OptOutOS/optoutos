@@ -767,6 +767,7 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     // sharing the host network cannot access an unlocked session.
     const path = c.req.path;
     const isPublicEndpoint =
+      path === "/api/health" ||
       path === "/api/unlock" ||
       path === "/api/unlock/status";
     if (!isPublicEndpoint && isSessionUnlocked()) {
@@ -2042,6 +2043,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         ? `Connected to ${kind === "flaresolverr" ? "FlareSolverr / Byparr" : "Turnstile solver"} at ${checked.url}.`
         : `Could not reach ${checked.url}. Verify the container/service is running on your local network.`,
     });
+  });
+
+  // Unauthenticated, zero-PII liveness probe used by the native Tauri desktop
+  // wrapper and container healthchecks. Never exposes vault lock state, paths,
+  // or configuration details.
+  app.get("/api/health", (c) => {
+    return c.json({ status: "ok", service: "abrogare-web" });
   });
 
   app.get("/api/unlock/status", async (c) => {

@@ -22,7 +22,7 @@
     "test": "npm run test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "verify": "npm run build && npm run lint && npm run typecheck && npm test && node --check apps/web/public/app.js && node --check apps/web/public/directory.js && node --check apps/web/public/consumer-ux.js && node --check scripts/build-site.mjs && node --check scripts/catalog-integrity.mjs && node --check scripts/cut-release.mjs && node --check site/src/assets/site.js",
+    "verify": "npm run build && npm run lint && npm run typecheck && npm test && node --check apps/web/public/app.js && node --check apps/web/public/directory.js && node --check apps/web/public/consumer-ux.js && node --check scripts/build-site.mjs && node --check scripts/catalog-integrity.mjs && node --check scripts/cut-release.mjs && node --check scripts/stage-desktop-resources.mjs && node --check site/src/assets/site.js",
     "web": "npm run start --workspace=@abrogare/web"
   },
   "devDependencies": {
