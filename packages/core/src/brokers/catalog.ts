@@ -5,13 +5,21 @@ import { getBrokerAdapter, listBrokerIds } from "./registry.js";
 import type { BrokerAdapter } from "./types.js";
 import {
   TierBCatalogSnapshotSchema,
+  type BrokerPriorityTier,
+  type OregonRegistration,
+  type RegistryIds,
+  type RegistryJurisdiction,
+  type RegistrySourceSnapshot,
+  type TexasDisclosures,
   type TierBBrokerDisclosures,
   type TierBBrokerEntry,
   type TierBCatalogSnapshot,
+  type TierBContactKind,
   type TierBDeletionMetrics,
   type TierBRegulatedFlags,
   type TierBSkipRecommendation,
 } from "./catalog-schema.js";
+import { classifyPriorityAndTags, matchCascadeFamily } from "./cascade-families.js";
 import type {
   BrokerEmailRequest,
   BrokerExclusion,
@@ -199,7 +207,15 @@ export function isPublicRoleComplianceEmail(raw: string): boolean {
 
   const tokens = local.split(/[._+-]+/).filter(Boolean);
   if (tokens.length === 0) return false;
-  if (tokens.some((token) => STRONG_ROLE_SUBSTRINGS.some((kw) => token.includes(kw)))) {
+  const isStrongRoleToken = (token: string): boolean =>
+    STRONG_ROLE_SUBSTRINGS.some((kw) => token.includes(kw));
+  if (tokens.some(isStrongRoleToken)) {
+    // Reject personal employee mailboxes combining multiple non-role name tokens
+    // with a role keyword (e.g., "john.smith.privacy@" or "alice.jones+optout@").
+    const unknownTokens = tokens.filter(
+      (token) => !isStrongRoleToken(token) && !COMPOUND_ROLE_PARTS.has(token),
+    );
+    if (unknownTokens.length >= 2) return false;
     return true;
   }
   return tokens.every((token) => COMPOUND_ROLE_PARTS.has(token));
@@ -327,7 +343,7 @@ export function parseRfc4180Csv(input: string): string[][] {
   return rows.filter((r) => r.some((cell) => cell.trim().length > 0));
 }
 
-function normalizeHttpsUrl(raw: string): string | undefined {
+export function normalizeHttpsUrl(raw: string): string | undefined {
   const cleaned = raw.trim().replace(/^["'<(\s]+|["'>)\s.,;]+$/g, "");
   if (!cleaned) return undefined;
   if (/^(?:javascript|data|file|ftp|mailto):/i.test(cleaned)) return undefined;
@@ -346,9 +362,10 @@ function normalizeHttpsUrl(raw: string): string | undefined {
   }
 }
 
-function parseUrlList(raw: string): string[] {
+export function parseUrlList(raw: string): string[] {
   const parts = raw
-    .split(/[;\n\r,]+/)
+    .replaceAll("\r", "\n")
+    .split(/[;\n,]+/)
     .map((part) => part.trim())
     .filter(Boolean);
   const seen = new Set<string>();
@@ -366,11 +383,12 @@ function parseUrlList(raw: string): string[] {
   return urls;
 }
 
-function parseDbaList(raw: string): string[] {
+export function parseDbaList(raw: string): string[] {
   return Array.from(
     new Set(
       raw
-        .split(/[;\n\r]+/)
+        .replaceAll("\r", "\n")
+        .split(/[;\n]+/)
         .map((item) => item.trim())
         .filter((item) => item.length > 0 && item.length <= 200 && !/^(?:n\/a|none|-)$/i.test(item)),
     ),
@@ -406,7 +424,7 @@ function parseNonNegativeFloat(raw: string | undefined): number | undefined {
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : undefined;
 }
 
-function extractRootHost(url: string): string | undefined {
+export function extractRootHost(url: string): string | undefined {
   try {
     return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
   } catch {
@@ -414,7 +432,7 @@ function extractRootHost(url: string): string | undefined {
   }
 }
 
-function buildTierADomainMap(): Map<string, string> {
+export function buildTierADomainMap(): Map<string, string> {
   const domainToAdapterId = new Map<string, string>();
   for (const id of listBrokerIds()) {
     const adapter = getBrokerAdapter(id);
@@ -427,7 +445,7 @@ function buildTierADomainMap(): Map<string, string> {
   return domainToAdapterId;
 }
 
-function matchTierAAdapters(
+export function matchTierAAdapters(
   websites: readonly string[],
   privacyUrl: string | undefined,
   domainMap: Map<string, string>,
@@ -680,20 +698,43 @@ export function parseCppaRegistryCsv(
       disclosures,
       regulated,
     );
+    const contactKind: TierBContactKind = keepEmail ? "role_email" : "privacy_portal";
+    const cascadeFamily = matchCascadeFamily({
+      name: rawName,
+      dba,
+      websites,
+      privacyUrl,
+    });
+    const { priorityTier, tags } = classifyPriorityAndTags({
+      registries: ["ca"],
+      disclosures,
+      regulated,
+      tierAAdapterIds,
+      contactKind,
+      skipRecommendation,
+      cascadeFamily,
+    });
 
     entries.push({
       id,
       cppaBrokerId: rawId,
+      registries: ["ca"],
+      registryIds: { ca: rawId },
       name: rawName.slice(0, 240),
       dba,
       websites,
       ...(privacyUrl ? { privacyUrl } : {}),
       ...(keepEmail ? { complianceEmail: rawEmail } : {}),
-      contactKind: keepEmail ? "role_email" : "privacy_portal",
+      contactKind,
       disclosures,
       regulated,
       metrics,
       tierAAdapterIds,
+      priorityTier,
+      ...(cascadeFamily
+        ? { parentFamilyId: cascadeFamily.id, parentFamilyName: cascadeFamily.name }
+        : {}),
+      tags,
       skipRecommendation,
       ...(skipReason ? { skipReason } : {}),
     });
@@ -714,10 +755,10 @@ export function parseCppaRegistryCsv(
 
 let cachedBundledCatalog: TierBCatalogSnapshot | null = null;
 
-/** Path to the bundled California Data Broker Registry JSON snapshot. */
+/** Path to the bundled multi-state Master Broker Catalog JSON snapshot. */
 export function bundledTierBCatalogPath(): string {
   const currentDir = dirname(fileURLToPath(import.meta.url));
-  return resolve(currentDir, "../../data/ca-registry-catalog.json");
+  return resolve(currentDir, "../../data/master-broker-catalog.json");
 }
 
 /** Loads and validates the bundled Tier B catalog snapshot (memoized). */
@@ -880,10 +921,15 @@ export function asksTooMuchFromDisclosures(
 }
 
 export type CatalogTierFilter = "all" | "tier_a" | "tier_b" | "custom";
+export type CatalogRegistryFilter = "all" | RegistryJurisdiction | "multi";
+export type CatalogPriorityFilter = "all" | BrokerPriorityTier;
 
 export interface CatalogQueryOptions {
   query?: string;
   tier?: CatalogTierFilter;
+  registry?: CatalogRegistryFilter;
+  priority?: CatalogPriorityFilter;
+  familyId?: string;
   emailableOnly?: boolean;
   filterGenAi?: boolean;
   filterGeolocation?: boolean;
@@ -891,6 +937,9 @@ export interface CatalogQueryOptions {
   filterBiometrics?: boolean;
   filterExempt?: boolean;
   filterAsksTooMuch?: boolean;
+  filterBreached?: boolean;
+  filterChildData?: boolean;
+  filterCascade?: boolean;
   excludedOnly?: boolean;
   hideExcluded?: boolean;
   hideSkipped?: boolean;
@@ -908,14 +957,23 @@ export interface UnifiedCatalogItem {
   websites: string[];
   privacyUrl?: string;
   complianceEmail?: string;
-  contactKind: "live_adapter" | "role_email" | "privacy_portal" | "custom";
+  contactKind: "live_adapter" | "role_email" | "privacy_portal" | "directory_only" | "custom";
   searchCapability?: string;
   optOutCapability?: string;
   cppaBrokerId?: string;
+  registries?: RegistryJurisdiction[];
+  registryIds?: RegistryIds;
   tierAAdapterIds: string[];
   disclosures?: TierBBrokerDisclosures;
   regulated?: TierBRegulatedFlags;
   metrics?: TierBDeletionMetrics;
+  txDisclosures?: TexasDisclosures;
+  orRegistration?: OregonRegistration;
+  priorityTier?: BrokerPriorityTier;
+  parentFamilyId?: string;
+  parentFamilyName?: string;
+  cascadeSubsidiaryCount?: number;
+  tags?: string[];
   skipRecommendation: TierBSkipRecommendation;
   skipReason?: string;
   notes?: string;
@@ -939,12 +997,25 @@ export interface CatalogFacetCounts {
   lawEnforcement: number;
   biometrics: number;
   regulatedExempt: number;
+  ca: number;
+  tx: number;
+  or: number;
+  vt: number;
+  multiState: number;
+  critical: number;
+  high: number;
+  standard: number;
+  low: number;
+  breached: number;
+  childData: number;
+  cascadeHubs: number;
 }
 
 export interface CatalogQueryResult {
   catalogMeta: {
     source: string;
     sourceUrl: string;
+    sources: RegistrySourceSnapshot[];
     lastModified: string;
     isLocalOverride: boolean;
     californiaDropUrl: string;
@@ -977,19 +1048,31 @@ export function queryBrokerCatalog(
     if (!adapter) continue;
     const history = person?.brokerRunHistory[id];
     const exclusion = exclusionsById.get(id);
+    const websites = adapter.searchUrl ? [adapter.searchUrl] : [];
+    const cascadeFamily = matchCascadeFamily({
+      name: adapter.brokerName,
+      dba: adapter.legalEntityName ? [adapter.legalEntityName] : [],
+      websites,
+      privacyUrl: adapter.optOutUrl,
+    });
     allItems.push({
       brokerId: id,
       tier: "tier_a",
       name: adapter.brokerName,
       legalEntityName: adapter.legalEntityName,
       dba: [],
-      websites: adapter.searchUrl ? [adapter.searchUrl] : [],
+      websites,
       privacyUrl: adapter.optOutUrl,
       complianceEmail: adapter.complianceEmail,
       contactKind: "live_adapter",
       searchCapability: adapter.searchCapability,
       optOutCapability: adapter.optOutCapability,
       tierAAdapterIds: [id],
+      priorityTier: "critical",
+      ...(cascadeFamily
+        ? { parentFamilyId: cascadeFamily.id, parentFamilyName: cascadeFamily.name }
+        : {}),
+      tags: cascadeFamily ? ["people_search", "cascade_hub"] : ["people_search"],
       skipRecommendation: "none",
       excluded: Boolean(exclusion),
       ...(exclusion ? { exclusion } : {}),
@@ -1014,6 +1097,8 @@ export function queryBrokerCatalog(
       complianceEmail: custom.complianceEmail,
       contactKind: "custom",
       tierAAdapterIds: [],
+      priorityTier: "standard",
+      tags: [],
       skipRecommendation: "none",
       ...(custom.notes ? { notes: custom.notes } : {}),
       excluded: Boolean(exclusion),
@@ -1039,10 +1124,21 @@ export function queryBrokerCatalog(
       complianceEmail: entry.complianceEmail,
       contactKind: entry.contactKind,
       cppaBrokerId: entry.cppaBrokerId,
+      registries: entry.registries,
+      registryIds: entry.registryIds,
       tierAAdapterIds: entry.tierAAdapterIds,
       disclosures: entry.disclosures,
       regulated: entry.regulated,
       metrics: entry.metrics,
+      ...(entry.txDisclosures ? { txDisclosures: entry.txDisclosures } : {}),
+      ...(entry.orRegistration ? { orRegistration: entry.orRegistration } : {}),
+      priorityTier: entry.priorityTier,
+      ...(entry.parentFamilyId ? { parentFamilyId: entry.parentFamilyId } : {}),
+      ...(entry.parentFamilyName ? { parentFamilyName: entry.parentFamilyName } : {}),
+      ...(entry.cascadeSubsidiaryCount !== undefined
+        ? { cascadeSubsidiaryCount: entry.cascadeSubsidiaryCount }
+        : {}),
+      tags: entry.tags,
       skipRecommendation: entry.skipRecommendation,
       skipReason: entry.skipReason,
       excluded: Boolean(exclusion),
@@ -1066,13 +1162,37 @@ export function queryBrokerCatalog(
     lawEnforcement: allItems.filter((i) => i.disclosures?.sharedLawEnforcementNoSubpoena).length,
     biometrics: allItems.filter((i) => i.disclosures?.biometrics).length,
     regulatedExempt: allItems.filter((i) => hasAnyRegulatedFlag(i.regulated)).length,
+    ca: allItems.filter((i) => i.registries?.includes("ca")).length,
+    tx: allItems.filter((i) => i.registries?.includes("tx")).length,
+    or: allItems.filter((i) => i.registries?.includes("or")).length,
+    vt: allItems.filter((i) => i.registries?.includes("vt")).length,
+    multiState: allItems.filter((i) => (i.registries?.length ?? 0) >= 2).length,
+    critical: allItems.filter((i) => i.priorityTier === "critical").length,
+    high: allItems.filter((i) => i.priorityTier === "high").length,
+    standard: allItems.filter((i) => i.priorityTier === "standard").length,
+    low: allItems.filter((i) => i.priorityTier === "low").length,
+    breached: allItems.filter((i) => (i.txDisclosures?.securityBreaches ?? 0) > 0).length,
+    childData: allItems.filter((i) =>
+      Boolean(i.disclosures?.minors || i.txDisclosures?.dataOfKnownChild),
+    ).length,
+    cascadeHubs: allItems.filter((i) => Boolean(i.parentFamilyId)).length,
   };
 
   const q = options.query?.trim().toLowerCase() ?? "";
   const tier = options.tier ?? "all";
+  const registry = options.registry ?? "all";
+  const priority = options.priority ?? "all";
+  const familyFilter = options.familyId?.trim().toLowerCase() ?? "";
 
   const filtered = allItems.filter((item) => {
     if (tier !== "all" && item.tier !== tier) return false;
+    if (registry === "multi") {
+      if ((item.registries?.length ?? 0) < 2) return false;
+    } else if (registry !== "all") {
+      if (!item.registries?.includes(registry)) return false;
+    }
+    if (priority !== "all" && item.priorityTier !== priority) return false;
+    if (familyFilter && item.parentFamilyId?.toLowerCase() !== familyFilter) return false;
     if (options.emailableOnly && !item.complianceEmail) return false;
     if (options.excludedOnly && !item.excluded) return false;
     if (options.hideExcluded && item.excluded) return false;
@@ -1085,15 +1205,29 @@ export function queryBrokerCatalog(
     if (options.filterBiometrics && !item.disclosures?.biometrics) return false;
     if (options.filterExempt && !hasAnyRegulatedFlag(item.regulated)) return false;
     if (options.filterAsksTooMuch && !asksTooMuchFromDisclosures(item.disclosures)) return false;
+    if (options.filterBreached && (item.txDisclosures?.securityBreaches ?? 0) <= 0) return false;
+    if (
+      options.filterChildData &&
+      !item.disclosures?.minors &&
+      !item.txDisclosures?.dataOfKnownChild
+    ) {
+      return false;
+    }
+    if (options.filterCascade && !item.parentFamilyId) return false;
 
     if (q) {
       const haystack = [
         item.brokerId,
         item.cppaBrokerId ?? "",
+        item.registryIds?.tx ?? "",
+        item.registryIds?.or ?? "",
+        item.registryIds?.vt ?? "",
         item.name,
         item.legalEntityName ?? "",
+        item.parentFamilyName ?? "",
         ...item.dba,
         ...item.websites,
+        ...(item.tags ?? []),
         item.privacyUrl ?? "",
         item.complianceEmail ?? "",
       ]
@@ -1111,6 +1245,7 @@ export function queryBrokerCatalog(
     catalogMeta: {
       source: tierBSnapshot.source,
       sourceUrl: tierBSnapshot.sourceUrl,
+      sources: tierBSnapshot.sources ?? [],
       lastModified: tierBSnapshot.lastModified,
       isLocalOverride: Boolean(household?.tierBCatalogOverride),
       californiaDropUrl: CALIFORNIA_DROP_PORTAL_URL,
