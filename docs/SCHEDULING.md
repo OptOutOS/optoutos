@@ -157,3 +157,17 @@ guaranteed no-ops every run:
 optoutos schedule-run --store ./household.enc.json \
   --broker advancedbackgroundchecks --broker spokeo --broker usphonebook
 ```
+
+## Security & Threat Model (`keepRunningWhenLocked`)
+
+> **Plain-language RAM disclosure (Issue #114):** When `keepRunningWhenLocked: true` (the default) is active and your browser session idle-locks after `ABROGARE_SESSION_IDLE_MINUTES`, **Abrogare retains the vault unlock credential in Node.js process RAM** (the plaintext passphrase on local-file vaults, or the BWS secret handle on Bitwarden Secrets Manager vaults) so the armed background timer can decrypt, re-scan, and re-encrypt the vault on schedule.
+>
+> - **What idle auto-lock protects against:** walk-up browser / LAN UI access (all vault HTTP endpoints return `423 Locked` and require re-entering the passphrase).
+> - **What it does NOT protect against while armed:** a privileged local attacker with root/memory-dump access to the running Node.js process.
+> - **How to enforce strict RAM zeroing on idle:** set `keepRunningWhenLocked: false` in the Scheduler settings (or click the manual **Lock** button in the header), which immediately stops the timer and clears the unlock credential from process memory.
+
+| Trigger | Browser UI | Background scheduler | Unlock credential in RAM |
+|---|---|---|---|
+| **Manual Lock** button | Locked (`423`) | Stopped (`backgroundActive: false`) | **Cleared immediately** |
+| **Idle auto-lock** (`keepRunningWhenLocked: true`) | Locked (`423`) | Armed (`enabled: true`, `backgroundActive: true`, `nextTickAt` active) | **Retained in process RAM** until manual Lock or restart |
+| **Idle auto-lock** (`keepRunningWhenLocked: false`) | Locked (`423`) | Stopped (`enabled: false`, `backgroundActive: false`) | **Cleared immediately** |

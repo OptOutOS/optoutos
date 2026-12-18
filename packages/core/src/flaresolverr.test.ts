@@ -3,7 +3,10 @@ import {
   FlareSolverrClient,
   FlareSolverrError,
   DEFAULT_FLARESOLVERR_TIMEOUT_MS,
+  MIN_FLARESOLVERR_TIMEOUT_MS,
+  MAX_FLARESOLVERR_TIMEOUT_MS,
   FLARESOLVERR_HTTP_GRACE_MS,
+  clampFlareSolverrTimeoutMs,
   getFlareSolverrTimeoutFromEnv,
 } from "./flaresolverr.js";
 import { AdvancedBackgroundChecksAdapter } from "./brokers/advancedbackgroundchecks.js";
@@ -160,5 +163,40 @@ describe("FlareSolverr / Byparr client resilience", () => {
     expect(capturedSignal).toBeDefined();
     expect(capturedSignal?.aborted).toBe(true);
     expect(elapsedMs).toBeLessThan(2000);
+  });
+
+  it("clamps per-broker solverTimeoutMs overrides into [10_000, 300_000] ms and forwards them in request.get (Issue #112)", async () => {
+    expect(MIN_FLARESOLVERR_TIMEOUT_MS).toBe(10_000);
+    expect(MAX_FLARESOLVERR_TIMEOUT_MS).toBe(300_000);
+    expect(clampFlareSolverrTimeoutMs(500)).toBe(10_000);
+    expect(clampFlareSolverrTimeoutMs(150_000)).toBe(150_000);
+    expect(clampFlareSolverrTimeoutMs(999_999)).toBe(300_000);
+    expect(clampFlareSolverrTimeoutMs(Number.NaN)).toBe(DEFAULT_FLARESOLVERR_TIMEOUT_MS);
+
+    const capturedBodies: Array<{ maxTimeout?: number }> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as { maxTimeout?: number });
+      return new Response(
+        JSON.stringify({
+          status: "ok",
+          solution: {
+            url: "https://www.mylife.com/pub-multisearch.pubview",
+            status: 200,
+            headers: {},
+            response: "<html><body>ok</body></html>",
+            cookies: [],
+            userAgent: "Mozilla/5.0",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    const client = new FlareSolverrClient("http://127.0.0.1:8191");
+    await client.solve("https://www.mylife.com/pub-multisearch.pubview", 150_000);
+    await client.solve("https://www.mylife.com/pub-multisearch.pubview", 1_000);
+    await client.solve("https://www.mylife.com/pub-multisearch.pubview", 500_000);
+
+    expect(capturedBodies.map((b) => b.maxTimeout)).toEqual([150_000, 10_000, 300_000]);
   });
 });

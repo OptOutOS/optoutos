@@ -930,8 +930,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       registeredBrokersCount: listBrokerIds().length,
       tierBCatalogCount: loadBundledTierBCatalog().recordCount,
       activeRunId,
-      scheduler: unlocked
-        ? {
+      scheduler: (() => {
+        if (unlocked) {
+          return {
             enabled: schedState.enabled,
             running: schedState.running,
             backgroundActive: false,
@@ -942,19 +943,38 @@ export function buildServer(options: WebServerOptions = {}): Hono {
             nextTickAt: schedState.nextTickAt,
             lastOutcome: schedState.lastTick?.outcome ?? null,
             lastCompletedAt: schedState.lastTick?.completedAt ?? null,
-          }
-        : {
-            enabled: false,
-            running: false,
-            backgroundActive: backgroundSchedulerArmed,
+          };
+        }
+        // Issue #113: While UI is idle-locked and background scheduler remains armed,
+        // return real non-PII schedule state (enabled, running, nextTickAt, lastOutcome)
+        // instead of false enabled:false / nextTickAt:null.
+        if (backgroundSchedulerArmed) {
+          return {
+            enabled: schedState.enabled,
+            running: schedState.running,
+            backgroundActive: true,
             keepRunningWhenLocked: effective.scheduler.keepRunningWhenLocked,
-            tickIntervalMinutes: effective.scheduler.tickIntervalMinutes,
-            recheckIntervalDays: effective.scheduler.recheckIntervalDays,
-            syncImapReplies: effective.scheduler.syncImapReplies,
-            nextTickAt: null,
-            lastOutcome: null,
-            lastCompletedAt: null,
-          },
+            tickIntervalMinutes: schedState.tickIntervalMinutes,
+            recheckIntervalDays: schedState.recheckIntervalDays,
+            syncImapReplies: schedState.syncImapReplies,
+            nextTickAt: schedState.nextTickAt,
+            lastOutcome: schedState.lastTick?.outcome ?? null,
+            lastCompletedAt: schedState.lastTick?.completedAt ?? null,
+          };
+        }
+        return {
+          enabled: false,
+          running: false,
+          backgroundActive: false,
+          keepRunningWhenLocked: effective.scheduler.keepRunningWhenLocked,
+          tickIntervalMinutes: effective.scheduler.tickIntervalMinutes,
+          recheckIntervalDays: effective.scheduler.recheckIntervalDays,
+          syncImapReplies: effective.scheduler.syncImapReplies,
+          nextTickAt: null,
+          lastOutcome: null,
+          lastCompletedAt: null,
+        };
+      })(),
     });
   });
 

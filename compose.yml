@@ -107,6 +107,11 @@ services:
       LOG_HTML: "false"
       BROWSER_WAIT_TIMEOUT: "5"
       TZ: ${TZ:-UTC}
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
 
   byparr:
     # Optional Camoufox/Firefox-based drop-in replacement for FlareSolverr /v1
@@ -129,6 +134,11 @@ services:
       # PRIVACY: Keep LOG_LEVEL at error so search URLs containing PII are not logged.
       LOG_LEVEL: ${BYPARR_LOG_LEVEL:-error}
       TZ: ${TZ:-UTC}
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
 
 volumes:
   abrogare-data:

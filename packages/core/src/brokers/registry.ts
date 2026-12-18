@@ -59,6 +59,12 @@ function buildRegistry(): Map<string, () => BrokerAdapter> {
 
 const registry = buildRegistry();
 
+export const LIVE_SEARCH_CAPABILITIES = new Set([
+  "working",
+  "requires_flaresolverr",
+  "requires_turnstile_solver",
+] as const);
+
 export function listBrokerIds(): string[] {
   return Array.from(registry.keys()).sort();
 }
@@ -69,4 +75,14 @@ export function getBrokerAdapter(brokerId: string): BrokerAdapter | undefined {
 
 export function listBrokerAdapters(): BrokerAdapter[] {
   return listBrokerIds().map((id) => registry.get(id)!());
+}
+
+/**
+ * Canonical list of all live-searchable Tier A broker IDs (`working`,
+ * `requires_flaresolverr`, and `requires_turnstile_solver` — Issue #123).
+ */
+export function listLiveSearchableBrokerIds(): string[] {
+  return listBrokerAdapters()
+    .filter((a) => LIVE_SEARCH_CAPABILITIES.has(a.searchCapability as never))
+    .map((a) => a.brokerId);
 }

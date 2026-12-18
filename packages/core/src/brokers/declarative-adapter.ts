@@ -832,7 +832,10 @@ export class DeclarativeBrokerAdapter implements BrokerAdapter {
     }
 
     try {
-      const solution = await solver.solve(targetUrl);
+      const solution =
+        this.spec.solverTimeoutMs !== undefined
+          ? await solver.solve(targetUrl, this.spec.solverTimeoutMs)
+          : await solver.solve(targetUrl);
       const html = solution.response ?? "";
       if (isExplicitRateLimitResponse(solution.status, html)) {
         throw new SearchBlockedError(

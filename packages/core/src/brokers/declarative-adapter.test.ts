@@ -7,7 +7,12 @@ import {
   parseDeclarativeSearchHtml,
 } from "./declarative-adapter.js";
 import { TIER_A_DECLARATIVE_SPECS } from "./declarative/tier-a-specs.js";
-import { getBrokerAdapter, listBrokerAdapters, listBrokerIds } from "./registry.js";
+import {
+  getBrokerAdapter,
+  listBrokerAdapters,
+  listBrokerIds,
+  listLiveSearchableBrokerIds,
+} from "./registry.js";
 import { SearchBlockedError } from "./types.js";
 
 function findSpec(id: string) {
@@ -29,6 +34,16 @@ describe("Declarative Tier A Adapter Engine (Spec 014)", () => {
       (a) => a.searchCapability === "working" || a.searchCapability === "requires_flaresolverr",
     );
     expect(liveSearchable).toHaveLength(21);
+
+    // Issue #123: Canonical live-searchable broker list includes requires_turnstile_solver (infotracer) -> 22 brokers
+    const allLiveSearchableIds = listLiveSearchableBrokerIds();
+    expect(allLiveSearchableIds).toHaveLength(22);
+    expect(allLiveSearchableIds).toContain("infotracer");
+
+    // Issue #112: Known-slow Turnstile brokers configure an explicit 150s per-broker solver timeout
+    expect(findSpec("mylife").solverTimeoutMs).toBe(150_000);
+    expect(findSpec("smartbackgroundchecks").solverTimeoutMs).toBe(150_000);
+    expect(findSpec("usapeoplesearch").solverTimeoutMs).toBe(150_000);
 
     const withComplianceEmail = adapters.filter((a) => Boolean(a.complianceEmail));
     expect(withComplianceEmail).toHaveLength(41);
@@ -382,6 +397,42 @@ describe("Declarative Tier A Adapter Engine (Spec 014)", () => {
             f === "emails",
         ),
       ).toBe(true);
+    }
+  });
+
+  it("Issue #112: forwards per-broker solverTimeoutMs (150_000 ms) from DeclarativeBrokerAdapter to FlareSolverrClient", async () => {
+    const { setRuntimeFlareSolverrConfig } = await import("../flaresolverr.js");
+    const { setRuntimeBuiltinSolverConfig } = await import("../builtin-solver.js");
+    setRuntimeBuiltinSolverConfig({ enabled: false });
+    setRuntimeFlareSolverrConfig({ url: "http://127.0.0.1:8191", timeoutMs: 90_000 });
+    const capturedBodies: Array<{ maxTimeout?: number }> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as { maxTimeout?: number });
+      return new Response(
+        JSON.stringify({
+          status: "ok",
+          solution: {
+            url: "https://www.mylife.com/pub-multisearch.pubview",
+            status: 200,
+            headers: {},
+            response: "<html><body>No results found</body></html>",
+            cookies: [],
+            userAgent: "Mozilla/5.0",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    try {
+      const mylifeAdapter = createDeclarativeBrokerAdapter(findSpec("mylife"));
+      const dummyPage = {} as unknown as Page;
+      await mylifeAdapter.search(dummyPage, { firstName: "Jane", lastName: "Example" });
+      expect(capturedBodies).toHaveLength(1);
+      expect(capturedBodies[0]?.maxTimeout).toBe(150_000);
+    } finally {
+      fetchSpy.mockRestore();
+      setRuntimeFlareSolverrConfig(null);
+      setRuntimeBuiltinSolverConfig(null);
     }
   });
 });

@@ -265,6 +265,7 @@ const RAW_TIER_A_DECLARATIVE_SPECS: readonly DeclarativeBrokerSpec[] = [
     method: "form",
     searchTransport: "challenge_solver",
     searchCapability: "requires_flaresolverr",
+    solverTimeoutMs: 150_000,
     searchCapabilityReason:
       "Cloudflare JS challenge solved automatically via built-in Patchright solver (live-verified 2026-12-17).",
     optOutCapability: "manual_captcha",
@@ -334,6 +335,7 @@ const RAW_TIER_A_DECLARATIVE_SPECS: readonly DeclarativeBrokerSpec[] = [
     method: "form",
     searchTransport: "challenge_solver",
     searchCapability: "requires_flaresolverr",
+    solverTimeoutMs: 150_000,
     searchCapabilityReason:
       "Cloudflare JS challenge solved automatically via built-in Patchright solver (live-verified 2026-12-17).",
     optOutCapability: "manual_captcha",
@@ -366,6 +368,7 @@ const RAW_TIER_A_DECLARATIVE_SPECS: readonly DeclarativeBrokerSpec[] = [
     method: "form",
     searchTransport: "challenge_solver",
     searchCapability: "requires_flaresolverr",
+    solverTimeoutMs: 150_000,
     searchCapabilityReason:
       "Cloudflare JS challenge solved automatically via built-in Patchright solver (live-verified 2026-12-17).",
     optOutCapability: "manual_captcha",
