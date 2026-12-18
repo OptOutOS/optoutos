@@ -44,6 +44,7 @@ import {
   resetTierBCatalogOverride,
   listJurisdictions,
   getJurisdiction,
+  isJurisdictionInForce,
   resolveJurisdiction,
   computeStatutoryDeadlines,
   getActiveDropCycleDays,
@@ -1059,7 +1060,10 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       people: unifiedPeople,
       brokers,
       compliance,
-      jurisdictions: listJurisdictions(),
+      jurisdictions: listJurisdictions().map((j) => ({
+        ...j,
+        inForce: isJurisdictionInForce(j, nowDate),
+      })),
       recentActivity,
       emailTransport: {
         smtpConfigured: Boolean(
@@ -2471,8 +2475,17 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const gen = unlockGeneration;
 
     const jurisdictionParam = c.req.query("jurisdictionId");
-    if (jurisdictionParam && !getJurisdiction(jurisdictionParam)) {
-      return c.json({ error: "Unknown jurisdictionId." }, 400);
+    if (jurisdictionParam) {
+      const explicit = getJurisdiction(jurisdictionParam);
+      if (!explicit) return c.json({ error: "Unknown jurisdictionId." }, 400);
+      if (!isJurisdictionInForce(explicit)) {
+        return c.json(
+          {
+            error: `${explicit.statuteName} takes effect on ${explicit.effectiveDate} and is not yet in force.`,
+          },
+          400,
+        );
+      }
     }
 
     let household: Household;
@@ -3059,7 +3072,13 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   app.get("/api/jurisdictions", (c) => {
     const ctx = resolveHouseholdContext();
     if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
-    return c.json({ jurisdictions: listJurisdictions() });
+    const now = new Date();
+    return c.json({
+      jurisdictions: listJurisdictions().map((j) => ({
+        ...j,
+        inForce: isJurisdictionInForce(j, now),
+      })),
+    });
   });
 
   app.get("/api/brokers/directory", async (c) => {
@@ -3447,8 +3466,18 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     }
 
     if (body.jurisdictionId !== undefined) {
-      if (typeof body.jurisdictionId !== "string" || !getJurisdiction(body.jurisdictionId)) {
+      const explicit =
+        typeof body.jurisdictionId === "string" ? getJurisdiction(body.jurisdictionId) : undefined;
+      if (!explicit) {
         return c.json({ error: "Unknown jurisdictionId." }, 400);
+      }
+      if (!isJurisdictionInForce(explicit)) {
+        return c.json(
+          {
+            error: `${explicit.statuteName} takes effect on ${explicit.effectiveDate} and is not yet in force.`,
+          },
+          400,
+        );
       }
       if (body.jurisdictionId === "us-ca" && !isCaliforniaResident(person.addresses)) {
         return c.json(
@@ -3668,8 +3697,18 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         }
       }
       if (body.jurisdictionId !== undefined) {
-        if (typeof body.jurisdictionId !== "string" || !getJurisdiction(body.jurisdictionId)) {
+        const explicit =
+          typeof body.jurisdictionId === "string" ? getJurisdiction(body.jurisdictionId) : undefined;
+        if (!explicit) {
           return c.json({ error: "Unknown jurisdictionId." }, 400);
+        }
+        if (!isJurisdictionInForce(explicit)) {
+          return c.json(
+            {
+              error: `${explicit.statuteName} takes effect on ${explicit.effectiveDate} and is not yet in force.`,
+            },
+            400,
+          );
         }
       }
     }
@@ -3882,6 +3921,21 @@ export function buildServer(options: WebServerOptions = {}): Hono {
 
       const person = household.people.find((entry) => entry.id === personId);
       if (!person) return c.json({ error: "Person not found." }, 404);
+      if (body.jurisdictionId !== undefined) {
+        const explicit =
+          typeof body.jurisdictionId === "string" ? getJurisdiction(body.jurisdictionId) : undefined;
+        if (!explicit) {
+          return c.json({ error: "Unknown jurisdictionId." }, 400);
+        }
+        if (!isJurisdictionInForce(explicit)) {
+          return c.json(
+            {
+              error: `${explicit.statuteName} takes effect on ${explicit.effectiveDate} and is not yet in force.`,
+            },
+            400,
+          );
+        }
+      }
       if (body.jurisdictionId === "us-ca" && !isCaliforniaResident(person.addresses)) {
         return c.json(
           {

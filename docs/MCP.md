@@ -59,9 +59,9 @@ With a local AES-256-GCM household store:
 
 If neither unlock env var is set, `abrogare-mcp` starts cleanly in locked mode where `abrogare_list_brokers` and `abrogare_get_system_status` remain available and vault tools fail closed with `vault_locked`.
 
-## Transport 2: Opt-In HTTPS Streamable HTTP (`POST /mcp`, for NAS / Docker)
+## Transport 2: Opt-In HTTPS Streamable HTTP (`POST /mcp`, for LAN / Docker)
 
-For remote/NAS deployments running `@abrogare/web`, an optional stateless Streamable HTTP MCP endpoint is available at `POST /mcp`. It is **OFF by default** (`404 Not Found`).
+For remote or LAN Docker deployments running `@abrogare/web`, an optional stateless Streamable HTTP MCP endpoint is available at `POST /mcp`. It is **OFF by default** (`404 Not Found`).
 
 ### Enabling `/mcp` Safely
 

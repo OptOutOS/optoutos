@@ -13,7 +13,7 @@
    - Ongoing infrastructure, domains, code signing, and CI costs are designed to be covered through voluntary community donations (**GitHub Sponsors**, **Liberapay**, **Open Collective** with optional 501(c)(3) fiscal sponsorship) and privacy-tech grants.
 2. **Zero-Knowledge by Architecture (Local-First Today, Client-Side E2EE Always):**
    - Abrogare servers **never** receive plaintext household PII, broker findings, or credentials.
-   - **Self-Hosted (Shipped Today):** Runs 100% locally via Docker, Synology NAS, or CLI with scrypt + AES-256-GCM encryption at rest, HTTPS in transit, and zero telemetry.
+   - **Self-Hosted (Shipped Today):** Runs 100% locally via Docker, Linux/home servers, or CLI with scrypt + AES-256-GCM encryption at rest, HTTPS in transit, and zero telemetry.
    - **Future Hosted Model (Hybrid Zero-Knowledge — Spec 017):** Rather than traditional server-side SaaS scraping (which forces the cloud operator to decrypt PII in RAM and triggers datacenter IP bans), Abrogare pairs a **1-click Desktop / Local Companion App** (running `packages/core` locally on the user's device and residential IP) with a **free Zero-Knowledge E2EE Cloud Sync & Signed Catalog Hub**. The hosted hub stores only client-side encrypted vault blobs and pushes daily signed broker-selector, registry, and ONNX model updates — costing pennies per thousand users while remaining mathematically zero-knowledge even under compromise or subpoena.
 3. **Anti-Enrichment & Observed-Only Disclosure (Non-Negotiable):**
    - Never submit a removal request to a searchable broker unless a local match clears `MATCH_CONFIDENCE_THRESHOLD` (`0.6`) and `MIN_EVIDENCE_WEIGHT` (`0.85`).

@@ -182,7 +182,7 @@ end-to-end verified removals on most brokers still remain ahead.
 ## Immediate next steps (in priority order, revised 2026-12-15)
 
 1. **First real, verified end-to-end removal submission (Issue `#8`)** —
-   redeploy to the NAS with the 4 new live-searchable adapters
+   redeploy to a self-hosted container with the 4 new live-searchable adapters
    (`peoplefinders`, `searchpeoplefree`, `truthfinder`, and
    `instantcheckmate`), search a real household profile to find a live
    listing, and verify the full search → ≥ 60% match → email deletion
@@ -190,7 +190,7 @@ end-to-end verified removals on most brokers still remain ahead.
 2. **Next search expansion wave (Turnstile-gated brokers)** — VoterRecords,
    TruePeopleSearch, FamilyTreeNow, SmartBackgroundChecks, and
    PeopleSearchNow serve Cloudflare Turnstile challenges; once a local
-   Turnstile solver or FlareSolverr is running on the NAS, probe and add
+   Turnstile solver or FlareSolverr is running alongside the container, probe and add
    their `search()` adapters via Lane 2 Spec-First SDD.
 3. **Live solver-backed DOM capture for InfoTracer and BeenVerified's
    13-state portal** — confirmed live on 2026-12-15 that InfoTracer's
