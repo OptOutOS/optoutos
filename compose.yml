@@ -101,7 +101,10 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      LOG_LEVEL: info
+      # PRIVACY: Keep LOG_LEVEL at error (never info/debug) and LOG_HTML=false so FlareSolverr
+      # never writes full broker search URLs (which contain household names/states) to container logs.
+      LOG_LEVEL: ${FLARESOLVERR_LOG_LEVEL:-error}
+      LOG_HTML: "false"
       BROWSER_WAIT_TIMEOUT: "5"
       TZ: ${TZ:-UTC}
 
@@ -123,7 +126,8 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      LOG_LEVEL: info
+      # PRIVACY: Keep LOG_LEVEL at error so search URLs containing PII are not logged.
+      LOG_LEVEL: ${BYPARR_LOG_LEVEL:-error}
       TZ: ${TZ:-UTC}
 
 volumes:
