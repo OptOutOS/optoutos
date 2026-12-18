@@ -7,6 +7,8 @@ import { runRemoval } from "./engine.js";
 import { orderAdaptersForSpacing, type BrokerThrottler } from "./throttler.js";
 import { isDue } from "../scheduling/scheduler.js";
 import type { JsonlRunLogger } from "../logging/run-logger.js";
+import type { BrokerVerificationRecord } from "../people/types.js";
+import { evaluateRemovalVerification } from "../verification/removal-verifier.js";
 
 export type BrokerRunResult = RemovalResult & { matchDetails?: MatchScoreResult };
 
@@ -104,7 +106,14 @@ export async function runBrokersForPerson(
   const profile = personToPiiProfile(person, household);
   const results: BrokerRunResult[] = [];
   const skippedBrokers: string[] = [];
-  const historyUpdates = new Map<string, { lastRunAt: string; lastStatus: BrokerRunResult["status"] }>();
+  const historyUpdates = new Map<
+    string,
+    {
+      lastRunAt: string;
+      lastStatus: BrokerRunResult["status"];
+      verification?: BrokerVerificationRecord;
+    }
+  >();
   let ranCount = 0;
   let skippedCount = 0;
   let errorCount = 0;
@@ -161,9 +170,15 @@ export async function runBrokersForPerson(
       errorCount++;
     }
 
+    const verificationEval = evaluateRemovalVerification({
+      previous: person.brokerRunHistory[adapter.brokerId],
+      result,
+    });
+
     historyUpdates.set(adapter.brokerId, {
       lastRunAt: result.timestamp,
       lastStatus: result.status,
+      ...(verificationEval.verification ? { verification: verificationEval.verification } : {}),
     });
     results.push(result);
 
@@ -199,6 +214,7 @@ export async function runBrokersForPerson(
           ...freshPerson.brokerRunHistory[brokerId],
           lastRunAt: update.lastRunAt,
           lastStatus: update.lastStatus,
+          ...(update.verification ? { verification: update.verification } : {}),
         };
       }
       await store.save(fresh);

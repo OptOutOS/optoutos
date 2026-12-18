@@ -13,6 +13,8 @@ export type NeedsYouSeverity = "critical" | "high" | "medium" | "low";
 
 export type NeedsYouCategory =
   | "overdue_deadline"
+  | "reappeared"
+  | "still_listed"
   | "confirmation_required"
   | "broker_pushback"
   | "match_review"
@@ -177,6 +179,8 @@ export function buildHouseholdDashboard(
   const needsYou: NeedsYouItem[] = [];
   const needsYouByCategory: Record<NeedsYouCategory, number> = {
     overdue_deadline: 0,
+    reappeared: 0,
+    still_listed: 0,
     confirmation_required: 0,
     broker_pushback: 0,
     match_review: 0,
@@ -248,6 +252,48 @@ export function buildHouseholdDashboard(
 
       const brokerName = resolveBrokerDisplayName(household, brokerId);
       const emailReq = history?.emailRequest;
+      const verification = history?.verification;
+
+      // Independent re-scan proof ALWAYS overrides broker self-reported "done_claimed".
+      if (verification?.state === "reappeared") {
+        pNeedsAction += 1;
+        pushNeedsYou({
+          id: `${person.id}:${brokerId}:reappeared`,
+          severity: "critical",
+          category: "reappeared",
+          personId: person.id,
+          personName,
+          brokerId,
+          brokerName,
+          title: `Listing reappeared after removal${verification.reappearanceCount > 1 ? ` (${verification.reappearanceCount}×)` : ""}`,
+          detail: `${brokerName} re-listed ${personName} after a previous verified removal. Re-submit deletion or export a regulator complaint packet.`,
+          ctaLabel: emailReq ? "Draft Follow-Up" : "Open Broker",
+          actionKind: emailReq ? "open_email_followup" : "open_broker",
+          occurredAt: verification.reappearedAt ?? verification.verifiedAt,
+          ...(emailReq ? { emailRef: emailReq.ref, emailState: emailReq.state } : {}),
+        });
+        continue;
+      }
+
+      if (verification?.state === "still_listed") {
+        pNeedsAction += 1;
+        pushNeedsYou({
+          id: `${person.id}:${brokerId}:still_listed`,
+          severity: "high",
+          category: "still_listed",
+          personId: person.id,
+          personName,
+          brokerId,
+          brokerName,
+          title: "Listing still live despite broker removal claim",
+          detail: `Live re-scan still finds ${personName} on ${brokerName} even though removal was claimed or submitted. Send a final notice or export a regulator complaint packet.`,
+          ctaLabel: emailReq ? "Draft Follow-Up" : "Open Broker",
+          actionKind: emailReq ? "open_email_followup" : "open_broker",
+          occurredAt: verification.verifiedAt,
+          ...(emailReq ? { emailRef: emailReq.ref, emailState: emailReq.state } : {}),
+        });
+        continue;
+      }
 
       if (emailReq) {
         if (TERMINAL_EMAIL_STATES.has(emailReq.state)) {
@@ -418,13 +464,26 @@ export function buildHouseholdDashboard(
         continue;
       }
 
-      // No email request — classify from last run status
+      // No email request — classify from independent verification or last run status
+      if (verification?.state === "verified_gone") {
+        pRemovedOrClear += 1;
+        continue;
+      }
+      if (verification?.state === "cascade_covered") {
+        pInProgress += 1;
+        continue;
+      }
+
       const lastStatus = history?.lastStatus;
-      if (lastStatus === "no_match_found") {
+      if (lastStatus === "no_match_found" || lastStatus === "already_absent") {
         pRemovedOrClear += 1;
       } else if (lastStatus === "submitted") {
         pInProgress += 1;
-      } else if (lastStatus === "matched" || lastStatus === "dry_run_match") {
+      } else if (
+        lastStatus === "matched" ||
+        lastStatus === "dry_run_match" ||
+        lastStatus === "dry_run_match_found"
+      ) {
         pNeedsAction += 1;
         pushNeedsYou({
           id: `${person.id}:${brokerId}:match_review`,
