@@ -175,10 +175,12 @@ jobs:
                 loadRecaptchaOnnxSession,
               } = await import("./packages/core/dist/index.js");
               const onnxSession = await loadRecaptchaOnnxSession();
-              if (!onnxSession || onnxSession.inputNames.length === 0) {
-                throw new Error("ONNX reCAPTCHA model session failed to load inside container.");
+              const syntheticTile = new Uint8Array(onnxSession.imgSize * onnxSession.imgSize * 3);
+              const probs = await onnxSession.classifyTiles([syntheticTile]);
+              if (!probs[0] || probs[0].length !== 12) {
+                throw new Error("ONNX reCAPTCHA CPU inference forward pass failed inside container.");
               }
-              console.log("ONNX reCAPTCHA CPU session loaded:", onnxSession.inputNames.join(","));
+              console.log("ONNX reCAPTCHA CPU inference verified:", onnxSession.modelPath, "classes=" + probs[0].length);
               if (!isBuiltinSolverAvailable()) {
                 throw new Error("Built-in solver reported unavailable inside container image.");
               }
