@@ -225,6 +225,33 @@ export function createAbrogareMcpServer(deps: AbrogareMcpDeps): McpServer {
         tierBCount: tierBCatalog.recordCount,
         tierBEmailableCount: tierBCatalog.entries.filter((e) => Boolean(e.complianceEmail)).length,
         tierBLastModified: tierBCatalog.lastModified,
+        stateCounts: {
+          ca: tierBCatalog.entries.filter((e) => e.registries.includes("ca")).length,
+          tx: tierBCatalog.entries.filter((e) => e.registries.includes("tx")).length,
+          or: tierBCatalog.entries.filter((e) => e.registries.includes("or")).length,
+          vt: tierBCatalog.entries.filter((e) => e.registries.includes("vt")).length,
+          multiState: tierBCatalog.entries.filter((e) => e.registries.length >= 2).length,
+        },
+        priorityCounts: {
+          critical: tierBCatalog.entries.filter((e) => e.priorityTier === "critical").length,
+          high: tierBCatalog.entries.filter((e) => e.priorityTier === "high").length,
+          standard: tierBCatalog.entries.filter((e) => e.priorityTier === "standard").length,
+          low: tierBCatalog.entries.filter((e) => e.priorityTier === "low").length,
+        },
+        breachedCount: tierBCatalog.entries.filter(
+          (e) => (e.txDisclosures?.securityBreaches ?? 0) > 0,
+        ).length,
+        childDataCount: tierBCatalog.entries.filter(
+          (e) => e.disclosures.minors || Boolean(e.txDisclosures?.dataOfKnownChild),
+        ).length,
+        cascadeHubCount: tierBCatalog.entries.filter((e) => Boolean(e.parentFamilyId)).length,
+        sources: (tierBCatalog.sources ?? []).map((src) => ({
+          state: src.state,
+          agency: src.agency,
+          status: src.status,
+          lastModified: src.lastModified,
+          rawRecordCount: src.rawRecordCount,
+        })),
         customBrokerCount: household ? (household.customBrokers?.length ?? 0) : null,
         excludedBrokerCount: household ? (household.excludedBrokers?.length ?? 0) : null,
       };

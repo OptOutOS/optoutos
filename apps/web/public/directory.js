@@ -86,6 +86,9 @@ export function initDirectoryView(deps) {
 
   const state = {
     tier: "all",
+    registry: "all",
+    priority: "all",
+    family: "",
     query: "",
     filters: new Set(),
     offset: 0,
@@ -192,7 +195,9 @@ export function initDirectoryView(deps) {
     if (catalogMeta) {
       const sourceLabel = catalogMeta.isLocalOverride
         ? `Local CSV override (${catalogMeta.lastModified})`
-        : `CalPrivacy snapshot (${catalogMeta.lastModified})`;
+        : catalogMeta.source === "abrogare-multi-state-registry-catalog"
+          ? `Multi-state snapshot (${catalogMeta.lastModified} · CA ${facets.ca} · TX ${facets.tx} · OR ${facets.or})`
+          : `CalPrivacy snapshot (${catalogMeta.lastModified})`;
       metaLabel.textContent = `${sourceLabel} · ${facets.emailable} emailable · ${facets.excluded} excluded`;
       const safeDrop = safeHttpsHref(catalogMeta.californiaDropUrl);
       if (safeDrop && dropLink) dropLink.href = safeDrop;
@@ -224,6 +229,9 @@ export function initDirectoryView(deps) {
   function buildDirectoryUrl() {
     const params = new URLSearchParams();
     params.set("tier", state.tier);
+    if (state.registry && state.registry !== "all") params.set("registry", state.registry);
+    if (state.priority && state.priority !== "all") params.set("priority", state.priority);
+    if (state.family) params.set("family", state.family);
     params.set("limit", String(PAGE_SIZE));
     params.set("offset", String(state.offset));
     if (state.query.trim()) params.set("q", state.query.trim());
@@ -276,9 +284,22 @@ export function initDirectoryView(deps) {
     } else if (item.tier === "custom") {
       titleRow.appendChild(makeBadge("Custom Broker", "sky"));
     } else {
-      titleRow.appendChild(
-        makeBadge(item.cppaBrokerId ? `CA #${item.cppaBrokerId}` : "CA Registry", "muted"),
-      );
+      const states = Array.isArray(item.registries) && item.registries.length > 0
+        ? item.registries
+        : ["ca"];
+      for (const st of states) {
+        const regId = item.registryIds?.[st] || (st === "ca" ? item.cppaBrokerId : "");
+        const label = st.toUpperCase();
+        titleRow.appendChild(
+          makeBadge(regId ? `${label} #${regId}` : `${label} Registry`, st === "ca" ? "muted" : "sky"),
+        );
+      }
+    }
+
+    if (item.priorityTier === "critical") {
+      titleRow.appendChild(makeBadge("Critical Priority", "danger"));
+    } else if (item.priorityTier === "high") {
+      titleRow.appendChild(makeBadge("High Priority", "amber"));
     }
 
     if (item.excluded) {
@@ -323,7 +344,10 @@ export function initDirectoryView(deps) {
     } else if (item.tier === "tier_b") {
       const portalNote = document.createElement("span");
       portalNote.className = "field-hint";
-      portalNote.textContent = "Privacy portal only (individual contact omitted)";
+      portalNote.textContent =
+        item.contactKind === "directory_only"
+          ? "Statutory directory listing (no public portal or role email filed)"
+          : "Privacy portal only (individual contact omitted)";
       contactRow.appendChild(portalNote);
     }
 
@@ -349,6 +373,37 @@ export function initDirectoryView(deps) {
       if (d.govIds) tagRow.appendChild(makeBadge("Gov IDs", "amber"));
       if (d.accountLogins) tagRow.appendChild(makeBadge("Account Logins", "danger"));
       if (d.minors) tagRow.appendChild(makeBadge("Minors Data", "danger"));
+    }
+    if (item.txDisclosures) {
+      if (item.txDisclosures.securityBreaches > 0) {
+        tagRow.appendChild(
+          makeBadge(
+            `TX Security Breach (${item.txDisclosures.securityBreaches})`,
+            "danger",
+            "Self-reported security breach under Texas Bus. & Com. Code Ch. 510",
+          ),
+        );
+      }
+      if (item.txDisclosures.dataOfKnownChild && !d?.minors) {
+        tagRow.appendChild(makeBadge("Known Child Data (TX)", "danger"));
+      }
+    }
+    if (item.parentFamilyId && item.parentFamilyName) {
+      const countSuffix =
+        typeof item.cascadeSubsidiaryCount === "number" && item.cascadeSubsidiaryCount > 1
+          ? ` (${item.cascadeSubsidiaryCount} entities)`
+          : "";
+      const famBtn = document.createElement("button");
+      famBtn.type = "button";
+      famBtn.className = "badge badge-sky";
+      famBtn.textContent = `Cascade: ${item.parentFamilyName}${countSuffix}`;
+      famBtn.title = "Click to filter directory to this parent-company cascade family";
+      famBtn.addEventListener("click", () => {
+        state.family = state.family === item.parentFamilyId ? "" : item.parentFamilyId;
+        state.offset = 0;
+        loadDirectory();
+      });
+      tagRow.appendChild(famBtn);
     }
     const metricsText = formatMetricsBadge(item.metrics);
     if (metricsText) tagRow.appendChild(makeBadge(metricsText, "muted"));
@@ -887,6 +942,24 @@ export function initDirectoryView(deps) {
     });
   }
 
+  const registrySelect = el("dir-registry-select");
+  if (registrySelect) {
+    registrySelect.addEventListener("change", () => {
+      state.registry = registrySelect.value || "all";
+      state.offset = 0;
+      loadDirectory();
+    });
+  }
+
+  const prioritySelect = el("dir-priority-select");
+  if (prioritySelect) {
+    prioritySelect.addEventListener("change", () => {
+      state.priority = prioritySelect.value || "all";
+      state.offset = 0;
+      loadDirectory();
+    });
+  }
+
   searchInput.addEventListener("input", () => {
     if (searchTimer !== null) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
@@ -935,6 +1008,11 @@ export function initDirectoryView(deps) {
     importSuccessEl.hidden = true;
     state.items = [];
     state.totalMatched = 0;
+    state.registry = "all";
+    state.priority = "all";
+    state.family = "";
+    if (registrySelect) registrySelect.value = "all";
+    if (prioritySelect) prioritySelect.value = "all";
     listEl.replaceChildren();
     errorEl.hidden = true;
   }
