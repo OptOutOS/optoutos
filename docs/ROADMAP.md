@@ -1,13 +1,16 @@
 # Roadmap
 
 Where Abrogare actually stands, and what's next. Updated 2026-12-17
-(PRs #62–#100 + Specs `005`–`012` — SAST/Gitleaks/Trivy/CodeQL
+(PRs #62–#103 + Specs `005`–`013` — SAST/Gitleaks/Trivy/CodeQL
 `security-extended` hardening, automated TLS SMTP/IMAPS email transport,
 built-in `patchright` Cloudflare & Turnstile solver, per-broker request
 throttling and cooldowns, Tier 1 PII-free MCP server (`stdio` + opt-in TLS
-Streamable HTTP, Spec `004`), Two-Tier Broker Catalog with 625 official
-CalPrivacy Data Broker Registry entries + encrypted custom brokers &
-exclusions (Spec `005`), built-in opt-in recurring scheduler (Spec `006`),
+Streamable HTTP, Spec `004`), Two-Tier Multi-State Broker Catalog with **749**
+official US Data Broker Registry entries fused clean-room from CA CPPA (`625`),
+TX SOS (`433`), & OR DFR (`399`) + VT Act 138 (`2027-01-01`) parser hook,
+deterministic priority tiers, TX breach/child-data flags, verified parent-company
+cascade families, and encrypted custom brokers & exclusions (Specs `005`/`013`),
+built-in opt-in recurring scheduler (Spec `006`),
 first-class CalPrivacy / CPPA & California Delete Act compliance
 (`docs/PRIVACY_COMPLIANCE.md`, Spec `007`), former/maiden-name aliases
 (Spec `008`), Privacy Command Dashboard & Needs You Inbox (Spec `009`),
@@ -16,8 +19,8 @@ Gate (Spec `011`), Built-In Local ONNX reCAPTCHA v2 Solver & Optional FOSS
 Sidecar (`onnxruntime-node` + SHA-256-pinned 14-class tile classifier,
 Spec `012`), 15-competitor benchmark (`docs/COMPETITIVE_BENCHMARK.md`),
 FOSS Zero-Knowledge Vision (`docs/VISION.md`), and repo-native AI SDLC /
-Spec-First SDD harness; **Spec `013` — Multi-State Statutory Registry Fusion
-(CA + OR + TX + VT) & Clean-Room Master Catalog — queued next**).
+Spec-First SDD harness; **Spec `014` — Declarative Tier A Adapter Expansion
+(`16` → `45+` People-Search Sites) — queued next**).
 This is an honesty document, not a marketing one — see "MVP definition"
 below for what still separates pre-alpha from a v0.1 release.
 
@@ -29,14 +32,17 @@ transport)** is the releasable core loop. Automated web-form opt-out
 submission is a bonus, not a v0.1 release blocker. Concretely:
 
 - [x] Real working `search()` for **at least half** (6+/12) of the original
-      target brokers — ✅ **10/16 live-searchable out of the box** (6/12 from
-      the original shortlist plus 4 new adapters added in Spec `002`), now
-      backed by the **built-in on-demand `patchright` Cloudflare & Turnstile
-      solver** (Spec `003`, default ON with zero external sidecar containers;
-      external `FLARESOLVERR_URL` / `TURNSTILE_SOLVER_URL` remain optional
-      overrides): `advancedbackgroundchecks`, `beenverified`, `instantcheckmate`,
-      `intelius`, `peoplefinders`, `searchpeoplefree`, `spokeo`, `thatsthem`,
-      `truthfinder`, and `usphonebook` (plus `infotracer` Turnstile-backed path).
+      target brokers — ✅ **21/47 Tier A adapters live-searchable out of the box**
+      (10 hand-crafted + 11 live-verified declarative adapters added in Spec `014`),
+      backed by Playwright and the **built-in on-demand `patchright` Cloudflare &
+      Turnstile solver** (Spec `003`, default ON with zero external sidecar
+      containers; external `FLARESOLVERR_URL` / `TURNSTILE_SOLVER_URL` remain
+      optional overrides): `addresses`, `advancedbackgroundchecks`, `allpeople`,
+      `anywho`, `beenverified`, `cyberbackgroundchecks`, `freepeopledirectory`,
+      `instantcheckmate`, `intelius`, `mylife`, `peoplefinders`,
+      `searchpeoplefree`, `smartbackgroundchecks`, `spokeo`, `thatsthem`,
+      `truthfinder`, `usapeoplesearch`, `usphonebook`, `ussearch`, `veripages`,
+      and `zabasearch` (plus `infotracer` Turnstile-backed path).
 - [ ] At least one **successful, verified, real removal submission** end to
       end (Issue `#8`; currently **zero** — the email deletion workflow has
       been verified through drafting, SMTP/IMAPS transport, reply triage, and
@@ -44,7 +50,7 @@ submission is a bonus, not a v0.1 release blocker. Concretely:
       holding a real household record to verify end to end).
 - [x] Email-based removal path built — ✅ done (2026-12-14, Round 15 +
       PR `#63` automated SMTP/IMAPS transport; Issue `#9` closed). Verified
-      compliance emails on **13/16 registered adapters**, 25 privacy-law
+      compliance emails on **41/47 registered Tier A adapters**, 25 privacy-law
       jurisdictions + California DROP, ≥60% match-gated deletion and
       follow-up letter drafting (manual `mailto:` / Copy with zero
       credentials required, plus optional zero-dependency TLS-enforced SMTP

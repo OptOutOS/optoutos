@@ -656,6 +656,9 @@ describe("BuiltinBrowserSolver.solveRecaptcha & resolveRecaptchaSolver (Spec 012
     expect(dockerfile).toContain("164a4935030fe88cb6b7d56abe06b6572d1a85a7fcbecc4a7edeff4b166d987d");
     expect(dockerfile).toContain("sha256sum -c");
     expect(dockerfile).toContain("ABROGARE_RECAPTCHA_MODEL_PATH=/app/models/recaptcha_cls_s.onnx");
+    const flaresolverrIdx = compose.indexOf("  flaresolverr:");
+    expect(flaresolverrIdx).toBeGreaterThan(0);
+    expect(compose.slice(0, flaresolverrIdx)).toContain("TZ: ${TZ:-UTC}");
     expect(compose).toContain("ABROGARE_RECAPTCHA_SOLVER_URL");
     expect(compose).toContain("ABROGARE_RECAPTCHA_AUTO_DOWNLOAD");
     expect(compose).toContain("internal: true");

@@ -316,9 +316,26 @@ describe("Abrogare Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
         const listRes = await client.callTool({ name: "abrogare_list_brokers", arguments: {} });
         expect(listRes.isError).not.toBe(true);
         const listJson = JSON.parse((listRes.content as Array<{ text: string }>)[0].text) as {
-          catalogSummary: { tierACount: number; tierBCount: number; customCount: number; excludedCount: number };
+          catalogSummary: {
+            tierACount: number;
+            tierBCount: number;
+            stateCounts: { ca: number; tx: number; or: number; vt: number; multiState: number };
+            priorityCounts: { critical: number; high: number; standard: number; low: number };
+            breachedCount: number;
+            childDataCount: number;
+            cascadeHubCount: number;
+            sources: Array<{ state: string; status: string }>;
+          };
         };
-        expect(listJson.catalogSummary.tierBCount).toBe(625);
+        // Spec 013 AC-8: PII-free multi-state & priority facets exposed on abrogare_list_brokers
+        expect(listJson.catalogSummary.tierBCount).toBe(749);
+        expect(listJson.catalogSummary.stateCounts.ca).toBe(625);
+        expect(listJson.catalogSummary.stateCounts.tx).toBeGreaterThan(400);
+        expect(listJson.catalogSummary.stateCounts.or).toBeGreaterThan(390);
+        expect(listJson.catalogSummary.stateCounts.multiState).toBeGreaterThan(400);
+        expect(listJson.catalogSummary.priorityCounts.critical).toBeGreaterThan(40);
+        expect(listJson.catalogSummary.breachedCount).toBeGreaterThanOrEqual(5);
+        expect(listJson.catalogSummary.sources.map((s) => s.state)).toEqual(["ca", "tx", "or", "vt"]);
 
         await logger.record({
           personId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -412,7 +429,7 @@ describe("Abrogare Tier 1 PII-free MCP Server (Spec 004 AC-1..AC-4)", () => {
         });
         // Spokeo was excluded right above, so duePairsCount excludes spokeo (strictly > 0 and < brokerCount)
         expect(schedDashJson.scheduler.duePairsCount).toBeGreaterThan(0);
-        expect(schedDashJson.scheduler.duePairsCount).toBeLessThan(16);
+        expect(schedDashJson.scheduler.duePairsCount).toBeLessThan(47);
       } finally {
         await close();
       }

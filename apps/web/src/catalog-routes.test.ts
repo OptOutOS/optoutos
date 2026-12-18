@@ -107,8 +107,8 @@ describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", ()
       registeredBrokersCount: number;
       tierBCatalogCount: number;
     };
-    expect(statusJson.registeredBrokersCount).toBe(16);
-    expect(statusJson.tierBCatalogCount).toBe(625);
+    expect(statusJson.registeredBrokersCount).toBe(47);
+    expect(statusJson.tierBCatalogCount).toBe(749);
 
     const cookie = await unlockApp(app);
 
@@ -117,21 +117,69 @@ describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", ()
     });
     expect(dirRes.status).toBe(200);
     const dir = (await dirRes.json()) as {
-      facets: { tierA: number; tierB: number; custom: number; genAi: number };
+      facets: {
+        tierA: number;
+        tierB: number;
+        custom: number;
+        genAi: number;
+        ca: number;
+        tx: number;
+        or: number;
+        breached: number;
+      };
       totalMatched: number;
       items: Array<{ brokerId: string; tier: string }>;
     };
-    expect(dir.facets.tierA).toBe(16);
-    expect(dir.facets.tierB).toBe(625);
+    expect(dir.facets.tierA).toBe(47);
+    expect(dir.facets.tierB).toBe(749);
     expect(dir.facets.custom).toBe(0);
+    expect(dir.facets.ca).toBe(625);
+    expect(dir.facets.tx).toBeGreaterThan(400);
+    expect(dir.facets.or).toBeGreaterThan(390);
+    expect(dir.facets.breached).toBeGreaterThanOrEqual(5);
     expect(dir.facets.genAi).toBeGreaterThan(20);
-    expect(dir.totalMatched).toBe(641);
+    expect(dir.totalMatched).toBe(796);
     expect(dir.items).toHaveLength(20);
+
+    // Spec 013 AC-7: multi-state, priority, breach, child-data, & cascade family filters + HTTP 400 validation
+    const breachedRes = await app.request("/api/brokers/directory?registry=tx&breached=1", {
+      headers: { cookie },
+    });
+    expect(breachedRes.status).toBe(200);
+    const breachedJson = (await breachedRes.json()) as { totalMatched: number };
+    expect(breachedJson.totalMatched).toBeGreaterThanOrEqual(5);
+
+    const cascadeRes = await app.request("/api/brokers/directory?family=peopleconnect&cascade=1", {
+      headers: { cookie },
+    });
+    expect(cascadeRes.status).toBe(200);
+    const cascadeJson = (await cascadeRes.json()) as { totalMatched: number };
+    expect(cascadeJson.totalMatched).toBeGreaterThanOrEqual(3);
 
     const badTier = await app.request("/api/brokers/directory?tier=bogus", {
       headers: { cookie },
     });
     expect(badTier.status).toBe(400);
+    const badRegistry = await app.request("/api/brokers/directory?registry=mars", {
+      headers: { cookie },
+    });
+    expect(badRegistry.status).toBe(400);
+    const badPriority = await app.request("/api/brokers/directory?priority=ultra", {
+      headers: { cookie },
+    });
+    expect(badPriority.status).toBe(400);
+    const badFamily = await app.request("/api/brokers/directory?family=../../etc", {
+      headers: { cookie },
+    });
+    expect(badFamily.status).toBe(400);
+    const badLimit = await app.request("/api/brokers/directory?limit=12junk", {
+      headers: { cookie },
+    });
+    expect(badLimit.status).toBe(400);
+    const badOffset = await app.request("/api/brokers/directory?offset=1.5", {
+      headers: { cookie },
+    });
+    expect(badOffset.status).toBe(400);
   });
 
   it("AC-4, AC-6, AC-7: supports custom brokers CRUD, exclusions, fail-closed registry drafting, SMTP send, IMAP sync, and CSV import/reset", async () => {
@@ -352,7 +400,7 @@ describe("Two-Tier Broker Catalog Web API (Spec 005 AC-4, AC-5, AC-6, AC-7)", ()
     });
     expect(resetRes.status).toBe(200);
     const resetJson = (await resetRes.json()) as { recordCount: number };
-    expect(resetJson.recordCount).toBe(625);
+    expect(resetJson.recordCount).toBe(749);
 
     // 8. AC-7: Excluded Tier A broker rejected with 409 when explicitly targeted in /runs or /email-draft
     const exclTierARes = await app.request("/api/brokers/exclusions/spokeo", {

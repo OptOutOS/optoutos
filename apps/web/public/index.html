@@ -122,7 +122,7 @@
       <span class="dot-sep">·</span>
       <span>Search-only default</span>
       <span class="dot-sep">·</span>
-      <span id="unlock-broker-count">16 live adapters · 625 registry brokers</span>
+      <span id="unlock-broker-count">47 Tier A adapters · 749 multi-state registry brokers</span>
     </div>
   </div>
 
@@ -160,12 +160,12 @@
         <button id="nav-brokers" type="button" class="nav-item" data-nav="brokers">
           <span class="nav-icon" data-icon="radar"></span>
           <span class="nav-text">Brokers &amp; Runs</span>
-          <span id="nav-count-brokers" class="nav-badge">16</span>
+          <span id="nav-count-brokers" class="nav-badge">47</span>
         </button>
         <button id="nav-directory" type="button" class="nav-item" data-nav="directory">
           <span class="nav-icon" data-icon="book"></span>
           <span class="nav-text">Broker Directory</span>
-          <span id="nav-count-directory" class="nav-badge">641</span>
+          <span id="nav-count-directory" class="nav-badge">796</span>
         </button>
         <button id="nav-relationships" type="button" class="nav-item" data-nav="relationships">
           <span class="nav-icon" data-icon="link"></span>
@@ -215,7 +215,7 @@
           <div id="status-brokers" class="status-row">
             <span class="status-dot dot-sky"></span>
             <span class="status-name">Adapters</span>
-            <span class="status-val">16 live · 625 dir</span>
+            <span class="status-val">47 Tier A · 749 dir</span>
           </div>
           <div id="status-scheduler" class="status-row">
             <span class="status-dot dot-muted"></span>
@@ -730,7 +730,7 @@
         <header class="page-header">
           <div>
             <h1 class="page-title">Broker Directory</h1>
-            <p class="page-subtitle">Browse 16 live-search adapters, 625 California Data Broker Registry entries, and your private custom brokers.</p>
+            <p class="page-subtitle">Browse 47 Tier A people-search adapters, 749 official multi-state Data Broker Registry entries (CA · TX · OR + VT 2027), and your private custom brokers.</p>
           </div>
           <div class="page-actions">
             <label for="dir-person-select" class="sr-only">Active household member</label>
@@ -762,18 +762,38 @@
           <div class="dir-tabs" role="tablist" aria-label="Broker catalog tiers">
             <button type="button" class="dir-tab active" data-dir-tier="all" role="tab" aria-selected="true">All <span id="dir-count-all" class="nav-badge">0</span></button>
             <button type="button" class="dir-tab" data-dir-tier="tier_a" role="tab" aria-selected="false">Tier A · Live Search <span id="dir-count-tier-a" class="nav-badge">0</span></button>
-            <button type="button" class="dir-tab" data-dir-tier="tier_b" role="tab" aria-selected="false">Tier B · CA Registry <span id="dir-count-tier-b" class="nav-badge">0</span></button>
+            <button type="button" class="dir-tab" data-dir-tier="tier_b" role="tab" aria-selected="false">Tier B · Multi-State Registry <span id="dir-count-tier-b" class="nav-badge">0</span></button>
             <button type="button" class="dir-tab" data-dir-tier="custom" role="tab" aria-selected="false">Custom Brokers <span id="dir-count-custom" class="nav-badge">0</span></button>
           </div>
 
           <div class="dir-search-row">
             <label for="dir-search-input" class="sr-only">Search brokers</label>
-            <input id="dir-search-input" type="search" class="dir-search-input" placeholder="Search by company name, DBA, website, ID, or compliance email…" autocomplete="off" />
+            <input id="dir-search-input" type="search" class="dir-search-input" placeholder="Search by company name, DBA, parent family, state ID, website, or email…" autocomplete="off" />
+            <label for="dir-registry-select" class="sr-only">Filter by state registry</label>
+            <select id="dir-registry-select" class="person-select" aria-label="Filter by state registry">
+              <option value="all">All States</option>
+              <option value="multi">Multi-State (2+)</option>
+              <option value="ca">California (CA)</option>
+              <option value="tx">Texas (TX)</option>
+              <option value="or">Oregon (OR)</option>
+              <option value="vt">Vermont (VT · 2027)</option>
+            </select>
+            <label for="dir-priority-select" class="sr-only">Filter by priority tier</label>
+            <select id="dir-priority-select" class="person-select" aria-label="Filter by priority tier">
+              <option value="all">All Priorities</option>
+              <option value="critical">Critical Priority</option>
+              <option value="high">High Priority</option>
+              <option value="standard">Standard</option>
+              <option value="low">Low</option>
+            </select>
             <span id="dir-meta-label" class="field-hint"></span>
           </div>
 
           <div class="dir-filter-chips" aria-label="Quick filters">
             <button type="button" class="dir-chip" data-dir-filter="emailable" aria-pressed="false">Has Email</button>
+            <button type="button" class="dir-chip" data-dir-filter="breached" aria-pressed="false">TX Breach Reported</button>
+            <button type="button" class="dir-chip" data-dir-filter="child_data" aria-pressed="false">Child / Minor Data</button>
+            <button type="button" class="dir-chip" data-dir-filter="cascade" aria-pressed="false">Parent Cascade Hub</button>
             <button type="button" class="dir-chip" data-dir-filter="genai" aria-pressed="false">Sells to GenAI</button>
             <button type="button" class="dir-chip" data-dir-filter="geolocation" aria-pressed="false">Precise Geolocation</button>
             <button type="button" class="dir-chip" data-dir-filter="law_enforcement" aria-pressed="false">Law Enforcement (No Subpoena)</button>
