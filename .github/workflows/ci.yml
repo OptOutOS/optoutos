@@ -173,12 +173,15 @@ jobs:
                 findPlaywrightChromiumExecutable,
                 isBuiltinSolverAvailable,
                 loadRecaptchaOnnxSession,
+                RECAPTCHA_ONNX_CLASSES,
               } = await import("./packages/core/dist/index.js");
               const onnxSession = await loadRecaptchaOnnxSession();
               const syntheticTile = new Uint8Array(onnxSession.imgSize * onnxSession.imgSize * 3);
               const probs = await onnxSession.classifyTiles([syntheticTile]);
-              if (!probs[0] || probs[0].length !== 12) {
-                throw new Error("ONNX reCAPTCHA CPU inference forward pass failed inside container.");
+              if (!probs[0] || probs[0].length !== RECAPTCHA_ONNX_CLASSES.length) {
+                throw new Error(
+                  `ONNX reCAPTCHA CPU inference forward pass failed inside container (got ${probs[0]?.length}, expected ${RECAPTCHA_ONNX_CLASSES.length}).`,
+                );
               }
               console.log("ONNX reCAPTCHA CPU inference verified:", onnxSession.modelPath, "classes=" + probs[0].length);
               if (!isBuiltinSolverAvailable()) {
