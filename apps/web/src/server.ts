@@ -146,6 +146,13 @@ import {
   type PersonFieldsInput,
   readAppEnv,
   type RelationshipType,
+  FolderSyncTransport,
+  WebDavSyncTransport,
+  S3SyncTransport,
+  SyncEngine,
+  type SyncSettings,
+  type SyncSettingsPatch,
+  type SyncTransport,
 } from "@abrogare/core";
 import {
   DEFAULT_SESSION_IDLE_MINUTES,
@@ -1617,6 +1624,54 @@ export function buildServer(options: WebServerOptions = {}): Hono {
         return c.json({ error: "scheduler must be an object or null." }, 400);
       }
     }
+    if ("sync" in raw) {
+      if (raw.sync === null) {
+        patch.sync = null;
+      } else if (typeof raw.sync === "object" && !Array.isArray(raw.sync)) {
+        const sy = raw.sync as Record<string, unknown>;
+        const yPatch: SyncSettingsPatch = {};
+        if ("backend" in sy) {
+          if (
+            sy.backend !== null &&
+            sy.backend !== "none" &&
+            sy.backend !== "folder" &&
+            sy.backend !== "webdav" &&
+            sy.backend !== "s3"
+          ) {
+            return c.json(
+              { error: "sync.backend must be 'none', 'folder', 'webdav', 's3', or null." },
+              400,
+            );
+          }
+          yPatch.backend = sy.backend as SyncSettingsPatch["backend"];
+        }
+        const strFields = [
+          "folderPath",
+          "fileName",
+          "webdavUrl",
+          "webdavUsername",
+          "webdavPassword",
+          "s3Endpoint",
+          "s3Bucket",
+          "s3Region",
+          "s3ObjectKey",
+          "s3AccessKeyId",
+          "s3SecretAccessKey",
+        ] as const;
+        for (const field of strFields) {
+          if (field in sy) {
+            const val = sy[field];
+            if (val !== null && typeof val !== "string") {
+              return c.json({ error: `sync.${field} must be a string or null.` }, 400);
+            }
+            yPatch[field] = val;
+          }
+        }
+        patch.sync = yPatch;
+      } else {
+        return c.json({ error: "sync must be an object or null." }, 400);
+      }
+    }
 
     try {
       const updated = await withStoreWriteLock(async () => {
@@ -1642,6 +1697,216 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       }
       return c.json({ error: sanitizeErrorText(err instanceof Error ? err.message : String(err)) }, 400);
     }
+  });
+
+  function buildSyncTransport(sync: SyncSettings | undefined): SyncTransport {
+    const backend = sync?.backend ?? "none";
+    if (backend === "folder") {
+      if (!sync?.folderPath?.trim()) {
+        throw new Error("Folder sync backend requires a configured folderPath.");
+      }
+      return new FolderSyncTransport({
+        folderPath: sync.folderPath.trim(),
+        fileName: sync.fileName?.trim() || undefined,
+      });
+    }
+    if (backend === "webdav") {
+      if (!sync?.webdavUrl?.trim()) {
+        throw new Error("WebDAV sync backend requires an https:// webdavUrl.");
+      }
+      return new WebDavSyncTransport({
+        endpointUrl: sync.webdavUrl.trim(),
+        username: sync.webdavUsername?.trim() || undefined,
+        password: sync.webdavPassword || undefined,
+      });
+    }
+    if (backend === "s3") {
+      if (
+        !sync?.s3Endpoint?.trim() ||
+        !sync?.s3Bucket?.trim() ||
+        !sync?.s3AccessKeyId?.trim() ||
+        !sync?.s3SecretAccessKey
+      ) {
+        throw new Error("S3 sync backend requires endpoint, bucket, accessKeyId, and secretAccessKey.");
+      }
+      return new S3SyncTransport({
+        endpointUrl: sync.s3Endpoint.trim(),
+        bucket: sync.s3Bucket.trim(),
+        region: sync.s3Region?.trim() || "us-east-1",
+        objectKey: sync.s3ObjectKey?.trim() || undefined,
+        accessKeyId: sync.s3AccessKeyId.trim(),
+        secretAccessKey: sync.s3SecretAccessKey,
+      });
+    }
+    throw new Error("Zero-knowledge sync backend is not configured (set backend to folder, webdav, or s3).");
+  }
+
+  function resolveSyncPassphrase(bodyPassphrase: unknown): string {
+    if (typeof bodyPassphrase === "string" && bodyPassphrase.length >= 12) {
+      return bodyPassphrase;
+    }
+    if (typeof bodyPassphrase === "string" && bodyPassphrase.length > 0) {
+      throw new Error("Sync passphrase must be at least 12 characters long.");
+    }
+    const unlocked = passphraseSession.hasPassphrase() ? passphraseSession.getPassphrase() : null;
+    if (unlocked && unlocked.length >= 12) {
+      return unlocked;
+    }
+    throw new Error("Provide a syncPassphrase (minimum 12 characters) to encrypt/decrypt sync snapshots.");
+  }
+
+  app.post("/api/sync/test", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    try {
+      const stored = await getHouseholdSettings(ctx.store);
+      const transport = buildSyncTransport(stored.sync);
+      const result = await transport.testConnection();
+      return c.json(result, result.ok ? 200 : 502);
+    } catch (err) {
+      return c.json({ ok: false, detail: sanitizeErrorText(err instanceof Error ? err.message : String(err)) }, 400);
+    }
+  });
+
+  app.post("/api/sync/push", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+    const body = (await c.req.json<unknown>().catch(() => ({}))) as {
+      syncPassphrase?: unknown;
+      mergeOnConflict?: unknown;
+    };
+    let passphrase: string;
+    try {
+      passphrase = resolveSyncPassphrase(body?.syncPassphrase);
+    } catch (err) {
+      return c.json({ error: sanitizeErrorText(err instanceof Error ? err.message : String(err)) }, 400);
+    }
+    const mergeOnConflict = body?.mergeOnConflict === true;
+
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      try {
+        const household = await ctx.store.load();
+        const syncCfg = household.settings?.sync;
+        const transport = buildSyncTransport(syncCfg);
+        const deviceId = syncCfg?.deviceId?.trim() || randomUUID();
+        const engine = new SyncEngine(transport, { deviceId });
+        const expectedRemoteRevision = syncCfg?.lastSyncedRevision ?? 0;
+
+        const result = await engine.push({
+          household,
+          passphrase,
+          expectedRemoteRevision,
+          mergeOnConflict,
+        });
+
+        if (result.status === "conflict") {
+          return c.json(
+            {
+              status: "conflict",
+              revision: result.revision,
+              remoteRevision: result.remoteRevision,
+              updatedAt: result.updatedAt,
+            },
+            409,
+          );
+        }
+
+        const nextHousehold = result.mergedHousehold ?? household;
+        await ctx.store.save({
+          ...nextHousehold,
+          settings: {
+            ...(nextHousehold.settings ?? {}),
+            sync: {
+              ...(nextHousehold.settings?.sync ?? {}),
+              deviceId,
+              lastSyncedRevision: result.revision,
+              lastSyncedAt: result.updatedAt,
+            },
+          },
+        });
+
+        return c.json({
+          status: "pushed",
+          revision: result.revision,
+          remoteRevision: result.remoteRevision,
+          updatedAt: result.updatedAt,
+          peopleCount: nextHousehold.people.length,
+        });
+      } catch (err) {
+        return c.json({ error: sanitizeErrorText(err instanceof Error ? err.message : String(err)) }, 400);
+      }
+    });
+  });
+
+  app.post("/api/sync/pull", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+    const body = (await c.req.json<unknown>().catch(() => ({}))) as {
+      syncPassphrase?: unknown;
+    };
+    let passphrase: string;
+    try {
+      passphrase = resolveSyncPassphrase(body?.syncPassphrase);
+    } catch (err) {
+      return c.json({ error: sanitizeErrorText(err instanceof Error ? err.message : String(err)) }, 400);
+    }
+
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      try {
+        const localHousehold = await ctx.store.load();
+        const syncCfg = localHousehold.settings?.sync;
+        const transport = buildSyncTransport(syncCfg);
+        const deviceId = syncCfg?.deviceId?.trim() || randomUUID();
+        const engine = new SyncEngine(transport, { deviceId });
+
+        const result = await engine.pull({
+          passphrase,
+          localHousehold,
+        });
+
+        if (result.status === "empty" || !result.household) {
+          return c.json({
+            status: "empty",
+            remoteRevision: 0,
+            updatedAt: null,
+            peopleCount: localHousehold.people.length,
+          });
+        }
+
+        await ctx.store.save({
+          ...result.household,
+          settings: {
+            ...(result.household.settings ?? {}),
+            sync: {
+              ...(localHousehold.settings?.sync ?? result.household.settings?.sync ?? {}),
+              deviceId,
+              lastSyncedRevision: result.remoteRevision,
+              lastSyncedAt: result.updatedAt ?? new Date(now()).toISOString(),
+            },
+          },
+        });
+
+        return c.json({
+          status: result.status,
+          remoteRevision: result.remoteRevision,
+          updatedAt: result.updatedAt,
+          peopleCount: result.peopleCount,
+        });
+      } catch (err) {
+        return c.json({ error: sanitizeErrorText(err instanceof Error ? err.message : String(err)) }, 400);
+      }
+    });
   });
 
   app.post("/api/settings/test-email", async (c) => {

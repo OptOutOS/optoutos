@@ -350,6 +350,28 @@ export const SchedulerSettingsSchema = z.object({
 
 export type SchedulerSettings = z.infer<typeof SchedulerSettingsSchema>;
 
+export const SyncSettingsSchema = z.object({
+  backend: z.enum(["none", "folder", "webdav", "s3"]).optional(),
+  folderPath: z.string().trim().max(512).optional(),
+  fileName: z.string().trim().max(128).optional(),
+  webdavUrl: z.string().trim().max(512).optional(),
+  webdavUsername: z.string().trim().max(254).optional(),
+  /** Stored only inside the AES-256-GCM / BWS vault; never returned in API responses. */
+  webdavPassword: z.string().max(512).optional(),
+  s3Endpoint: z.string().trim().max(512).optional(),
+  s3Bucket: z.string().trim().max(128).optional(),
+  s3Region: z.string().trim().max(64).optional(),
+  s3ObjectKey: z.string().trim().max(128).optional(),
+  s3AccessKeyId: z.string().trim().max(256).optional(),
+  /** Stored only inside the AES-256-GCM / BWS vault; never returned in API responses. */
+  s3SecretAccessKey: z.string().max(512).optional(),
+  deviceId: z.string().trim().max(80).optional(),
+  lastSyncedRevision: z.number().int().min(0).optional(),
+  lastSyncedAt: z.string().datetime().optional(),
+});
+
+export type SyncSettings = z.infer<typeof SyncSettingsSchema>;
+
 export const HouseholdSettingsSchema = z.object({
   builtinSolverEnabled: z.boolean().optional(),
   flaresolverrUrl: z.string().trim().max(256).optional(),
@@ -361,6 +383,7 @@ export const HouseholdSettingsSchema = z.object({
   emailTransport: EmailTransportSettingsSchema.optional(),
   brokerThrottle: BrokerThrottleSettingsSchema.optional(),
   scheduler: SchedulerSettingsSchema.optional(),
+  sync: SyncSettingsSchema.optional(),
 });
 
 export type HouseholdSettings = z.infer<typeof HouseholdSettingsSchema>;

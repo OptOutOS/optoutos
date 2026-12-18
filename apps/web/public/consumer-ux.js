@@ -834,6 +834,172 @@ export function initConsumerUx(deps) {
     });
   }
 
+  // ---- Zero-Knowledge BYO E2EE Sync Controls (Spec 017) ----
+  const syncBackendSelect = document.getElementById("sync-backend-select");
+  const syncFolderFields = document.getElementById("sync-folder-fields");
+  const syncWebdavFields = document.getElementById("sync-webdav-fields");
+  const syncS3Fields = document.getElementById("sync-s3-fields");
+  const syncFolderPathInput = document.getElementById("sync-folder-path");
+  const syncWebdavUrlInput = document.getElementById("sync-webdav-url");
+  const syncWebdavUserInput = document.getElementById("sync-webdav-user");
+  const syncWebdavPassInput = document.getElementById("sync-webdav-pass");
+  const syncS3EndpointInput = document.getElementById("sync-s3-endpoint");
+  const syncS3BucketInput = document.getElementById("sync-s3-bucket");
+  const syncS3RegionInput = document.getElementById("sync-s3-region");
+  const syncS3KeyIdInput = document.getElementById("sync-s3-key-id");
+  const syncS3SecretInput = document.getElementById("sync-s3-secret");
+  const syncPassInput = document.getElementById("sync-passphrase-input");
+  const syncSaveBtn = document.getElementById("sync-save-btn");
+  const syncTestBtn = document.getElementById("sync-test-btn");
+  const syncPushBtn = document.getElementById("sync-push-btn");
+  const syncPullBtn = document.getElementById("sync-pull-btn");
+  const syncStatusEl = document.getElementById("sync-status");
+  const syncRevBadge = document.getElementById("sync-rev-badge");
+
+  function updateSyncFieldVisibility() {
+    const val = syncBackendSelect ? syncBackendSelect.value : "none";
+    if (syncFolderFields) syncFolderFields.hidden = val !== "folder";
+    if (syncWebdavFields) syncWebdavFields.hidden = val !== "webdav";
+    if (syncS3Fields) syncS3Fields.hidden = val !== "s3";
+  }
+
+  async function loadSyncSettings() {
+    if (!syncBackendSelect) return;
+    try {
+      const data = await api("/api/settings");
+      const s = data?.effective?.sync;
+      if (!s) return;
+      syncBackendSelect.value = s.backend || "none";
+      if (syncFolderPathInput) syncFolderPathInput.value = s.folderPath || "";
+      if (syncWebdavUrlInput) syncWebdavUrlInput.value = s.webdavUrl || "";
+      if (syncWebdavUserInput) syncWebdavUserInput.value = s.webdavUsername || "";
+      if (syncWebdavPassInput) {
+        syncWebdavPassInput.value = "";
+        syncWebdavPassInput.placeholder = s.hasWebdavPassword
+          ? "Saved in vault — leave blank to keep"
+          : "Enter WebDAV app password";
+      }
+      if (syncS3EndpointInput) syncS3EndpointInput.value = s.s3Endpoint || "";
+      if (syncS3BucketInput) syncS3BucketInput.value = s.s3Bucket || "";
+      if (syncS3RegionInput) syncS3RegionInput.value = s.s3Region || "us-east-1";
+      if (syncS3KeyIdInput) syncS3KeyIdInput.value = s.s3AccessKeyId || "";
+      if (syncS3SecretInput) {
+        syncS3SecretInput.value = "";
+        syncS3SecretInput.placeholder = s.hasS3SecretAccessKey
+          ? "Saved in vault — leave blank to keep"
+          : "Enter S3 secret access key";
+      }
+      if (syncRevBadge) {
+        syncRevBadge.textContent = `Rev ${s.lastSyncedRevision || 0}`;
+      }
+      updateSyncFieldVisibility();
+    } catch {
+      // Ignore if vault is locked
+    }
+  }
+
+  if (syncBackendSelect) {
+    syncBackendSelect.addEventListener("change", updateSyncFieldVisibility);
+  }
+
+  if (syncSaveBtn) {
+    syncSaveBtn.addEventListener("click", async () => {
+      const backend = syncBackendSelect ? syncBackendSelect.value : "none";
+      const syncPatch = { backend };
+      if (backend === "folder") {
+        syncPatch.folderPath = syncFolderPathInput ? syncFolderPathInput.value.trim() : "";
+      } else if (backend === "webdav") {
+        syncPatch.webdavUrl = syncWebdavUrlInput ? syncWebdavUrlInput.value.trim() : "";
+        syncPatch.webdavUsername = syncWebdavUserInput ? syncWebdavUserInput.value.trim() : "";
+        if (syncWebdavPassInput && syncWebdavPassInput.value) {
+          syncPatch.webdavPassword = syncWebdavPassInput.value;
+        }
+      } else if (backend === "s3") {
+        syncPatch.s3Endpoint = syncS3EndpointInput ? syncS3EndpointInput.value.trim() : "";
+        syncPatch.s3Bucket = syncS3BucketInput ? syncS3BucketInput.value.trim() : "";
+        syncPatch.s3Region = syncS3RegionInput ? syncS3RegionInput.value.trim() : "us-east-1";
+        syncPatch.s3AccessKeyId = syncS3KeyIdInput ? syncS3KeyIdInput.value.trim() : "";
+        if (syncS3SecretInput && syncS3SecretInput.value) {
+          syncPatch.s3SecretAccessKey = syncS3SecretInput.value;
+        }
+      }
+      setStatusMessage(syncStatusEl, "Saving encrypted sync backend settings…", "info");
+      try {
+        await api("/api/settings", {
+          method: "PUT",
+          body: JSON.stringify({ sync: syncPatch }),
+        });
+        await loadSyncSettings();
+        setStatusMessage(syncStatusEl, "Sync backend saved inside your encrypted vault.", "success");
+      } catch (err) {
+        setStatusMessage(syncStatusEl, err.message || "Failed to save sync settings.", "danger");
+      }
+    });
+  }
+
+  if (syncTestBtn) {
+    syncTestBtn.addEventListener("click", async () => {
+      setStatusMessage(syncStatusEl, "Testing BYO sync backend…", "info");
+      try {
+        const res = await api("/api/sync/test", { method: "POST", body: JSON.stringify({}) });
+        setStatusMessage(syncStatusEl, res.detail || "Backend reachable.", res.ok ? "success" : "warn");
+      } catch (err) {
+        setStatusMessage(syncStatusEl, err.message || "Backend test failed.", "danger");
+      }
+    });
+  }
+
+  if (syncPushBtn) {
+    syncPushBtn.addEventListener("click", async () => {
+      const syncPassphrase = syncPassInput && syncPassInput.value ? syncPassInput.value : undefined;
+      setStatusMessage(syncStatusEl, "Encrypting & pushing zero-knowledge snapshot…", "info");
+      try {
+        const res = await api("/api/sync/push", {
+          method: "POST",
+          body: JSON.stringify({ syncPassphrase }),
+        });
+        if (syncRevBadge) syncRevBadge.textContent = `Rev ${res.revision}`;
+        setStatusMessage(
+          syncStatusEl,
+          `Encrypted snapshot pushed cleanly (Revision ${res.revision}).`,
+          "success",
+        );
+      } catch (err) {
+        setStatusMessage(
+          syncStatusEl,
+          err.message || "Sync push failed (if a newer remote revision exists, click Pull & Merge first).",
+          "danger",
+        );
+      }
+    });
+  }
+
+  if (syncPullBtn) {
+    syncPullBtn.addEventListener("click", async () => {
+      const syncPassphrase = syncPassInput && syncPassInput.value ? syncPassInput.value : undefined;
+      setStatusMessage(syncStatusEl, "Pulling & decrypting remote snapshot…", "info");
+      try {
+        const res = await api("/api/sync/pull", {
+          method: "POST",
+          body: JSON.stringify({ syncPassphrase }),
+        });
+        if (syncRevBadge) syncRevBadge.textContent = `Rev ${res.remoteRevision || 0}`;
+        setStatusMessage(
+          syncStatusEl,
+          res.status === "empty"
+            ? "No remote encrypted snapshot found yet."
+            : `Pulled & merged remote Revision ${res.remoteRevision} (${res.peopleCount} household profiles).`,
+          "success",
+        );
+        if (res.status !== "empty" && typeof onVaultRestored === "function") {
+          await onVaultRestored();
+        }
+      } catch (err) {
+        setStatusMessage(syncStatusEl, err.message || "Sync pull failed.", "danger");
+      }
+    });
+  }
+
   function reset() {
     latestDigest = null;
     latestOnboardingPlan = null;
@@ -841,8 +1007,13 @@ export function initConsumerUx(deps) {
     if (backupExportPassInput) backupExportPassInput.value = "";
     if (backupRestorePassInput) backupRestorePassInput.value = "";
     if (backupRestoreFileInput) backupRestoreFileInput.value = "";
+    if (syncPassInput) syncPassInput.value = "";
+    if (syncWebdavPassInput) syncWebdavPassInput.value = "";
+    if (syncS3SecretInput) syncS3SecretInput.value = "";
     setStatusMessage(backupExportStatus, "", "info");
     setStatusMessage(backupRestoreStatus, "", "info");
+    setStatusMessage(syncStatusEl, "", "info");
+    if (syncRevBadge) syncRevBadge.textContent = "Rev 0";
     if (navBadgeShield) navBadgeShield.textContent = "0/10";
     if (onboardingStepsList) onboardingStepsList.replaceChildren();
     if (digestMetrics) digestMetrics.replaceChildren();
@@ -853,6 +1024,7 @@ export function initConsumerUx(deps) {
   return {
     refreshOverviewWidgets,
     loadPrivacyShield,
+    loadSyncSettings,
     reset,
   };
 }

@@ -5,6 +5,7 @@ import {
   type EmailTransportSettings,
   type HouseholdSettings,
   type SchedulerSettings,
+  type SyncSettings,
 } from "./types.js";
 import { DEFAULT_RECHECK_INTERVAL_DAYS } from "../scheduling/scheduler.js";
 import { DEFAULT_FLARESOLVERR_TIMEOUT_MS, getFlareSolverrTimeoutFromEnv } from "../flaresolverr.js";
@@ -74,6 +75,26 @@ export interface EffectiveSchedulerSettings {
   source: SettingSource;
 }
 
+export interface EffectiveSyncSettings {
+  backend: "none" | "folder" | "webdav" | "s3";
+  folderPath: string | null;
+  fileName: string;
+  webdavUrl: string | null;
+  webdavUsername: string | null;
+  hasWebdavPassword: boolean;
+  s3Endpoint: string | null;
+  s3Bucket: string | null;
+  s3Region: string;
+  s3ObjectKey: string;
+  s3AccessKeyId: string | null;
+  hasS3SecretAccessKey: boolean;
+  deviceId: string | null;
+  lastSyncedRevision: number;
+  lastSyncedAt: string | null;
+  configured: boolean;
+  source: SettingSource;
+}
+
 export interface EffectiveSettings {
   builtinSolverEnabled: boolean;
   flaresolverrUrl: string | null;
@@ -85,6 +106,7 @@ export interface EffectiveSettings {
   emailTransport: EffectiveEmailTransportSettings;
   brokerThrottle: EffectiveBrokerThrottleSettings;
   scheduler: EffectiveSchedulerSettings;
+  sync: EffectiveSyncSettings;
   sources: {
     builtinSolverEnabled: SettingSource;
     flaresolverrUrl: SettingSource;
@@ -96,7 +118,27 @@ export interface EffectiveSettings {
     emailTransport: SettingSource;
     brokerThrottle: SettingSource;
     scheduler: SettingSource;
+    sync: SettingSource;
   };
+}
+
+export interface SyncSettingsPatch {
+  backend?: "none" | "folder" | "webdav" | "s3" | null;
+  folderPath?: string | null;
+  fileName?: string | null;
+  webdavUrl?: string | null;
+  webdavUsername?: string | null;
+  /** Omit or pass undefined to keep existing secret; pass null to clear; pass non-empty string to update. */
+  webdavPassword?: string | null;
+  s3Endpoint?: string | null;
+  s3Bucket?: string | null;
+  s3Region?: string | null;
+  s3ObjectKey?: string | null;
+  s3AccessKeyId?: string | null;
+  s3SecretAccessKey?: string | null;
+  deviceId?: string | null;
+  lastSyncedRevision?: number | null;
+  lastSyncedAt?: string | null;
 }
 
 export interface SchedulerSettingsPatch {
@@ -144,6 +186,7 @@ export interface HouseholdSettingsPatch {
   emailTransport?: EmailTransportSettingsPatch | null;
   brokerThrottle?: BrokerThrottleSettingsPatch | null;
   scheduler?: SchedulerSettingsPatch | null;
+  sync?: SyncSettingsPatch | null;
 }
 
 export type SanitizedEmailTransportSettings = Omit<
@@ -154,8 +197,17 @@ export type SanitizedEmailTransportSettings = Omit<
   hasImapPassword: boolean;
 };
 
-export type SanitizedHouseholdSettings = Omit<HouseholdSettings, "emailTransport"> & {
+export type SanitizedSyncSettings = Omit<
+  SyncSettings,
+  "webdavPassword" | "s3SecretAccessKey"
+> & {
+  hasWebdavPassword: boolean;
+  hasS3SecretAccessKey: boolean;
+};
+
+export type SanitizedHouseholdSettings = Omit<HouseholdSettings, "emailTransport" | "sync"> & {
   emailTransport?: SanitizedEmailTransportSettings;
+  sync?: SanitizedSyncSettings;
 };
 
 const SINGLE_LABEL_HOST_RE = /^[a-z0-9][a-z0-9-]{0,62}$/i;
@@ -251,17 +303,25 @@ export function sanitizeHouseholdSettingsForClient(
   settings: HouseholdSettings | undefined,
 ): SanitizedHouseholdSettings {
   if (!settings) return {};
-  const { emailTransport, ...rest } = settings;
-  if (!emailTransport) return { ...rest };
-  const { password, imapPassword, ...safeMail } = emailTransport;
-  return {
-    ...rest,
-    emailTransport: {
+  const { emailTransport, sync, ...rest } = settings;
+  const result: SanitizedHouseholdSettings = { ...rest };
+  if (emailTransport) {
+    const { password, imapPassword, ...safeMail } = emailTransport;
+    result.emailTransport = {
       ...safeMail,
       hasPassword: Boolean(password && password.length > 0),
       hasImapPassword: Boolean(imapPassword && imapPassword.length > 0),
-    },
-  };
+    };
+  }
+  if (sync) {
+    const { webdavPassword, s3SecretAccessKey, ...safeSync } = sync;
+    result.sync = {
+      ...safeSync,
+      hasWebdavPassword: Boolean(webdavPassword && webdavPassword.length > 0),
+      hasS3SecretAccessKey: Boolean(s3SecretAccessKey && s3SecretAccessKey.length > 0),
+    };
+  }
+  return result;
 }
 
 export async function getHouseholdSettings(store: PeopleStore): Promise<HouseholdSettings> {
@@ -549,6 +609,63 @@ export async function updateHouseholdSettings(
     }
   }
 
+  if ("sync" in patch) {
+    const yPatch = patch.sync;
+    if (yPatch === null) {
+      delete next.sync;
+    } else if (yPatch) {
+      const mergedSync: SyncSettings = { ...(next.sync ?? {}) };
+      const strKeys = [
+        "folderPath",
+        "fileName",
+        "webdavUrl",
+        "webdavUsername",
+        "s3Endpoint",
+        "s3Bucket",
+        "s3Region",
+        "s3ObjectKey",
+        "s3AccessKeyId",
+        "deviceId",
+        "lastSyncedAt",
+      ] as const;
+      if ("backend" in yPatch) {
+        if (yPatch.backend === null || yPatch.backend === undefined) delete mergedSync.backend;
+        else mergedSync.backend = yPatch.backend;
+      }
+      for (const key of strKeys) {
+        if (key in yPatch) {
+          const val = yPatch[key];
+          if (val === null || val === undefined || val.trim() === "") delete mergedSync[key];
+          else mergedSync[key] = val.trim();
+        }
+      }
+      if ("webdavPassword" in yPatch) {
+        if (yPatch.webdavPassword === null) delete mergedSync.webdavPassword;
+        else if (typeof yPatch.webdavPassword === "string" && yPatch.webdavPassword.length > 0) {
+          mergedSync.webdavPassword = yPatch.webdavPassword;
+        }
+      }
+      if ("s3SecretAccessKey" in yPatch) {
+        if (yPatch.s3SecretAccessKey === null) delete mergedSync.s3SecretAccessKey;
+        else if (
+          typeof yPatch.s3SecretAccessKey === "string" &&
+          yPatch.s3SecretAccessKey.length > 0
+        ) {
+          mergedSync.s3SecretAccessKey = yPatch.s3SecretAccessKey;
+        }
+      }
+      if ("lastSyncedRevision" in yPatch) {
+        if (yPatch.lastSyncedRevision === null || yPatch.lastSyncedRevision === undefined) {
+          delete mergedSync.lastSyncedRevision;
+        } else {
+          mergedSync.lastSyncedRevision = yPatch.lastSyncedRevision;
+        }
+      }
+      if (Object.keys(mergedSync).length > 0) next.sync = mergedSync;
+      else delete next.sync;
+    }
+  }
+
   const validated = HouseholdSettingsSchema.parse(next);
   await store.save({
     ...household,
@@ -805,6 +922,40 @@ export function resolveEffectiveSettings(
     source: schedulerSource,
   };
 
+  const savedSync = saved?.sync;
+  const syncBackend = savedSync?.backend ?? "none";
+  const syncConfigured =
+    (syncBackend === "folder" && Boolean(savedSync?.folderPath?.trim())) ||
+    (syncBackend === "webdav" && Boolean(savedSync?.webdavUrl?.trim())) ||
+    (syncBackend === "s3" &&
+      Boolean(
+        savedSync?.s3Endpoint?.trim() &&
+          savedSync?.s3Bucket?.trim() &&
+          savedSync?.s3AccessKeyId?.trim() &&
+          savedSync?.s3SecretAccessKey,
+      ));
+  const syncSource: SettingSource =
+    savedSync && Object.keys(savedSync).length > 0 ? "vault" : "default";
+  const sync: EffectiveSyncSettings = {
+    backend: syncBackend,
+    folderPath: savedSync?.folderPath?.trim() || null,
+    fileName: savedSync?.fileName?.trim() || "abrogare-vault.sync.enc.json",
+    webdavUrl: savedSync?.webdavUrl?.trim() || null,
+    webdavUsername: savedSync?.webdavUsername?.trim() || null,
+    hasWebdavPassword: Boolean(savedSync?.webdavPassword),
+    s3Endpoint: savedSync?.s3Endpoint?.trim() || null,
+    s3Bucket: savedSync?.s3Bucket?.trim() || null,
+    s3Region: savedSync?.s3Region?.trim() || "us-east-1",
+    s3ObjectKey: savedSync?.s3ObjectKey?.trim() || "abrogare-vault.sync.enc.json",
+    s3AccessKeyId: savedSync?.s3AccessKeyId?.trim() || null,
+    hasS3SecretAccessKey: Boolean(savedSync?.s3SecretAccessKey),
+    deviceId: savedSync?.deviceId?.trim() || null,
+    lastSyncedRevision: savedSync?.lastSyncedRevision ?? 0,
+    lastSyncedAt: savedSync?.lastSyncedAt ?? null,
+    configured: syncConfigured,
+    source: syncSource,
+  };
+
   return {
     builtinSolverEnabled,
     flaresolverrUrl,
@@ -816,6 +967,7 @@ export function resolveEffectiveSettings(
     emailTransport,
     brokerThrottle,
     scheduler,
+    sync,
     sources: {
       builtinSolverEnabled: builtinSolverEnabledSource,
       flaresolverrUrl: flaresolverrUrlSource,
@@ -827,6 +979,7 @@ export function resolveEffectiveSettings(
       emailTransport: emailTransportSource,
       brokerThrottle: brokerThrottleSource,
       scheduler: schedulerSource,
+      sync: syncSource,
     },
   };
 }
