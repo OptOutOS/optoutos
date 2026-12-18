@@ -46,16 +46,39 @@ RUN set -eu; \
 
 FROM mcr.microsoft.com/playwright:v1.66.0-noble AS deps-prod
 
+ARG TARGETARCH
+
 WORKDIR /app
 
+# Skip onnxruntime-node's postinstall NuGet CUDA/TensorRT GPU download (~350 MB on
+# linux/x64) since Abrogare runs CPU-only ONNX inference inside the container.
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    ONNXRUNTIME_NODE_INSTALL=skip \
     NODE_OPTIONS="--max-old-space-size=1024"
 
 COPY package.json package-lock.json ./
 COPY packages/core/package.json ./packages/core/
 COPY apps/web/package.json ./apps/web/
 
-RUN npm ci --omit=dev --no-audit --no-fund --maxsockets=4
+RUN set -eu; \
+    npm ci --omit=dev --no-audit --no-fund --maxsockets=4; \
+    case "${TARGETARCH}" in \
+      amd64) ORT_ARCH="x64" ;; \
+      arm64) ORT_ARCH="arm64" ;; \
+      *) echo "Unsupported TARGETARCH for onnxruntime-node prune: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    for napi_dir in node_modules/onnxruntime-node/bin/napi-v*; do \
+      [ -d "$napi_dir" ] || continue; \
+      rm -rf "$napi_dir/darwin" "$napi_dir/win32"; \
+      if [ -d "$napi_dir/linux" ]; then \
+        for arch_dir in "$napi_dir/linux"/*; do \
+          [ -d "$arch_dir" ] || continue; \
+          if [ "$(basename "$arch_dir")" != "${ORT_ARCH}" ]; then \
+            rm -rf "$arch_dir"; \
+          fi; \
+        done; \
+      fi; \
+    done
 
 FROM deps-prod AS builder
 
@@ -82,14 +105,16 @@ WORKDIR /app
 
 # Persist local encrypted stores (/data/household.enc.json), persisted TLS cert/key
 # (/data/tls/server.crt + server.key), local run logs, and BWS non-PII run logs inside /data.
-# Ensure Xvfb is available for the built-in on-demand patchright solver under
-# headless Linux containers (mcr.microsoft.com/playwright usually ships xvfb;
-# fallback apt-get keeps it guaranteed without downloading a second Chromium).
+# Install `tzdata` so OS-level `TZ` (date, Chromium, glibc) honors local timezones
+# alongside Node ICU, and ensure Xvfb is present for the built-in patchright solver.
 # Strip package-manager CLIs (npm/npx/corepack) from the runtime image — the container runs
 # pre-built JS directly via `node`, eliminating unused tooling and bundled npm/tar CVEs.
-RUN if ! command -v Xvfb >/dev/null 2>&1; then \
-      apt-get update && apt-get install -y --no-install-recommends xvfb && rm -rf /var/lib/apt/lists/*; \
-    fi \
+RUN set -eu; \
+    EXTRA_PKGS="tzdata"; \
+    if ! command -v Xvfb >/dev/null 2>&1; then EXTRA_PKGS="$EXTRA_PKGS xvfb"; fi; \
+    DEBIAN_FRONTEND=noninteractive apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $EXTRA_PKGS \
+    && rm -rf /var/lib/apt/lists/* \
  && install -d -m 0700 -o pwuser -g pwuser /data /data/.abrogare /data/tls \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 

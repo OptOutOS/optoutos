@@ -253,6 +253,22 @@ describe("repository leak scanner", () => {
     expect(dockerfile).toMatch(/PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1/);
   });
 
+  it("installs tzdata in the Dockerfile runtime stage so OS-level TZ honors local time", () => {
+    const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const dockerfile = readFileSync(resolve(repositoryRoot, "Dockerfile"), "utf8");
+    const runtimeIdx = dockerfile.indexOf("AS runtime");
+    expect(runtimeIdx).toBeGreaterThan(0);
+    const runtimeStage = dockerfile.slice(runtimeIdx);
+    expect(runtimeStage).toMatch(/\btzdata\b/);
+  });
+
+  it("skips onnxruntime-node CUDA NuGet downloads and strips foreign OS/arch binaries in Dockerfile", () => {
+    const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const dockerfile = readFileSync(resolve(repositoryRoot, "Dockerfile"), "utf8");
+    expect(dockerfile).toMatch(/ONNXRUNTIME_NODE_INSTALL=skip/);
+    expect(dockerfile).toMatch(/onnxruntime-node\/bin/);
+  });
+
   it("pins every GitHub Action in .github/workflows to a full 40-char commit SHA", () => {
     const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
     const workflows = execFileSync("git", ["ls-files", ".github/workflows/*.yml"], {

@@ -3,6 +3,7 @@ import {
   FlareSolverrClient,
   FlareSolverrError,
   DEFAULT_FLARESOLVERR_TIMEOUT_MS,
+  FLARESOLVERR_HTTP_GRACE_MS,
   getFlareSolverrTimeoutFromEnv,
 } from "./flaresolverr.js";
 import { AdvancedBackgroundChecksAdapter } from "./brokers/advancedbackgroundchecks.js";
@@ -134,5 +135,30 @@ describe("FlareSolverr / Byparr client resilience", () => {
       "http://127.0.0.1:8191/v1",
       expect.objectContaining({ redirect: "error" }),
     );
+  });
+
+  it("enforces client-side AbortSignal deadline (maxTimeoutMs + FLARESOLVERR_HTTP_GRACE_MS) on hung FlareSolverr responses", async () => {
+    expect(FLARESOLVERR_HTTP_GRACE_MS).toBe(15_000);
+    let capturedSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementationOnce((_input, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        if (!capturedSignal) {
+          reject(new Error("Missing AbortSignal"));
+          return;
+        }
+        capturedSignal.addEventListener("abort", () => {
+          reject(capturedSignal?.reason ?? new DOMException("Timed out", "TimeoutError"));
+        });
+      });
+    });
+
+    const client = new FlareSolverrClient("http://127.0.0.1:8191");
+    const started = Date.now();
+    await expect(client.solve("https://www.example.com", 40, 20)).rejects.toThrow();
+    const elapsedMs = Date.now() - started;
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(elapsedMs).toBeLessThan(2000);
   });
 });

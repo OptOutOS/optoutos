@@ -149,6 +149,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(docker run --rm --entrypoint id abrogare:ci -un)" = "pwuser"
+          TZ_ZONE=$(docker run --rm -e TZ=America/Chicago --entrypoint date abrogare:ci +%Z)
+          test "$TZ_ZONE" = "CST" -o "$TZ_ZONE" = "CDT"
+          docker image inspect abrogare:ci --format 'Image size: {{.Size}} bytes'
           docker run --rm --entrypoint bws abrogare:ci --version
           BROKERS=$(docker run --rm --entrypoint node abrogare:ci -e 'import("./packages/core/dist/index.js").then(m => console.log(m.listBrokerIds().join("\n")))')
           grep -q "spokeo" <<< "$BROKERS"
@@ -165,8 +168,22 @@ jobs:
               await browser.close();
               if (text !== "ok") process.exit(1);
 
-              const { withVirtualDisplay, findPlaywrightChromiumExecutable, isBuiltinSolverAvailable } =
-                await import("./packages/core/dist/index.js");
+              const {
+                withVirtualDisplay,
+                findPlaywrightChromiumExecutable,
+                isBuiltinSolverAvailable,
+                loadRecaptchaOnnxSession,
+                RECAPTCHA_ONNX_CLASSES,
+              } = await import("./packages/core/dist/index.js");
+              const onnxSession = await loadRecaptchaOnnxSession();
+              const syntheticTile = new Uint8Array(onnxSession.imgSize * onnxSession.imgSize * 3);
+              const probs = await onnxSession.classifyTiles([syntheticTile]);
+              if (!probs[0] || probs[0].length !== RECAPTCHA_ONNX_CLASSES.length) {
+                throw new Error(
+                  `ONNX reCAPTCHA CPU inference forward pass failed inside container (got ${probs[0]?.length}, expected ${RECAPTCHA_ONNX_CLASSES.length}).`,
+                );
+              }
+              console.log("ONNX reCAPTCHA CPU inference verified:", onnxSession.modelPath, "classes=" + probs[0].length);
               if (!isBuiltinSolverAvailable()) {
                 throw new Error("Built-in solver reported unavailable inside container image.");
               }

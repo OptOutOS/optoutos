@@ -6,6 +6,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { access } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import type { TlsMaterial } from "./tls.js";
 import type { Page } from "playwright";
 import {
@@ -26,6 +27,7 @@ import {
   unlinkPeople,
   RELATIONSHIP_TYPES,
   listBrokerIds,
+  CONTAINER_RECAPTCHA_MODEL_PATH,
   loadBundledTierBCatalog,
   queryBrokerCatalog,
   resolveBrokerTarget,
@@ -849,6 +851,12 @@ export function buildServer(options: WebServerOptions = {}): Hono {
     const builtinSolverEnabled = effective.builtinSolverEnabled;
     const builtinSolverUnavailableReason = getBuiltinSolverUnavailableReason() ?? null;
     const builtinSolverAvailable = builtinSolverUnavailableReason === null;
+    const recaptchaModelPath =
+      process.env.ABROGARE_RECAPTCHA_MODEL_PATH?.trim() || CONTAINER_RECAPTCHA_MODEL_PATH;
+    const recaptchaModelPresent = existsSync(recaptchaModelPath);
+    const recaptchaSidecarConfigured = Boolean(
+      process.env.ABROGARE_RECAPTCHA_SOLVER_URL?.trim(),
+    );
 
     const schedState = inAppScheduler.getState();
 
@@ -856,6 +864,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       builtinSolverEnabled,
       builtinSolverAvailable,
       builtinSolverUnavailableReason,
+      recaptchaModelPresent,
+      recaptchaSidecarConfigured,
+      solverProbeRequiresUnlock: !unlocked,
       flaresolverrConfigured: Boolean(effective.flaresolverrUrl),
       flaresolverrReachable,
       flaresolverrTimeoutMs: effective.flaresolverrTimeoutMs,

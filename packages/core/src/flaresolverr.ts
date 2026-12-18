@@ -52,6 +52,15 @@ export class FlareSolverrError extends Error {}
  */
 export const DEFAULT_FLARESOLVERR_TIMEOUT_MS = 90000;
 
+/**
+ * Extra HTTP client grace window beyond FlareSolverr's internal `maxTimeout`
+ * (15 seconds). FlareSolverr's `maxTimeout` starts after Chrome spawns, so under
+ * heavy NAS disk I/O total wall-clock time can reach `maxTimeout + 15s` (e.g.,
+ * ~103s on a 90s budget) while still returning a valid structured response.
+ * The client `AbortSignal.timeout` fires strictly at `maxTimeoutMs + grace`.
+ */
+export const FLARESOLVERR_HTTP_GRACE_MS = 15_000;
+
 let runtimeFlareSolverrConfig: { url?: string; timeoutMs?: number } | null = null;
 
 /**
@@ -125,8 +134,9 @@ export class FlareSolverrClient {
   async solve(
     url: string,
     maxTimeoutMs = getFlareSolverrTimeoutFromEnv(),
+    httpGraceMs = FLARESOLVERR_HTTP_GRACE_MS,
   ): Promise<FlareSolverrSolution> {
-    const fetchTimeoutMs = Math.max(15_000, maxTimeoutMs + 15_000);
+    const fetchTimeoutMs = Math.max(50, maxTimeoutMs + Math.max(0, httpGraceMs));
     const res = await fetch(`${this.baseUrl}/v1`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
