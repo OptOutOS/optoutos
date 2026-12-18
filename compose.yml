@@ -45,6 +45,8 @@ services:
       # and ABROGARE_ALLOWED_ORIGIN to match the https:// URL you open in your browser.
       - "${ABROGARE_PUBLISH_HOST:-${OPTOUTOS_PUBLISH_HOST:-127.0.0.1}}:${ABROGARE_WEB_PORT:-${OPTOUTOS_WEB_PORT:-4173}}:4173"
     environment:
+      # Container log & scheduler display timezone (inherits host .env TZ, defaults to UTC).
+      TZ: ${TZ:-UTC}
       ABROGARE_WEB_HOST: "0.0.0.0"
       ABROGARE_WEB_PORT: "4173"
       ABROGARE_WEB_STORE_PATH: /data/household.enc.json

@@ -44,23 +44,30 @@ const SYNTHETIC_CPPA_CSV_HEADER = [
 ].join(",");
 
 describe("Two-Tier Broker Catalog (Spec 005)", () => {
-  it("AC-1: loads and validates all 625 bundled CalPrivacy Tier B entries with disclosures, metrics, and Tier A cross-links", () => {
+  it("AC-1: loads and validates the bundled multi-state Tier B catalog (all 625 CalPrivacy + TX SOS + OR DFR entries) with disclosures, metrics, and Tier A cross-links", () => {
     clearBundledTierBCatalogCache();
     const catalog = loadBundledTierBCatalog();
 
-    expect(catalog.version).toBe(1);
-    expect(catalog.source).toBe("cppa-california-data-broker-registry");
-    expect(catalog.lastModified).toBe("2026-10-30");
-    expect(catalog.recordCount).toBe(625);
-    expect(catalog.entries).toHaveLength(625);
+    expect(catalog.version).toBe(2);
+    expect(catalog.source).toBe("abrogare-multi-state-registry-catalog");
+    expect(catalog.lastModified).toBe("2026-12-17");
+    expect(catalog.recordCount).toBe(749);
+    expect(catalog.entries).toHaveLength(749);
+    expect(catalog.entries.filter((e) => e.registries.includes("ca"))).toHaveLength(625);
+    expect(catalog.entries.filter((e) => e.registries.includes("tx")).length).toBeGreaterThan(400);
+    expect(catalog.entries.filter((e) => e.registries.includes("or")).length).toBeGreaterThan(390);
+    expect(catalog.sources?.find((s) => s.state === "vt")?.status).toBe("upcoming_2027");
 
     const spokeoRow = catalog.entries.find((e) => e.id === "cppa-1361");
     expect(spokeoRow).toBeDefined();
     expect(spokeoRow!.tierAAdapterIds).toEqual(expect.arrayContaining(["spokeo", "thatsthem"]));
     expect(spokeoRow!.skipRecommendation).toBe("tier_a_covered");
-    // Individual employee email stripped in favor of privacy portal
-    expect(spokeoRow!.complianceEmail).toBeUndefined();
-    expect(spokeoRow!.contactKind).toBe("privacy_portal");
+    // Multi-state fusion enriched Spokeo with Texas SOS's verified public role email!
+    expect(spokeoRow!.registries).toEqual(expect.arrayContaining(["ca", "tx"]));
+    expect(spokeoRow!.complianceEmail).toBe("privacy@spokeo.com");
+    expect(spokeoRow!.contactKind).toBe("role_email");
+    // Privacy-portal-only entries without a public role mailbox still omit personal employee emails
+    expect(catalog.entries.some((e) => e.contactKind === "privacy_portal" && !e.complianceEmail)).toBe(true);
 
     const mtAlleyRow = catalog.entries.find((e) => e.id === "cppa-1366");
     expect(mtAlleyRow).toBeDefined();
@@ -267,9 +274,14 @@ describe("Two-Tier Broker Catalog (Spec 005)", () => {
     });
 
     expect(result.facets.tierA).toBe(listBrokerIds().length);
-    expect(result.facets.tierB).toBe(625);
+    expect(result.facets.tierB).toBe(749);
     expect(result.facets.custom).toBe(1);
-    expect(result.facets.totalAll).toBe(listBrokerIds().length + 625 + 1);
+    expect(result.facets.totalAll).toBe(listBrokerIds().length + 749 + 1);
+    expect(result.facets.ca).toBe(625);
+    expect(result.facets.tx).toBeGreaterThan(400);
+    expect(result.facets.or).toBeGreaterThan(390);
+    expect(result.facets.multiState).toBeGreaterThan(400);
+    expect(result.facets.breached).toBeGreaterThanOrEqual(5);
     expect(result.facets.excluded).toBe(1);
     expect(result.items).toHaveLength(25);
 
@@ -335,7 +347,7 @@ describe("Two-Tier Broker Catalog (Spec 005)", () => {
       { cwd: REPO_ROOT, encoding: "utf8" },
     );
     const parsed = JSON.parse(output.trim()) as { count: number; path: string };
-    expect(parsed.count).toBe(625);
+    expect(parsed.count).toBe(749);
     expect(resolve(parsed.path)).toBe(resolve(bundledTierBCatalogPath()));
   });
 });

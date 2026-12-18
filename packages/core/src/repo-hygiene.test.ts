@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { isPublicRoleComplianceEmail } from "./brokers/catalog.js";
 import { TierBCatalogSnapshotSchema } from "./brokers/catalog-schema.js";
 
-const BUNDLED_TIER_B_CATALOG_REL_PATH = "packages/core/data/ca-registry-catalog.json";
+const BUNDLED_TIER_B_CATALOG_REL_PATH = "packages/core/data/master-broker-catalog.json";
 
 const ALLOWLISTED_PUBLIC_EMAILS = new Set([
   "privacy@spokeo.com",
@@ -134,12 +134,14 @@ function trackedFilesWithLeaks(): string[] {
             `${relPath}: entry ${entry.id} contains non-role compliance email`,
           );
         }
-        // Scan all other decoded text fields (name, DBA, URLs, skipReason) for unexpected emails.
+        // Scan all other decoded text fields (name, DBA, URLs, family, tags, skipReason) for unexpected emails.
         const nonEmailFields = [
           entry.name,
           ...entry.dba,
           ...entry.websites,
           entry.privacyUrl ?? "",
+          entry.parentFamilyName ?? "",
+          ...(entry.tags ?? []),
           entry.skipReason ?? "",
         ];
         for (const text of nonEmailFields) {
@@ -213,6 +215,8 @@ describe("repository leak scanner", () => {
     ).toContain("fixture.txt:2: private RFC1918 IP address");
   });
 
+  // Spec 013 AC-6: verifies bundled master-broker-catalog.json contains zero personal employee emails,
+  // zero local paths, zero secrets, and zero RFC1918 addresses across all fused multi-state entries.
   it("has no PII or secret leaks in tracked repository files", () => {
     const findings = trackedFilesWithLeaks();
     expect(findings, findings.join("\n")).toEqual([]);
