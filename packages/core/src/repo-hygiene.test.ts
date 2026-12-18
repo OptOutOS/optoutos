@@ -320,4 +320,46 @@ describe("repository leak scanner", () => {
     // FlareSolverr explicitly disables LOG_HTML so raw broker HTML responses never hit container logs.
     expect(compose).toMatch(/^\s*LOG_HTML\s*:\s*["']?false["']?\s*$/m);
   });
+
+  it("pins every external Dockerfile FROM image by @sha256 digest and avoids hyphenated multi-stage aliases (OpenSSF Scorecard Pinned-Dependencies)", () => {
+    const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const dockerfile = readFileSync(resolve(repositoryRoot, "Dockerfile"), "utf8");
+    const definedStages = new Set<string>();
+    const unpinned: string[] = [];
+
+    dockerfile.split(/\r?\n/).forEach((line, idx) => {
+      const m = /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?/i.exec(line);
+      if (!m) return;
+      const imageRef = m[1]!;
+      const stageName = m[2];
+      if (stageName) {
+        expect(stageName, `Dockerfile:${idx + 1} stage alias "${stageName}" must not contain hyphens`).not.toContain("-");
+      }
+      if (!definedStages.has(imageRef) && !/@sha256:[0-9a-f]{64}$/.test(imageRef)) {
+        unpinned.push(`Dockerfile:${idx + 1}: ${imageRef}`);
+      }
+      if (stageName) definedStages.add(stageName);
+    });
+    expect(unpinned, unpinned.join("\n")).toEqual([]);
+  });
+
+  it("declares explicit top-level permissions: {} in every GitHub Actions workflow (OpenSSF Scorecard Token-Permissions & OSPS-AC-04.01)", () => {
+    const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const workflows = execFileSync("git", ["ls-files", ".github/workflows/*.yml"], {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+    })
+      .split(/\r?\n/)
+      .filter(Boolean);
+    expect(workflows.length).toBeGreaterThanOrEqual(4);
+
+    const missing: string[] = [];
+    for (const relPath of workflows) {
+      const content = readFileSync(resolve(repositoryRoot, relPath), "utf8");
+      if (!/^permissions:\s*\{\s*\}\s*$/m.test(content)) {
+        missing.push(relPath);
+      }
+    }
+    expect(missing, `Workflows missing top-level permissions: {}: ${missing.join(", ")}`).toEqual([]);
+  });
 });

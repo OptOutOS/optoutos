@@ -12,8 +12,7 @@ on:
       - ".github/pull_request_template.md"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ghcr-${{ github.ref }}
@@ -76,6 +75,14 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
+      - name: Generate CycloneDX SBOM from verified container image (OSPS-QA-02.02)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: "v0.77.0"
+          image-ref: "abrogare:ghcr-gate"
+          format: "cyclonedx"
+          output: "sbom.cdx.json"
+
       - name: Remove temporary local gate image before multi-arch push
         run: |
           docker rmi -f abrogare:ghcr-gate || true
@@ -126,6 +133,14 @@ jobs:
         with:
           subject-name: ${{ steps.ref.outputs.image_ref }}
           subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest CycloneDX SBOM for published multi-arch OCI digest (OSPS-QA-02.02)
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.ref.outputs.image_ref }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: "sbom.cdx.json"
           push-to-registry: true
 
       - name: Install Cosign (keyless Sigstore signing)
