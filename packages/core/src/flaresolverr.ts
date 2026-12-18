@@ -51,6 +51,17 @@ export class FlareSolverrError extends Error {}
  * Override via FLARESOLVERR_TIMEOUT_MS (clamped between 10s and 300s).
  */
 export const DEFAULT_FLARESOLVERR_TIMEOUT_MS = 90000;
+export const MIN_FLARESOLVERR_TIMEOUT_MS = 10_000;
+export const MAX_FLARESOLVERR_TIMEOUT_MS = 300_000;
+
+/**
+ * Clamps a requested FlareSolverr / Byparr challenge timeout into the safe
+ * `[10_000, 300_000]` ms range (Issue #112).
+ */
+export function clampFlareSolverrTimeoutMs(ms: number): number {
+  if (!Number.isFinite(ms)) return DEFAULT_FLARESOLVERR_TIMEOUT_MS;
+  return Math.max(MIN_FLARESOLVERR_TIMEOUT_MS, Math.min(MAX_FLARESOLVERR_TIMEOUT_MS, Math.round(ms)));
+}
 
 /**
  * Extra HTTP client grace window beyond FlareSolverr's internal `maxTimeout`
@@ -134,9 +145,14 @@ export class FlareSolverrClient {
   async solve(
     url: string,
     maxTimeoutMs = getFlareSolverrTimeoutFromEnv(),
-    httpGraceMs = FLARESOLVERR_HTTP_GRACE_MS,
+    httpGraceMs?: number,
   ): Promise<FlareSolverrSolution> {
-    const fetchTimeoutMs = Math.max(50, maxTimeoutMs + Math.max(0, httpGraceMs));
+    // Allow sub-10s values only when an explicit caller (e.g. unit test) also passes a custom
+    // httpGraceMs; otherwise clamp production timeouts into [10_000, 300_000] ms (Issue #112).
+    const effectiveMaxTimeoutMs =
+      httpGraceMs !== undefined ? maxTimeoutMs : clampFlareSolverrTimeoutMs(maxTimeoutMs);
+    const effectiveGraceMs = httpGraceMs ?? FLARESOLVERR_HTTP_GRACE_MS;
+    const fetchTimeoutMs = Math.max(50, effectiveMaxTimeoutMs + Math.max(0, effectiveGraceMs));
     const res = await fetch(`${this.baseUrl}/v1`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -145,7 +161,7 @@ export class FlareSolverrClient {
       body: JSON.stringify({
         cmd: "request.get",
         url,
-        maxTimeout: maxTimeoutMs,
+        maxTimeout: effectiveMaxTimeoutMs,
       }),
     });
 

@@ -102,6 +102,8 @@ export const DeclarativeBrokerSpecSchema = z
     ]),
     optOutCapabilityReason: z.string().min(1).max(320),
     blockedErrorCode: z.string().min(1).max(64).optional(),
+    /** Optional per-broker challenge solver timeout override in ms (clamped 10_000..300_000, Issue #112). */
+    solverTimeoutMs: z.number().int().min(10_000).max(300_000).optional(),
     searchUrlTemplate: SearchUrlTemplateSchema.optional(),
     parser: ParserConfigSchema.optional(),
   })

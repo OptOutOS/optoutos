@@ -404,11 +404,19 @@ function hasBuiltinSolverReady(status = systemStatus) {
 }
 
 function hasEffectiveChallengeSolver(status = systemStatus) {
-  return status.flaresolverrReachable === true || hasBuiltinSolverReady(status);
+  return (
+    status.flaresolverrReachable === true ||
+    (status.flaresolverrConfigured === true && status.flaresolverrReachable !== false) ||
+    hasBuiltinSolverReady(status)
+  );
 }
 
 function hasEffectiveTurnstileSolver(status = systemStatus) {
-  return status.turnstileSolverReachable === true || hasBuiltinSolverReady(status);
+  return (
+    status.turnstileSolverReachable === true ||
+    (status.turnstileSolverConfigured === true && status.turnstileSolverReachable !== false) ||
+    hasBuiltinSolverReady(status)
+  );
 }
 
 async function refreshSystemStatus(opts = {}) {
@@ -1772,6 +1780,14 @@ async function refreshHousehold() {
 // ==================== CAPABILITY HELPERS & REVIEW MODAL ====================
 function isRowSolverRequired(row) {
   return (
+    row.searchCapability === "requires_flaresolverr" ||
+    row.searchCapability === "requires_turnstile_solver"
+  );
+}
+
+function isRowLiveSearchCapable(row) {
+  return (
+    row.searchCapability === "working" ||
     row.searchCapability === "requires_flaresolverr" ||
     row.searchCapability === "requires_turnstile_solver"
   );
@@ -3467,7 +3483,7 @@ function updateRunModeUI() {
   runDueButton.disabled = !allowed;
   runAll11Button.disabled = !allowed;
 
-  const liveCount = currentDashboardRows.filter((r) => isRowLiveSearchable(r)).length || 3;
+  const liveCount = currentDashboardRows.filter((r) => isRowLiveSearchCapable(r)).length || 3;
   runAllButton.className = isExec ? "btn btn-danger" : "btn btn-primary";
   runAllButton.replaceChildren(
     createSvgIcon("play"),
@@ -4192,11 +4208,18 @@ function beginPollingJob(initialJob) {
 }
 
 runAllButton.addEventListener("click", () => {
-  const liveIds = currentDashboardRows.filter((r) => isRowLiveSearchable(r)).map((r) => r.brokerId);
+  // Include all live-search-capable brokers (working, requires_flaresolverr, and
+  // requires_turnstile_solver — Issue #123) so brokers like infotracer are never
+  // silently dropped; adapters without an active solver fail closed cleanly.
+  const liveIds = currentDashboardRows
+    .filter((r) => isRowLiveSearchCapable(r))
+    .map((r) => r.brokerId);
   startRun({ brokerIds: liveIds.length > 0 ? liveIds : undefined, dueOnly: false });
 });
 runDueButton.addEventListener("click", () => {
-  const liveIds = currentDashboardRows.filter((r) => isRowLiveSearchable(r)).map((r) => r.brokerId);
+  const liveIds = currentDashboardRows
+    .filter((r) => isRowLiveSearchCapable(r))
+    .map((r) => r.brokerId);
   startRun({ brokerIds: liveIds.length > 0 ? liveIds : undefined, dueOnly: true });
 });
 runAll11Button.addEventListener("click", () => {

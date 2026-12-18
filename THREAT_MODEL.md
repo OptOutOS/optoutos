@@ -180,6 +180,18 @@ send emails on the user's behalf.
 
 - **Local-first (default):** trust boundary is the user's own machine. No PII crosses
   a boundary to any party controlled by the Abrogare project.
+- **Unattended background scheduler (`keepRunningWhenLocked: true`, Issue #114):** When
+  idle auto-lock fires while `keepRunningWhenLocked` is enabled, the HTTP UI returns
+  `423 Locked` (mitigating walk-up browser access), **but the Node.js process retains
+  the vault unlock credential (plaintext passphrase on local vaults, or BWS secret
+  handle) in RAM** so scheduled search-only ticks can run. Clicking **Lock** manually or
+  setting `keepRunningWhenLocked: false` clears the credential from process memory
+  immediately (see [`docs/SCHEDULING.md`](./docs/SCHEDULING.md)).
+- **Optional external solver sidecars (FlareSolverr / Byparr, Issue #111):** External
+  sidecars receive broker search URLs that include household names/states. `compose.yml`
+  hardens both services with `LOG_LEVEL=error`, `LOG_HTML="false"`, and bounded log
+  rotation (`5m × 2`), and [`docs/FLARESOLVERR.md`](./docs/FLARESOLVERR.md) documents
+  purging historical container logs via `--force-recreate`.
 - **Self-hosted cloud (opt-in):** trust boundary extends to the user's own AWS account
   only. The Abrogare project never operates shared infrastructure that would see any
   user's PII — there is no "Abrogare cloud" to breach.

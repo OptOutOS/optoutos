@@ -197,9 +197,13 @@ describe("Web Privacy Command Dashboard & Unattended Scheduler (Spec 009 AC-3, A
           .status,
       ).toBe(423);
 
-      // /api/system/status reports non-PII backgroundActive=true without leaking PII
+      // /api/system/status reports non-PII backgroundActive=true AND real enabled/nextTickAt (Issue #113)
       const sysAfterIdle = await (await app.request("/api/system/status")).json();
       expect(sysAfterIdle.scheduler.backgroundActive).toBe(true);
+      expect(sysAfterIdle.scheduler.enabled).toBe(true);
+      expect(typeof sysAfterIdle.scheduler.nextTickAt).toBe("string");
+      expect(Date.parse(sysAfterIdle.scheduler.nextTickAt)).not.toBeNaN();
+      expect(JSON.stringify(sysAfterIdle)).not.toContain("Ada");
 
       // Fire the scheduled timer tick while UI is idle-locked -> background search-only scan MUST STILL RUN!
       const latestTimer = scheduledCallbacks[scheduledCallbacks.length - 1]!;
@@ -230,6 +234,7 @@ describe("Web Privacy Command Dashboard & Unattended Scheduler (Spec 009 AC-3, A
       const sysAfterManualLock = await (await app.request("/api/system/status")).json();
       expect(sysAfterManualLock.scheduler.backgroundActive).toBe(false);
       expect(sysAfterManualLock.scheduler.enabled).toBe(false);
+      expect(sysAfterManualLock.scheduler.nextTickAt).toBeNull();
     } finally {
       cleanup?.();
     }
@@ -276,6 +281,8 @@ describe("Web Privacy Command Dashboard & Unattended Scheduler (Spec 009 AC-3, A
       expect(statusAfterIdle.locked).toBe(true);
       const sysAfterIdle = await (await app.request("/api/system/status")).json();
       expect(sysAfterIdle.scheduler.backgroundActive).toBe(false);
+      expect(sysAfterIdle.scheduler.enabled).toBe(false);
+      expect(sysAfterIdle.scheduler.nextTickAt).toBeNull();
       expect(clearedHandles).toContain(42);
     } finally {
       cleanup?.();

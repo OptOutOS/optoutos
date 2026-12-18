@@ -142,3 +142,18 @@ Then set `FLARESOLVERR_URL=http://localhost:8191` for adapters to use it.
   remain genuinely blocked (IP ban or interactive CAPTCHA respectively) and
   should stay `requires_manual_verification` rather than have further effort
   spent chasing an unblock this way.
+
+## Sidecar Logging & Privacy (`LOG_LEVEL=error`, Issue #111)
+
+Because FlareSolverr and Byparr fetch full broker search URLs (which embed household member names and state codes in query strings or path segments), **never run either sidecar at `LOG_LEVEL=info` or `LOG_LEVEL=debug` in production**.
+
+- `compose.yml` defaults both sidecars to **`LOG_LEVEL=error`** (overridable only for short-lived debugging via `FLARESOLVERR_LOG_LEVEL` / `BYPARR_LOG_LEVEL`), sets **`LOG_HTML="false"`** on FlareSolverr, and enforces bounded Docker `json-file` log rotation (`max-size: "5m"`, `max-file: "2"`).
+- **Purging historical logs after upgrading from an older stack:** recreating the sidecar container removes its old Docker JSON log file completely:
+
+```bash
+docker compose --profile flaresolverr up -d --force-recreate flaresolverr
+# or for Byparr:
+docker compose --profile byparr up -d --force-recreate byparr
+```
+
+- **Per-broker timeout overrides (Issue #112):** Global solver timeouts default to `FLARESOLVERR_TIMEOUT_MS` (`90000` ms, clamped `10000`–`300000`). Known-slow Turnstile brokers (`mylife`, `smartbackgroundchecks`, `usapeoplesearch`) declare a `150000` ms per-broker `solverTimeoutMs` override in the Tier A catalog so they do not time out prematurely while faster brokers stay snappy.
