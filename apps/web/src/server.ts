@@ -105,6 +105,12 @@ import {
   BrokerThrottler,
   InAppScheduler,
   buildHouseholdDashboard,
+  buildZeroPiiProgressDigest,
+  renderRegulatorComplaintHtml,
+  applyCascadeSuppression,
+  extractConfirmationLinks,
+  verifyConfirmationLinkSafety,
+  listBrokerAdapters,
   countDueBrokerPairs,
   getBrokerAdapter,
   runBrokersForPerson,
@@ -663,7 +669,9 @@ export function buildServer(options: WebServerOptions = {}): Hono {
   // Hardened response headers (DISA ASD STIG V-222602, V-222609, V-222606, V-222600).
   app.use("/*", async (c, next) => {
     await next();
-    c.header("Content-Security-Policy", SECURITY_CSP);
+    if (!c.res.headers.has("Content-Security-Policy")) {
+      c.header("Content-Security-Policy", SECURITY_CSP);
+    }
     c.header("X-Frame-Options", "DENY");
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
@@ -1978,12 +1986,154 @@ export function buildServer(options: WebServerOptions = {}): Hono {
       c.header("Content-Disposition", `attachment; filename="${packet.filenameBase}.md"`);
       return c.body(packet.markdown);
     }
+    if (c.req.query("format") === "html") {
+      const html = renderRegulatorComplaintHtml(packet, {
+        verification: person.brokerRunHistory[brokerId]?.verification,
+      });
+      c.header("Content-Type", "text/html; charset=utf-8");
+      c.header(
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      );
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header("Content-Disposition", `attachment; filename="${packet.filenameBase}.html"`);
+      return c.body(html);
+    }
     return c.json({
       redacted: packet.redacted,
       filenameBase: packet.filenameBase,
       packet: packet.json,
       markdown: packet.markdown,
     });
+  });
+
+  app.get("/api/digest", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    let household: Household;
+    try {
+      household = await ctx.store.load();
+    } catch {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+    if (gen !== unlockGeneration || !isSessionUnlocked()) {
+      return c.json({ error: "Household store is locked or not configured." }, 423);
+    }
+
+    const effective = resolveEffectiveSettings(household.settings, process.env, defaultIdleMinutes);
+    const digest = buildZeroPiiProgressDigest(household, {
+      recheckIntervalDays: effective.scheduler.recheckIntervalDays,
+      now: new Date(now()),
+    });
+
+    if (c.req.query("format") === "markdown") {
+      c.header("Content-Type", "text/markdown; charset=utf-8");
+      return c.body(digest.markdown);
+    }
+    return c.json(digest);
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/cascade", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+    const gen = unlockGeneration;
+
+    let body: { dryRun?: boolean } = {};
+    try {
+      const text = await c.req.text();
+      if (text.trim()) body = JSON.parse(text) as { dryRun?: boolean };
+    } catch {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+    const dryRun = body.dryRun === true;
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+
+    if (!resolveAdapter(brokerId)) {
+      return c.json({ error: "Cascade planning is only supported for registered Tier A brokers." }, 404);
+    }
+
+    return withStoreWriteLock(async () => {
+      if (gen !== unlockGeneration || !isSessionUnlocked()) {
+        return c.json({ error: "Household store is locked or not configured." }, 423);
+      }
+      const household = await ctx.store.load();
+      const person = household.people.find((entry) => entry.id === personId);
+      if (!person) return c.json({ error: "Person not found" }, 404);
+
+      const result = applyCascadeSuppression(household, person, brokerId, {
+        adapters: listBrokerAdapters(),
+        now: new Date(now()),
+        dryRun,
+      });
+
+      if (!dryRun && result.updatedBrokerIds.length > 0) {
+        await ctx.store.save(household);
+      }
+
+      return c.json({
+        dryRun,
+        plan: result.plan,
+        updatedBrokerIds: result.updatedBrokerIds,
+        skippedBrokerIds: result.skippedBrokerIds,
+      });
+    });
+  });
+
+  app.post("/api/people/:id/brokers/:brokerId/confirm-link/inspect", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ctx = resolveHouseholdContext();
+    if (!ctx) return c.json({ error: "Household store is locked or not configured." }, 423);
+
+    let body: { url?: string; replyText?: string };
+    try {
+      body = (await c.req.json()) as { url?: string; replyText?: string };
+    } catch {
+      return c.json({ error: "Invalid JSON body." }, 400);
+    }
+
+    const personId = c.req.param("id");
+    const brokerId = c.req.param("brokerId");
+    const household = await ctx.store.load();
+    if (!household.people.some((entry) => entry.id === personId)) {
+      return c.json({ error: "Person not found" }, 404);
+    }
+
+    const target = resolveBrokerTarget(brokerId, household, resolveAdapter);
+    if (!target) return c.json({ error: "Broker not found." }, 404);
+
+    const adapter = resolveAdapter(brokerId);
+    const allowedUrls: string[] = [];
+    if (adapter?.searchUrl) allowedUrls.push(adapter.searchUrl);
+    if (adapter?.optOutUrl) allowedUrls.push(adapter.optOutUrl);
+    if (adapter?.sharedPortalFamily?.portalUrl) {
+      allowedUrls.push(adapter.sharedPortalFamily.portalUrl);
+    }
+    if (target.privacyUrl) allowedUrls.push(target.privacyUrl);
+    for (const site of target.tierBEntry?.websites ?? []) {
+      allowedUrls.push(site);
+    }
+    if (target.customBroker?.website) allowedUrls.push(target.customBroker.website);
+
+    const policy = {
+      allowedUrls,
+      extraAllowedDomains: target.allowedProfileHosts,
+    };
+    if (typeof body.url === "string" && body.url.trim()) {
+      return c.json({
+        links: [verifyConfirmationLinkSafety(body.url, policy)],
+      });
+    }
+    if (typeof body.replyText === "string" && body.replyText.trim()) {
+      return c.json({
+        links: extractConfirmationLinks(body.replyText, policy),
+      });
+    }
+    return c.json({ error: "Provide either 'url' or 'replyText' to inspect." }, 400);
   });
 
   app.get("/api/relationships", async (c) => {
