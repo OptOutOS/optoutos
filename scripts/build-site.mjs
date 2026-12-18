@@ -146,6 +146,7 @@ ${bodyHtml}
         <a href="${REPO_URL}/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security Policy</a>
         <a href="${REPO_URL}/security/advisories/new" target="_blank" rel="noopener noreferrer">Report Vulnerability</a>
         <a href="${REPO_URL}/blob/main/THREAT_MODEL.md" target="_blank" rel="noopener noreferrer">Threat Model</a>
+        <a href="https://www.bestpractices.dev/projects/18366" target="_blank" rel="noopener noreferrer">OpenSSF Best Practices</a>
         <a href="${REPO_URL}/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0 License</a>
       </div>
     </div>

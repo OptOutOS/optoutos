@@ -1,5 +1,9 @@
 # Abrogare
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18366/badge)](https://www.bestpractices.dev/projects/18366)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/abrogare/abrogare/badge)](https://scorecard.dev/viewer/?uri=github.com/abrogare/abrogare)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](./LICENSE)
+
 **Privacy as a Right.**
 
 Free, open-source (AGPL-3.0), local-first personal data-broker removal platform. *(Formerly **OptOutOS** — existing `OPTOUTOS_*` environment variables and `~/.optoutos` encrypted vaults remain supported automatically.)*
