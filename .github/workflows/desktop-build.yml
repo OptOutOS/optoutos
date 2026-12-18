@@ -112,7 +112,8 @@ jobs:
                 if (entry.isDirectory()) walk(full);
                 else if (exts.has(path.extname(entry.name).toLowerCase())) {
                   const hash = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
-                  lines.push(`${hash}  ${path.relative(root, full).replace(/\\\\/g, "/")}`);
+                  const rel = path.relative(root, full).split(path.sep).join("/");
+                  lines.push(hash + "  " + rel);
                 }
               }
             }
