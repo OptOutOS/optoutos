@@ -8,7 +8,7 @@
 #      (no post-source `npm prune` busting the runtime `COPY --chown node_modules` layer).
 #   2. `builder` chains `FROM deps-prod` so BuildKit never runs two `npm ci` processes in parallel
 #      on low-RAM 4-core hosts, while bounding sockets and V8 heap to avoid swap thrashing.
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS bws_installer
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS bws_installer
 
 ARG TARGETARCH
 ARG BWS_VERSION=2.1.0
@@ -33,7 +33,7 @@ RUN set -eu; \
 
 # Pre-bake the AGPL-3.0 local reCAPTCHA v2 ONNX tile classifier (19.5 MB) with strict
 # SHA-256 verification so containers solve reCAPTCHA v2 offline with zero runtime download.
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS recaptcha_model_installer
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS recaptcha_model_installer
 
 ARG RECAPTCHA_MODEL_URL="https://huggingface.co/VeyraAgent/cf-solver-models/resolve/main/solvers/recaptcha/models/recaptcha_cls_s.onnx"
 ARG RECAPTCHA_MODEL_SHA256="164a4935030fe88cb6b7d56abe06b6572d1a85a7fcbecc4a7edeff4b166d987d"
@@ -44,7 +44,7 @@ RUN set -eu; \
     echo "${RECAPTCHA_MODEL_SHA256}  /models/recaptcha_cls_s.onnx" | sha256sum -c -; \
     chmod 0444 /models/recaptcha_cls_s.onnx
 
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS deps_prod
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS deps_prod
 
 ARG TARGETARCH
 
@@ -94,7 +94,7 @@ COPY apps/web/public ./apps/web/public
 RUN npm run build --workspace=@abrogare/core \
  && npm run build --workspace=@abrogare/web
 
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS runtime
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS runtime
 
 LABEL org.opencontainers.image.title="Abrogare" \
       org.opencontainers.image.description="Abrogare — Privacy as a Right. Local-first personal data broker removal tool" \
