@@ -5,8 +5,8 @@ This document maps **Abrogare** (`https://github.com/abrogare/abrogare`) against
 2. **[OpenSSF Open Source Project Security (OSPS) Baseline v2026.08.28](https://baseline.openssf.org/versions/2026-08-28.html)** (Levels 1, 2, and 3), and
 3. **[OpenSSF Scorecard](https://github.com/ossf/scorecard)** automated checks (`.github/workflows/scorecard.yml`).
 
-> **Registered OpenSSF Best Practices Project:** [`https://www.bestpractices.dev/projects/18366`](https://www.bestpractices.dev/projects/18366) (Passing badge edit: [`projects/18366/passing/edit`](https://www.bestpractices.dev/en/projects/18366/passing/edit)).  
-> **Verified OpenSSF Scorecard (`main`):** **8.3 / 10** — 13 of 17 scored checks at **10/10** (`Maintained`, `Dependency-Update-Tool`, `Dangerous-Workflow`, `Security-Policy`, `Token-Permissions`, `Binary-Artifacts`, `Pinned-Dependencies`, `Vulnerabilities`, `Packaging`, `Fuzzing`, `License`, `SAST`, `CI-Tests`), plus signed `v0.1.0` releases (`Cosign` `.sigstore.json` + SLSA `.intoto.jsonl`).
+> **Registered OpenSSF Best Practices Project:** [`https://www.bestpractices.dev/projects/18366`](https://www.bestpractices.dev/projects/18366) — **Passing (100%) achieved**; Silver readiness backed by [`docs/ASSURANCE_CASE.md`](./ASSURANCE_CASE.md) and CI-enforced **≥80% statement coverage** (`npm run test:coverage`).  
+> **Verified OpenSSF Scorecard (`main`):** **8.5 / 10** — 13 scored checks at **10/10** (`Maintained`, `Dependency-Update-Tool`, `Dangerous-Workflow`, `Security-Policy`, `Token-Permissions`, `Binary-Artifacts`, `Pinned-Dependencies`, `Vulnerabilities`, `Packaging`, `Fuzzing`, `License`, `Signed-Releases`, `CI-Tests`), plus `CII-Best-Practices: 5/10` (Passing detected).
 
 ---
 
