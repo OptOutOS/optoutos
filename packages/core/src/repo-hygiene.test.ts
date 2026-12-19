@@ -227,14 +227,18 @@ describe("repository leak scanner", () => {
     const lock = JSON.parse(readFileSync(resolve(repositoryRoot, "package-lock.json"), "utf8")) as {
       packages?: Record<string, { version?: string }>;
     };
-    const installedVersions = Object.entries(lock.packages ?? {})
-      .filter(([key]) => key === "node_modules/playwright" || key.endsWith("/node_modules/playwright"))
-      .map(([, pkg]) => pkg.version)
-      .filter((v): v is string => Boolean(v));
-    expect(installedVersions.length).toBeGreaterThanOrEqual(1);
-    const uniqueVersions = Array.from(new Set(installedVersions));
-    expect(uniqueVersions).toHaveLength(1);
-    const installedVersion = uniqueVersions[0]!;
+    const installedVersion = lock.packages?.["node_modules/playwright"]?.version;
+    expect(installedVersion).toBeTruthy();
+
+    // Dockerfile copies only root `/app/node_modules` into the runtime stage, so
+    // workspace runtime dependencies (e.g. playwright, patchright) must stay hoisted.
+    const nestedWorkspaceDeps = Object.entries(lock.packages ?? {})
+      .filter(
+        ([key, pkg]) =>
+          /^(packages|apps)\/[^/]+\/node_modules\//.test(key) && !(pkg as { dev?: boolean }).dev,
+      )
+      .map(([key]) => key);
+    expect(nestedWorkspaceDeps).toEqual([]);
 
     const dockerfile = readFileSync(resolve(repositoryRoot, "Dockerfile"), "utf8");
     const tags = Array.from(
