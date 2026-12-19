@@ -230,6 +230,16 @@ describe("repository leak scanner", () => {
     const installedVersion = lock.packages?.["node_modules/playwright"]?.version;
     expect(installedVersion).toBeTruthy();
 
+    // Dockerfile copies only root `/app/node_modules` into the runtime stage, so
+    // workspace runtime dependencies (e.g. playwright, patchright) must stay hoisted.
+    const nestedWorkspaceDeps = Object.entries(lock.packages ?? {})
+      .filter(
+        ([key, pkg]) =>
+          /^(packages|apps)\/[^/]+\/node_modules\//.test(key) && !(pkg as { dev?: boolean }).dev,
+      )
+      .map(([key]) => key);
+    expect(nestedWorkspaceDeps).toEqual([]);
+
     const dockerfile = readFileSync(resolve(repositoryRoot, "Dockerfile"), "utf8");
     const tags = Array.from(
       dockerfile.matchAll(/mcr\.microsoft\.com\/playwright:v([0-9]+\.[0-9]+\.[0-9]+)-/g),
